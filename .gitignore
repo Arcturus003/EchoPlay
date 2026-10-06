@@ -1,0 +1,8 @@
+﻿node_modules/
+dist/
+web-build/
+temp.js
+.env
+
+.agents/
+skills-lock.json
