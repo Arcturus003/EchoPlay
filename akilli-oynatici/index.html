@@ -946,11 +946,15 @@
 
         if (window.electronAPI && typeof window.electronAPI.getTransmuxStreamUrl === 'function' && currentLocalVideoPath) {
             showFeedback(`<i class="ph-bold ph-waveform"></i> ${track.title || 'Ses'} akışına geçiliyor...`, window.innerWidth / 2);
-            const transcodeVideo = currentMediaTracks ? currentMediaTracks.needsVideoTranscode : false;
-            const streamUrl = await window.electronAPI.getTransmuxStreamUrl(currentLocalVideoPath, track.audioIndex, curTime, transcodeVideo);
-            if (streamUrl) {
-                video.src = streamUrl;
-                if (!wasPaused) video.play().catch(() => {});
+            if (activeTransmux) {
+                await activeTransmux.setAudioIndex(track.audioIndex);
+            } else {
+                // Natively playing file: switch to the transmux stream at the same position
+                startTransmux(currentLocalVideoPath, currentMediaTracks, track.audioIndex);
+                video.addEventListener('loadedmetadata', () => {
+                    video.currentTime = curTime;
+                    if (wasPaused) video.pause();
+                }, { once: true });
             }
         }
     }
@@ -1884,13 +1888,11 @@
         videoSrc = fileUrl;
         
         const nameLower = (file.name || '').toLowerCase();
-        if (nameLower.endsWith(".m3u8")) {
-            const safeUrl = window.electronAPI && rawPath ? window.electronAPI.toFileUrl(rawPath) : fileUrl;
-            videoSrc = safeUrl;
-            loadMediaSource(safeUrl, rawPath);
-        } else {
-            loadMediaSource(fileUrl, rawPath);
-        }
+        const sourceUrl = nameLower.endsWith(".m3u8") && window.electronAPI && rawPath ? window.electronAPI.toFileUrl(rawPath) : fileUrl;
+        videoSrc = sourceUrl;
+        const useProbe = !!(window.electronAPI && typeof window.electronAPI.probeMedia === 'function' && rawPath);
+        if (useProbe) openLocalFile(sourceUrl, rawPath);
+        else loadMediaSource(sourceUrl, rawPath);
         
         currentMeta = detectVideoMetadata(file.name);
         document.getElementById("videoTitle").textContent = currentMeta.displayTitle;
@@ -1910,25 +1912,7 @@
 
         showFeedback('<i class="ph-bold ph-folder-open"></i> Yüklendi: ' + currentMeta.displayTitle, window.innerWidth / 2);
         
-        if (window.electronAPI && typeof window.electronAPI.probeMedia === 'function' && rawPath) {
-            window.electronAPI.probeMedia(rawPath).then(meta => {
-                if (meta) {
-                    updateTrackMenus(meta, rawPath);
-                    if (meta.needsTransmux) {
-                        window.electronAPI.getTransmuxStreamUrl(rawPath, 0, 0, meta.needsVideoTranscode).then(streamUrl => {
-                            if (streamUrl) {
-                                video.src = streamUrl;
-                                video.play().catch(() => {});
-                                const msg = meta.needsVideoTranscode
-                                    ? '<i class="ph-bold ph-lightning"></i> HEVC Canlı Çözümleniyor...'
-                                    : '<i class="ph-bold ph-waveform"></i> AC3/DTS Canlı Çözümleniyor...';
-                                showFeedback(msg, window.innerWidth / 2);
-                            }
-                        });
-                    }
-                }
-            }).catch(e => console.warn('[EchoPlay] Probe hatası:', e));
-        } else if (file.name.toLowerCase().endsWith('.mkv') && typeof SubtitleEngine.parseMatroskaTracks === 'function') {
+        if (!useProbe && file.name.toLowerCase().endsWith('.mkv') && typeof SubtitleEngine.parseMatroskaTracks === 'function') {
             const slice = file.slice(0, 2 * 1024 * 1024);
             slice.arrayBuffer().then(buf => {
                 const parsed = SubtitleEngine.parseMatroskaTracks(buf);
@@ -1957,8 +1941,8 @@
             currentMeta = detectVideoMetadata(fileName);
             document.getElementById('videoTitle').textContent = currentMeta.displayTitle;
             
-            loadMediaSource(fileUrl, filePath);
-            
+            openLocalFile(fileUrl, filePath);
+
             parsedDialogues = [];
             if (video.textTracks && video.textTracks.length > 0) {
                 for (let i = 0; i < video.textTracks.length; i++) video.textTracks[i].mode = 'hidden';
@@ -1969,30 +1953,39 @@
                 if(customTrack.track) customTrack.track.mode = 'hidden';
             }
 
-            if (window.electronAPI && typeof window.electronAPI.probeMedia === 'function' && filePath) {
-                window.electronAPI.probeMedia(filePath).then(meta => {
-                    if (meta) {
-                        updateTrackMenus(meta, filePath);
-                        if (meta.needsTransmux) {
-                            window.electronAPI.getTransmuxStreamUrl(filePath, 0, 0, meta.needsVideoTranscode).then(streamUrl => {
-                                if (streamUrl) {
-                                    video.src = streamUrl;
-                                    video.play().catch(() => {});
-                                    const msg = meta.needsVideoTranscode
-                                        ? '<i class="ph-bold ph-lightning"></i> HEVC Canlı Çözümleniyor...'
-                                        : '<i class="ph-bold ph-waveform"></i> AC3/DTS Canlı Çözümleniyor...';
-                                    showFeedback(msg, window.innerWidth / 2);
-                                }
-                            });
-                        }
-                    }
-                }).catch(e => console.warn('[EchoPlay] Probe hatası:', e));
-            }
         });
+    }
+
+    // Desktop: probe first, then either play the file directly or through the ffmpeg transmux stream
+    let activeTransmux = null;
+    function startTransmux(filePath, meta, audioIndex) {
+        activeTransmux = MediaStreamAdapter.loadTransmux(video, {
+            duration: meta.duration,
+            audioIndex,
+            getUrl: (start, audio) => window.electronAPI.getTransmuxStreamUrl(filePath, audio, start, meta.needsVideoTranscode),
+            onError: () => showFeedback('<i class="ph-bold ph-warning"></i> Canlı çözümleme durdu', window.innerWidth / 2)
+        });
+        return activeTransmux;
+    }
+
+    async function openLocalFile(url, filePath) {
+        activeTransmux = null;
+        const meta = await window.electronAPI.probeMedia(filePath).catch(e => { console.warn('[EchoPlay] Probe hatası:', e); return null; });
+        if (meta) updateTrackMenus(meta, filePath);
+        if (meta && meta.needsTransmux) {
+            startTransmux(filePath, meta, 0);
+            const msg = meta.needsVideoTranscode
+                ? '<i class="ph-bold ph-lightning"></i> HEVC Canlı Çözümleniyor...'
+                : '<i class="ph-bold ph-waveform"></i> AC3/DTS Canlı Çözümleniyor...';
+            showFeedback(msg, window.innerWidth / 2);
+            return;
+        }
+        loadMediaSource(url, filePath);
     }
 
     // YARDIMCI FONKSİYON: HLS ve Normal Video Ayrımı
     function loadMediaSource(url, localFilePath = '') {
+        activeTransmux = null;
         MediaStreamAdapter.load(video, url, localFilePath, {
             onFeedback: (html) => showFeedback(html, window.innerWidth / 2),
             onManifestParsed: (levels) => onHlsManifest(null, { levels })

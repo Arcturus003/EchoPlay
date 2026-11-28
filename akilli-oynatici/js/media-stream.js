@@ -33,6 +33,7 @@
         const onFeedback = callbacks.onFeedback || function() {};
         const onManifestParsed = callbacks.onManifestParsed || function() {};
 
+        stopTransmux();
         if (window.hlsInstance) {
             window.hlsInstance.destroy();
             window.hlsInstance = null;
@@ -74,8 +75,116 @@
         attachHlsErrorRecovery(hls, onFeedback);
     }
 
+    // Live ffmpeg transmux streams are not seekable as progressive video, so they are fed
+    // through MSE: duration comes from ffprobe, seeks inside the buffer are native, and a
+    // seek outside it restarts ffmpeg at the target (the server keeps the original timeline).
+    const AHEAD_MAX = 120;   // seconds buffered ahead before reading pauses
+    const BEHIND_KEEP = 60;  // seconds kept behind the playhead
+
+    let transmux = null;
+
+    function stopTransmux() {
+        if (!transmux) return;
+        transmux.controller && transmux.controller.abort();
+        transmux.video.removeEventListener('seeking', transmux.onSeeking);
+        transmux.video.removeEventListener('timeupdate', transmux.onTimeUpdate);
+        transmux = null;
+    }
+
+    function isBuffered(sb, t) {
+        for (let i = 0; i < sb.buffered.length; i++) {
+            if (t >= sb.buffered.start(i) && t < sb.buffered.end(i) - 0.5) return true;
+        }
+        return false;
+    }
+
+    function waitIdle(sb) {
+        return sb.updating ? new Promise(r => sb.addEventListener('updateend', r, { once: true })) : Promise.resolve();
+    }
+
+    // getUrl(startSeconds, audioIndex) -> Promise<string>
+    function loadTransmux(videoElement, { duration, audioIndex = 0, getUrl, onError }) {
+        stopTransmux();
+        if (window.hlsInstance) { window.hlsInstance.destroy(); window.hlsInstance = null; }
+
+        const ms = new MediaSource();
+        const state = { video: videoElement, audioIndex, controller: null, sb: null, resume: null, generation: 0 };
+        transmux = state;
+        videoElement.src = URL.createObjectURL(ms);
+
+        async function feed(start) {
+            const gen = ++state.generation;
+            if (state.controller) state.controller.abort();
+            state.controller = new AbortController();
+            const sb = state.sb;
+            await waitIdle(sb);
+            try { sb.abort(); } catch (e) {}
+            try {
+                const url = await getUrl(start, state.audioIndex);
+                const reader = (await fetch(url, { signal: state.controller.signal })).body.getReader();
+                for (;;) {
+                    const { done, value } = await reader.read();
+                    if (done || gen !== state.generation) break;
+                    await waitIdle(sb);
+                    // Throttle: don't decode the whole file into memory
+                    while (gen === state.generation && sb.buffered.length &&
+                           sb.buffered.end(sb.buffered.length - 1) - videoElement.currentTime > AHEAD_MAX) {
+                        await new Promise(r => { state.resume = r; });
+                    }
+                    if (gen !== state.generation) break;
+                    const behind = videoElement.currentTime - BEHIND_KEEP;
+                    if (sb.buffered.length && sb.buffered.start(0) < behind) {
+                        sb.remove(0, behind);
+                        await waitIdle(sb);
+                    }
+                    sb.appendBuffer(value);
+                }
+                await waitIdle(sb);
+                if (gen === state.generation && ms.readyState === 'open' &&
+                    sb.buffered.length && duration - sb.buffered.end(sb.buffered.length - 1) < 1) {
+                    ms.endOfStream();
+                }
+            } catch (e) {
+                if (e.name !== 'AbortError' && gen === state.generation) {
+                    console.warn('[MediaStreamAdapter] Transmux akış hatası:', e);
+                    onError && onError(e);
+                }
+            }
+        }
+
+        state.onSeeking = () => {
+            if (state.resume) { state.resume(); state.resume = null; }
+            if (!isBuffered(state.sb, videoElement.currentTime)) feed(videoElement.currentTime);
+        };
+        state.onTimeUpdate = () => {
+            if (state.resume) { state.resume(); state.resume = null; }
+        };
+
+        ms.addEventListener('sourceopen', () => {
+            if (duration > 0) ms.duration = duration;
+            state.sb = ms.addSourceBuffer('video/mp4; codecs="avc1.640028, mp4a.40.2"');
+            videoElement.addEventListener('seeking', state.onSeeking);
+            videoElement.addEventListener('timeupdate', state.onTimeUpdate);
+            feed(0);
+            videoElement.play().catch(() => {});
+        }, { once: true });
+
+        return {
+            // Switch audio track from the current position; already-buffered old audio ahead is dropped
+            async setAudioIndex(idx) {
+                state.audioIndex = idx;
+                const t = videoElement.currentTime;
+                await waitIdle(state.sb);
+                if (state.sb.buffered.length) { state.sb.remove(t, Infinity); await waitIdle(state.sb); }
+                feed(t);
+            }
+        };
+    }
+
     window.MediaStreamAdapter = {
         load,
+        loadTransmux,
+        stopTransmux,
         attachHlsErrorRecovery
     };
 

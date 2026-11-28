@@ -2,6 +2,7 @@ const http = require('node:http');
 const { spawn, execFile } = require('node:child_process');
 const path = require('node:path');
 const fs = require('node:fs');
+const crypto = require('node:crypto');
 
 function getBinaryPath(name) {
     const ext = process.platform === 'win32' ? '.exe' : '';
@@ -21,6 +22,8 @@ function getBinaryPath(name) {
 let server = null;
 let serverPort = null;
 let activeFfmpegProcesses = new Set();
+// Per-run secret: without it any web page could ask this local server to read files
+const streamToken = crypto.randomBytes(16).toString('hex');
 
 const SUPPORTED_AUDIO_CODECS = new Set(['aac', 'mp3', 'opus', 'vorbis', 'flac', 'wav']);
 const SUPPORTED_VIDEO_CODECS = new Set(['h264', 'avc1', 'vp8', 'vp9', 'av1']);
@@ -193,6 +196,10 @@ function startServer() {
         server = http.createServer((req, res) => {
             const reqUrl = new URL(req.url, `http://127.0.0.1:${serverPort}`);
             
+            if (reqUrl.pathname === '/stream' && reqUrl.searchParams.get('token') !== streamToken) {
+                res.writeHead(403);
+                return res.end('Forbidden');
+            }
             if (reqUrl.pathname === '/stream') {
                 const filePath = reqUrl.searchParams.get('file');
                 const audioIndex = parseInt(reqUrl.searchParams.get('audio') || '0', 10);
@@ -209,6 +216,10 @@ function startServer() {
                     args.push('-ss', startTime.toFixed(3));
                 }
                 args.push('-i', filePath);
+                // Keep the original timeline so currentTime, subtitles and the seek bar stay correct after a restart
+                if (startTime > 0) {
+                    args.push('-output_ts_offset', startTime.toFixed(3));
+                }
                 args.push('-map', '0:v:0');
                 args.push('-map', `0:a:${audioIndex}`);
 
@@ -275,7 +286,7 @@ function startServer() {
 
 function getStreamUrl(filePath, audioIndex = 0, startTime = 0, transcodeVideo = false) {
     if (!serverPort) return null;
-    return `http://127.0.0.1:${serverPort}/stream?file=${encodeURIComponent(filePath)}&audio=${audioIndex}&start=${startTime}&transcodeVideo=${transcodeVideo ? 1 : 0}&t=${Date.now()}`;
+    return `http://127.0.0.1:${serverPort}/stream?file=${encodeURIComponent(filePath)}&audio=${audioIndex}&start=${startTime}&transcodeVideo=${transcodeVideo ? 1 : 0}&token=${streamToken}&t=${Date.now()}`;
 }
 
 function stopServer() {
