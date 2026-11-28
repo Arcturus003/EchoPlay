@@ -1,0 +1,2 @@
+# Model data: keep bytes exactly (no CRLF conversion)
+*.rnnn binary
