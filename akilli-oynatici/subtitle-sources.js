@@ -27,6 +27,8 @@ async function getText(url, ms = 10000) {
     const res = await fetch(url, { signal: AbortSignal.timeout(ms), headers: { 'User-Agent': 'EchoPlay' } });
     if (!res.ok) throw new Error(`${res.status} ${url}`);
     const buf = Buffer.from(await res.arrayBuffer());
+    if (buf[0] === 0xFF && buf[1] === 0xFE) return new TextDecoder('utf-16le').decode(buf);
+    if (buf[0] === 0xFE && buf[1] === 0xFF) return new TextDecoder('utf-16be').decode(buf);
     const utf8 = new TextDecoder('utf-8').decode(buf);
     // Legacy Turkish files are often Windows-1254
     return utf8.includes('�') ? new TextDecoder('windows-1254').decode(buf) : utf8;
@@ -137,14 +139,26 @@ function cueTimes(vtt) {
     return out;
 }
 
-// Speech activity mask: 1 where the voice band (300-3400 Hz) is louder than the
-// file's own adaptive threshold, per 100 ms window.
+// RNNoise speech model ("somnolent-hogwash", rnnoise-models; not subject to copyright).
+// ffmpeg can't read inside app.asar, so it ships as an extra resource like the binaries.
+function modelDir() {
+    for (const d of [process.resourcesPath && path.join(process.resourcesPath, 'models'), path.join(__dirname, 'models')]) {
+        if (d && fs.existsSync(path.join(d, 'sh.rnnn'))) return d;
+    }
+    return null;
+}
+
+// Speech activity mask, per 100 ms window: 1 where the voice band is louder than the file's
+// own adaptive threshold. RNNoise first strips music and effects: with plain band energy a
+// music-heavy film (Sintel) aligned 30+ s off; with RNNoise it lands within 0.4 s.
 const maskCache = new Map();
 function speechMask(filePath) {
     if (maskCache.has(filePath)) return maskCache.get(filePath);
     const p = new Promise((resolve) => {
+        const dir = modelDir();
+        const filter = (dir ? 'aresample=48000,arnndn=m=sh.rnnn,' : '') + 'highpass=f=300,lowpass=f=3400';
         const proc = spawn(getBinaryPath('ffmpeg'), ['-v', 'quiet', '-t', String(MASK_SECONDS), '-i', filePath, '-vn',
-            '-af', 'highpass=f=300,lowpass=f=3400', '-ac', '1', '-ar', '8000', '-f', 's16le', 'pipe:1']);
+            '-af', filter, '-ac', '1', '-ar', '8000', '-f', 's16le', 'pipe:1'], dir ? { cwd: dir } : undefined);
         const chunks = [];
         proc.stdout.on('data', c => chunks.push(c));
         proc.on('error', () => resolve(null));
@@ -169,29 +183,41 @@ function speechMask(filePath) {
     return p;
 }
 
-// Fraction of subtitle time that lands on speech, at the best offset within +/-30 s.
-function alignScore(mask, cues, maxShift = 300) {
+// Fraction of subtitle time that lands on speech. Searches a shift within +/-120 s and the
+// common frame-rate mismatches (PAL 25 vs film 23.976/24), like ffsubsync's ratio search.
+// Result: subtitle time t belongs at t * scale + offset.
+function alignScore(mask, cues, maxShift = 1200) {
     const n = mask.length;
-    const cueMask = new Uint8Array(n);
-    let total = 0;
-    for (const [a, b] of cues) {
-        for (let i = Math.max(0, Math.floor(a / WIN)); i < Math.min(n, Math.ceil(b / WIN)); i++) { cueMask[i] = 1; total++; }
-    }
-    if (total < 20) return null;
-    const hitsAt = (shift) => {
-        let hits = 0;
-        for (let i = 0; i < n; i++) if (cueMask[i]) { const j = i + shift; if (j >= 0 && j < n && mask[j]) hits++; }
-        return hits / total;
+    const fit = (k) => {
+        const idx = [];
+        const seen = new Uint8Array(n);
+        for (const [a, b] of cues) {
+            for (let i = Math.max(0, Math.floor(a * k / WIN)); i < Math.min(n, Math.ceil(b * k / WIN)); i++) {
+                if (!seen[i]) { seen[i] = 1; idx.push(i); }
+            }
+        }
+        if (idx.length < 20) return null;
+        const hitsAt = (s) => { let h = 0; for (const i of idx) { const j = i + s; if (j >= 0 && j < n && mask[j]) h++; } return h / idx.length; };
+        const curve = new Float64Array(2 * maxShift + 1);
+        let best = { shift: 0, score: -1 };
+        for (let s = -maxShift; s <= maxShift; s++) { const sc = curve[s + maxShift] = hitsAt(s); if (sc > best.score) best = { shift: s, score: sc }; }
+        // margin: lead over the best shift more than 2 s away; small margin = ambiguous fit
+        let runnerUp = 0;
+        for (let s = -maxShift; s <= maxShift; s++) if (Math.abs(s - best.shift) > 20) runnerUp = Math.max(runnerUp, curve[s + maxShift]);
+        let atZero = 0;
+        if (k === 1) for (let s = -3; s <= 3; s++) atZero = Math.max(atZero, hitsAt(s));
+        return { scale: k, offset: best.shift * WIN, score: best.score, margin: best.score - runnerUp, atZero };
     };
-    let best = { shift: 0, score: -1 };
-    for (let s = -maxShift; s <= maxShift; s++) {
-        const sc = hitsAt(s);
-        if (sc > best.score) best = { shift: s, score: sc };
+    const base = fit(1);
+    if (!base) return null;
+    let best = base;
+    for (const k of [25 / 23.976, 23.976 / 25, 24 / 23.976, 23.976 / 24, 25 / 24, 24 / 25]) {
+        const r = fit(k);
+        if (r && r.score > best.score) best = r;
     }
-    // atZero: how well it fits without any shift (small tolerance for jitter)
-    let atZero = 0;
-    for (let s = -3; s <= 3; s++) atZero = Math.max(atZero, hitsAt(s));
-    return { offset: best.shift * WIN, score: best.score, atZero };
+    // A frame-rate fix stretches every line: only take it when it clearly beats a plain shift
+    if (best !== base && !(best.score > base.score * 1.15 && best.score - base.score > 0.05)) best = base;
+    return { ...best, atZero: base.atZero };
 }
 
 async function scoreSubtitle(filePath, vtt) {

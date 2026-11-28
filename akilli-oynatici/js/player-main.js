@@ -383,16 +383,8 @@
         const reader = new FileReader();
         reader.onload = function(evt) {
             const buffer = evt.target.result;
-            let content;
-            try {
-                content = new TextDecoder('utf-8', { fatal: true }).decode(buffer);
-            } catch (err) {
-                try {
-                    content = new TextDecoder('windows-1254').decode(buffer);
-                } catch (e2) {
-                    content = new TextDecoder('iso-8859-9').decode(buffer);
-                }
-            }
+            // Same decoder for every subtitle: UTF-16 BOM, UTF-8, else Windows-1254
+            let content = SubtitleEngine.decodeBuffer(buffer);
             if (/\.(ass|ssa)$/i.test(file.name) && window.EchoAss) {
                 EchoAss.load(content, file.name);
                 document.getElementById('subtitleTracksList').querySelectorAll('.menu-btn').forEach(b => b.classList.remove('active'));
@@ -595,11 +587,21 @@
             // Desktop: whole-file audio correlation instead of the first-burst guess
             if (window.electronAPI && typeof window.electronAPI.scoreSubtitle === 'function' && currentLocalVideoPath) {
                 const fit = await window.electronAPI.scoreSubtitle(currentLocalVideoPath, SubtitleEngine.generateVtt(parsedDialogues));
+                // Thresholds measured on Tears of Steel / Sintel with their official subtitles:
+                // right answers had margin >= 0.086, wrong ones <= 0.033; good subtitles often lead speech by ~0.4 s
+                const sign = (x) => (x > 0 ? '+' : '') + x.toFixed(1);
                 if (!fit) {
                     showFeedback(`<i class="ph-bold ph-warning"></i> Ses analiz edilemedi`, window.innerWidth / 2);
-                } else if (Math.abs(fit.offset) > 0.2) {
+                } else if (fit.margin < 0.05) {
+                    showFeedback(`<i class="ph-bold ph-question"></i> Emin değilim, değiştirmedim (G/H ile elle ayarlayın)`, window.innerWidth / 2);
+                } else if (fit.scale !== 1 && !(window.EchoAss && EchoAss.active)) {
+                    // Frame-rate mismatch (e.g. 25 fps subtitle on a 23.976 fps video): stretch, then shift
+                    for (const c of parsedDialogues) { c.startTime *= fit.scale; c.endTime *= fit.scale; }
                     adjustSubtitleSync(fit.offset);
-                    showFeedback(`<i class="ph-bold ph-check-circle"></i> Sese Kilitlendi! (${fit.offset > 0 ? '+' : ''}${fit.offset.toFixed(1)}s)`, window.innerWidth / 2);
+                    showFeedback(`<i class="ph-bold ph-check-circle"></i> FPS farkı düzeltildi (x${fit.scale.toFixed(4)}, ${sign(fit.offset)}s)`, window.innerWidth / 2);
+                } else if (Math.abs(fit.offset) >= 0.5) {
+                    adjustSubtitleSync(fit.offset);
+                    showFeedback(`<i class="ph-bold ph-check-circle"></i> Sese Kilitlendi! (${sign(fit.offset)}s)`, window.innerWidth / 2);
                 } else {
                     showFeedback(`<i class="ph-bold ph-check"></i> Zaten Sese Uygun`, window.innerWidth / 2);
                 }
@@ -807,7 +809,8 @@
                     if (cues[i].startTime > currentTime + 0.25) {
                         safeSeekTo(cues[i].startTime);
                         if (currentSubtitleMode === 'auto') {
-                            const preview = cues[i].text.length > 25 ? cues[i].text.substring(0, 25) + '...' : cues[i].text;
+                            const plain = cues[i].text.replace(/<[^>]*>/g, '').replace(/\n/g, ' ');
+                            const preview = escapeHtml(plain.length > 25 ? plain.substring(0, 25) + '...' : plain);
                             showFeedback(`<i class="ph-bold ph-lightning"></i> "${preview}"`, window.innerWidth / 2);
                         } else {
                             const diff = Math.round(cues[i].startTime - currentTime);
@@ -824,7 +827,8 @@
                     if (cues[i].startTime < currentTime - 1.2) {
                         safeSeekTo(cues[i].startTime);
                         if (currentSubtitleMode === 'auto') {
-                            const preview = cues[i].text.length > 25 ? cues[i].text.substring(0, 25) + '...' : cues[i].text;
+                            const plain = cues[i].text.replace(/<[^>]*>/g, '').replace(/\n/g, ' ');
+                            const preview = escapeHtml(plain.length > 25 ? plain.substring(0, 25) + '...' : plain);
                             showFeedback(`<i class="ph-bold ph-lightning"></i> "${preview}"`, window.innerWidth / 2);
                         } else {
                             const diff = Math.round(currentTime - cues[i].startTime);

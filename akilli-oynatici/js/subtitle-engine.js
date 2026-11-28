@@ -20,14 +20,20 @@
     }
 
     function formatVttTime(seconds) {
-        const h = Math.floor(seconds / 3600);
-        const m = Math.floor((seconds % 3600) / 60);
-        const s = Math.floor(seconds % 60);
-        const ms = Math.floor((seconds % 1) * 1000);
+        // Work in whole milliseconds: (62.345 % 1) * 1000 is 344.99..., which floor() turned into 344
+        const total = Math.max(0, Math.round(seconds * 1000));
+        const h = Math.floor(total / 3600000);
+        const m = Math.floor((total % 3600000) / 60000);
+        const s = Math.floor((total % 60000) / 1000);
+        const ms = total % 1000;
         return `${h.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}.${ms.toString().padStart(3, '0')}`;
     }
 
     function decodeBuffer(arrayBuffer) {
+        const b = new Uint8Array(arrayBuffer.buffer ? arrayBuffer.buffer.slice(arrayBuffer.byteOffset, arrayBuffer.byteOffset + arrayBuffer.byteLength) : arrayBuffer);
+        // UTF-16 files (common from Windows tools) carry a byte order mark
+        if (b[0] === 0xFF && b[1] === 0xFE) return new TextDecoder('utf-16le').decode(b);
+        if (b[0] === 0xFE && b[1] === 0xFF) return new TextDecoder('utf-16be').decode(b);
         try {
             return new TextDecoder('utf-8', { fatal: true }).decode(arrayBuffer);
         } catch (err) {
@@ -53,16 +59,25 @@
                 const endTime = parseTimestamp(parts[1].trim().split(' ')[0]);
 
                 i++;
-                let text = "";
+                const textLines = [];
                 while (i < lines.length && lines[i].trim() !== "" && !lines[i].includes('-->')) {
-                    if (!/^\d+$/.test(lines[i].trim())) {
-                        text += (text ? " " : "") + lines[i].trim();
-                    }
+                    // A bare number right before a timing line is the next cue's index (SRT without blank line);
+                    // anywhere else it is dialogue ("1984")
+                    const isIndex = /^\d+$/.test(lines[i].trim()) && i + 1 < lines.length && lines[i + 1].includes('-->');
+                    if (!isIndex) textLines.push(lines[i].trim());
                     i++;
                 }
-                const cleanText = text.replace(/<[^>]+>/g, '').trim();
+                const raw = textLines.join('\n');
+                // {\an8}: SRT authors' way of putting a line at the top (signs, overlapping speech)
+                const top = /\{\\an[789]\}/.test(raw);
+                const cleanText = raw
+                    .replace(/\{\\[^}]*\}/g, '')                        // other ASS override tags
+                    .replace(/<(?!\/?(?:i|b|u)>)[^>]+>/gi, '')            // keep <i> <b> <u>, drop <font> etc.
+                    .trim();
                 if (cleanText && !isNaN(startTime)) {
-                    cues.push({ startTime, endTime, text: cleanText });
+                    const cue = { startTime, endTime, text: cleanText };
+                    if (top) cue.line = '10%';
+                    cues.push(cue);
                 }
             } else {
                 i++;
@@ -81,7 +96,7 @@
                     break;
                 }
             }
-            if (activeOverlaps > 0) {
+            if (activeOverlaps > 0 && !cues[j].line) {
                 cues[j].line = Math.max(15, 90 - (activeOverlaps * 8)) + "%";
             }
         }

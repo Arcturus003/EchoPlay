@@ -137,11 +137,23 @@ function extractSubtitle(filePath, subtitleIndex) {
     });
 }
 
+// Time of the last video keyframe at or before `time`: where ffmpeg -ss starts in stream-copy mode
+function keyframeBefore(filePath, time) {
+    return new Promise((resolve) => {
+        execFile(getBinaryPath('ffprobe'), ['-v', 'error', '-select_streams', 'v:0', '-skip_frame', 'nokey',
+            '-show_entries', 'frame=pts_time', '-of', 'csv=p=0', '-read_intervals', `${Math.max(0, time - 30)}%${time + 0.05}`, filePath],
+            { timeout: 10000 }, (err, stdout) => {
+                const keys = (stdout || '').split(/\s+/).map(Number).filter(t => isFinite(t) && t <= time + 0.001);
+                resolve(keys.length ? Math.max(...keys) : time);
+            });
+    });
+}
+
 function startServer() {
     return new Promise((resolve) => {
         if (server && serverPort) return resolve(serverPort);
 
-        server = http.createServer((req, res) => {
+        server = http.createServer(async (req, res) => {
             const reqUrl = new URL(req.url, `http://127.0.0.1:${serverPort}`);
             
             if (reqUrl.pathname === '/stream' && reqUrl.searchParams.get('token') !== streamToken) {
@@ -180,10 +192,12 @@ function startServer() {
                     if (startTime > 0) args.push('-ss', startTime.toFixed(3));
                     args.push('-itsoffset', audioDelay.toFixed(3), '-i', filePath);
                 }
-                // Keep the original timeline so currentTime, subtitles and the seek bar stay correct after a restart
-                if (startTime > 0) {
-                    args.push('-output_ts_offset', startTime.toFixed(3));
-                }
+                // The mp4 muxer starts every fragment at 0 (it ignores -output_ts_offset), so tell the player
+                // which source time "0" is; it sets SourceBuffer.timestampOffset from this header.
+                // Copy mode starts at the keyframe before the target; re-encoding starts exactly there.
+                const keyframe = startTime > 0 && !transcodeVideo ? await keyframeBefore(filePath, startTime) : startTime;
+                const mediaStart = audioDelay < 0 ? Math.min(keyframe, startTime + audioDelay) : keyframe;
+                args.push('-dn', '-sn', '-map_chapters', '-1');   // no chapter/data tracks in the MSE stream
                 args.push('-map', '0:v:0');
                 args.push('-map', `${audioDelay ? 1 : 0}:a:${audioIndex}`);
 
@@ -206,6 +220,8 @@ function startServer() {
                 res.writeHead(200, {
                     'Content-Type': 'video/mp4',
                     'Access-Control-Allow-Origin': '*',
+                    'Access-Control-Expose-Headers': 'X-Media-Start',
+                    'X-Media-Start': mediaStart.toFixed(3),
                     'Cache-Control': 'no-cache, no-store',
                     'Connection': 'keep-alive'
                 });
