@@ -10,7 +10,8 @@
     "vendor": "node scripts/vendor.js",
     "build:web": "node scripts/vendor.js --web",
     "test:media": "node test/media-tools.test.js",
-    "build:ext": "node scripts/vendor.js --ext"
+    "build:ext": "node scripts/vendor.js --ext",
+    "test-media": "node scripts/test-media.js"
   },
   "keywords": [],
   "author": "",
