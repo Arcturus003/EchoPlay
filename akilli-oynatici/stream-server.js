@@ -137,27 +137,32 @@ function extractSubtitle(filePath, subtitleIndex) {
     });
 }
 
-// Container start times of the video track and the chosen audio track (they often differ)
+// Start times of the video track and the chosen audio track (they often differ), relative to the
+// file start. MPEG-TS files start at 1.4 s or even hours in; the player's timeline (and ffmpeg's -ss,
+// and extracted subtitles) count from the file start, so `base` is the absolute file start.
 const startsCache = new Map();
 function streamStarts(filePath, audioIndex) {
     const key = filePath + '|' + audioIndex;
     if (!startsCache.has(key)) {
         startsCache.set(key, new Promise((resolve) => {
-            execFile(getBinaryPath('ffprobe'), ['-v', 'error', '-show_entries', 'stream=codec_type,start_time', '-of', 'json', filePath],
+            execFile(getBinaryPath('ffprobe'), ['-v', 'error', '-show_entries', 'stream=codec_type,start_time:format=start_time', '-of', 'json', filePath],
                 { timeout: 15000 }, (err, stdout) => {
                     try {
-                        const st = JSON.parse(stdout).streams;
-                        const v = st.find(x => x.codec_type === 'video');
-                        const a = st.filter(x => x.codec_type === 'audio')[audioIndex];
-                        resolve({ video: parseFloat(v && v.start_time) || 0, audio: parseFloat(a && a.start_time) || 0 });
-                    } catch (e) { resolve({ video: 0, audio: 0 }); }
+                        const d = JSON.parse(stdout);
+                        const v = d.streams.find(x => x.codec_type === 'video');
+                        const a = d.streams.filter(x => x.codec_type === 'audio')[audioIndex];
+                        const base = parseFloat(d.format && d.format.start_time) || 0;
+                        const rel = (s) => (s && isFinite(parseFloat(s.start_time)) ? parseFloat(s.start_time) - base : 0);
+                        resolve({ base, video: rel(v), audio: rel(a) });
+                    } catch (e) { resolve({ base: 0, video: 0, audio: 0 }); }
                 });
         }));
     }
     return startsCache.get(key);
 }
 
-// Time of the last video keyframe at or before `time`: where ffmpeg -ss starts in stream-copy mode
+// Time of the last video keyframe at or before `time`: where ffmpeg -ss starts in stream-copy mode.
+// ffprobe's -read_intervals and pts_time are absolute timestamps, not relative to the file start.
 function keyframeBefore(filePath, time) {
     return new Promise((resolve) => {
         execFile(getBinaryPath('ffprobe'), ['-v', 'error', '-select_streams', 'v:0', '-skip_frame', 'nokey',
@@ -206,8 +211,12 @@ function startServer() {
                 // -itsoffset, and drops any gap between audio and video. So both tracks are cut from the same
                 // instant (the keyframe in copy mode), the player is told that instant (X-Media-Start ->
                 // SourceBuffer.timestampOffset), and any audio lead/lag is baked into the audio samples.
-                const seekTo = startTime > 0 && !transcodeVideo ? await keyframeBefore(filePath, startTime) : startTime;
                 const starts = await streamStarts(filePath, audioIndex);
+                const seekTo = startTime > 0 && !transcodeVideo
+                    ? Math.max(0, (await keyframeBefore(filePath, starts.base + startTime)) - starts.base) : startTime;
+                // The player may have seeked again (and dropped this request) while ffprobe ran:
+                // no listener would ever kill an ffmpeg started now
+                if (req.socket.destroyed || res.destroyed) return;
                 const videoAt = Math.max(starts.video, seekTo), audioAt = Math.max(starts.audio, seekTo);
                 // seconds the audio must play after the picture: the file's own offset + the user's delay
                 const audioShift = (audioAt - videoAt) + audioDelay;
@@ -270,6 +279,7 @@ function startServer() {
                 };
 
                 req.on('close', cleanup);
+                res.on('close', cleanup);
                 res.on('finish', cleanup);
                 res.on('error', cleanup);
                 ffmpegProc.on('error', cleanup);

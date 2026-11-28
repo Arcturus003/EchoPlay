@@ -4,7 +4,7 @@
   "description": "",
   "main": "main.js",
   "scripts": {
-    "test": "node test/metadata.test.js && node test/subtitle-engine.test.js && node test/subtitle-sources.test.js && node test/media-tools.test.js && node test/av-sync.test.js",
+    "test": "node test/metadata.test.js && node test/subtitle-engine.test.js && node test/subtitle-sources.test.js && node test/media-tools.test.js && node test/av-sync.test.js && node test/playback.test.js",
     "start": "electron . --remote-debugging-port=9222",
     "build": "electron-builder --win",
     "vendor": "node scripts/vendor.js",
@@ -27,6 +27,15 @@
   "build": {
     "appId": "com.vega.echoplay",
     "productName": "EchoPlay",
+    "files": [
+      "**/*",
+      "!bin/**",
+      "!models/**",
+      "!web-build/**",
+      "!test/**",
+      "!scripts/**",
+      "!dist/**"
+    ],
     "publish": [
       {
         "provider": "github",

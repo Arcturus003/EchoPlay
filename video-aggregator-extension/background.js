@@ -62,6 +62,9 @@ const RuleManager = TabManager;
 chrome.webRequest.onHeadersReceived.addListener(
   (details) => {
     try {
+      // The player's own requests (initiator chrome-extension://...) must not record videos or add a
+      // second Referer rule for the same domain: it would compete with the site's real Referer
+      if (details.initiator && details.initiator.startsWith('chrome-extension://')) return;
       const tabId = details.tabId;
 
       const urlObj = new URL(details.url);

@@ -20,6 +20,10 @@
 
     function init(videoElement) {
         if (isAudioEngineInitialized && audioCtx && audioCtx.state === 'running') return true;
+        // A video from another site loaded without CORS plays fine, but routed through Web Audio
+        // it turns silent. Refuse instead of muting the film; callers fall back or report it.
+        const src = videoElement.currentSrc || '';
+        if (!audioCtx && /^https?:/i.test(src) && videoElement.crossOrigin === null && new URL(src).origin !== location.origin) return false;
         try {
             const AudioContextClass = window.AudioContext || window.webkitAudioContext;
             if (!AudioContextClass) return false;
@@ -116,28 +120,22 @@
         if (indicatorElement) indicatorElement.style.display = 'none';
     }
 
-    async function findFirstDialogue(videoElement, startTime, maxSeconds = 180) {
-        if (!init(videoElement)) return null;
-
-        const originalTime = videoElement.currentTime;
-        const wasPlaying = !videoElement.paused;
-
-        if (speakerGainNode) speakerGainNode.gain.value = 0;
+    // Probes the audio every 1.5 s (played muted at 4x) until a speech-like burst is found.
+    // Returns { time } for speech, { time, edge: true } at the start/end of the video, or { time: null }.
+    // Leaves the playhead where the scan stopped; the caller decides where to go.
+    async function findSpeech(videoElement, startTime, step, maxSeconds) {
+        if (!init(videoElement)) return { time: null };
+        const wasRate = videoElement.playbackRate;
+        setMuted(true);
         videoElement.playbackRate = 4;
-
-        let foundSpeechTime = null;
-
         try {
             await videoElement.play().catch(() => {});
-
             let probe = startTime;
-            let maxIter = Math.min(100, Math.ceil(maxSeconds / 1.5));
-            let iterations = 0;
-
-            while (iterations < maxIter) {
-                iterations++;
-                probe += 1.5;
-                if (probe >= videoElement.duration || probe >= startTime + maxSeconds) break;
+            const maxIter = Math.min(100, Math.floor(maxSeconds / Math.abs(step)));
+            for (let i = 0; i < maxIter; i++) {
+                probe += step;
+                if (probe <= 0) return { time: 0, edge: true };
+                if (probe >= videoElement.duration) return { time: videoElement.duration, edge: true };
 
                 videoElement.currentTime = probe;
                 // Deadlock koruması: seeked event'ine 1.2s timeout
@@ -147,41 +145,42 @@
                 ]);
                 await new Promise(r => setTimeout(r, 40));
 
-                const energy = getInstantAudioEnergy();
-                if (energy > 18) {
+                if (getInstantAudioEnergy() > 18) {
                     // Hece düşüşü (Syllable Drop) analizi ile müzik ve gürültü filtreleme
-                    let energies = [];
+                    const energies = [];
                     for (let j = 0; j < 25; j++) {
                         energies.push(getInstantAudioEnergy());
                         await new Promise(r => setTimeout(r, 20));
                     }
-
                     const avg = energies.reduce((a, b) => a + b, 0) / energies.length;
                     let drops = 0;
                     for (let k = 1; k < energies.length; k++) {
-                        if (energies[k - 1] > avg && energies[k] < avg * 0.7) {
-                            drops++;
-                        }
+                        if (energies[k - 1] > avg && energies[k] < avg * 0.7) drops++;
                     }
-
-                    if (drops >= 1) {
-                        foundSpeechTime = probe;
-                        break;
-                    }
+                    if (drops >= 1) return { time: probe };
                 }
             }
+            return { time: null };
+        } finally {
+            videoElement.playbackRate = wasRate;
+            setMuted(false);   // keeps the night-mode gain, unlike a plain gain = 1
+        }
+    }
+
+    async function findFirstDialogue(videoElement, startTime, maxSeconds = 180) {
+        const originalTime = videoElement.currentTime;
+        const wasPlaying = !videoElement.paused;
+        let found = { time: null };
+        try {
+            found = await findSpeech(videoElement, startTime, 1.5, maxSeconds);
         } catch (err) {
             console.error("[SpeechSyncEngine] Diyalog arama hatası:", err);
         } finally {
-            videoElement.playbackRate = 1;
-            if (speakerGainNode) speakerGainNode.gain.value = 1;
             videoElement.currentTime = originalTime;
-
             if (wasPlaying) await videoElement.play().catch(() => {});
             else videoElement.pause();
         }
-
-        return foundSpeechTime;
+        return found.edge ? null : found.time;
     }
 
     // Muted wins over night-mode makeup gain
@@ -212,6 +211,7 @@
         setNightMode,
         startVAD,
         stopVAD,
+        findSpeech,
         findFirstDialogue
     };
 
