@@ -698,7 +698,7 @@
 
     function setSubtitleMode(mode, btnElement) {
         currentSubtitleMode = mode;
-        document.getElementById('fansubList').querySelectorAll('.menu-btn').forEach(b => b.classList.remove('active'));
+        document.getElementById('subtitleTracksList').querySelectorAll('.menu-btn').forEach(b => b.classList.remove('active'));
         if (btnElement) btnElement.classList.add('active');
         closeAllMenus();
 
@@ -712,7 +712,6 @@
             if (video.textTracks && video.textTracks.length > 0) {
                 for (let i = 0; i < video.textTracks.length; i++) video.textTracks[i].mode = 'hidden';
             }
-            initAudioEngine();
             if (parsedDialogues.length === 0) {
                 autoFetchSubtitles(); // Arka plan zıplamaları için veriyi sessizce çek
             }
@@ -786,7 +785,7 @@
             }
             currentSubtitleMode = 'auto';
             applySubtitle(content, 'Özel Altyazı');
-            document.getElementById('fansubList').querySelectorAll('.menu-btn').forEach(b => b.classList.remove('active'));
+            document.getElementById('subtitleTracksList').querySelectorAll('.menu-btn').forEach(b => b.classList.remove('active'));
             uploadSubBtn.classList.add('active');
             closeAllMenus();
             showFeedback(`<i class="ph-bold ph-upload-simple"></i> Altyazı Yüklendi (${parsedDialogues.length} Diyalog)`, window.innerWidth / 2);
@@ -1006,7 +1005,6 @@
     dialogSkipToggle.addEventListener('click', (e) => {
         e.stopPropagation();
         isDialogSkipMode = !isDialogSkipMode;
-        initAudioEngine();
         if (isDialogSkipMode) {
             dialogSkipToggle.style.color = '#e91e63';
             dialogSkipToggle.title = 'Akıllı Diyalog & Ses Atlama (Açık)';
@@ -1059,7 +1057,7 @@
 
     async function scanAndSkipAudio(direction) {
         if (isSeekingLock || isScanningAudio) return;
-        initAudioEngine();
+        if (!SpeechSyncEngine.init(video)) return jumpTime(direction === 'forward' ? 10 : -10);
 
         isScanningAudio = true;
         isSeekingLock = true;
@@ -1070,7 +1068,7 @@
         const maxScanSeconds = 25;
 
         // Tarama bildirimini sadece ses yoksa sonradan gösterelim veya cızırtı/hızlı sarma sesi duyulmasın diye sessize alalım
-        if (speakerGainNode) speakerGainNode.gain.value = 0;
+        SpeechSyncEngine.setMuted(true);
         video.playbackRate = 4;
         
         try {
@@ -1094,16 +1092,19 @@
                 }
 
                 video.currentTime = probe;
-                await new Promise(r => video.addEventListener('seeked', r, { once: true }));
+                await Promise.race([
+                    new Promise(r => video.addEventListener('seeked', r, { once: true })),
+                    new Promise(r => setTimeout(r, 1200))
+                ]);
                 await new Promise(r => setTimeout(r, 40));
 
-                const energy = getInstantAudioEnergy();
+                const energy = SpeechSyncEngine.getInstantAudioEnergy();
                 if (energy > 18) { // Threshold increased from 16 to 18 to reduce false positives in musical scenes
                     // DİYALOG DOĞRULAMASI (Müzik atlama)
                     let isDialogue = false;
                     let energies = [];
                     for (let j = 0; j < 25; j++) {
-                        energies.push(getInstantAudioEnergy());
+                        energies.push(SpeechSyncEngine.getInstantAudioEnergy());
                         await new Promise(r => setTimeout(r, 20));
                     }
                     let avg = energies.reduce((a, b) => a + b, 0) / energies.length;
@@ -1120,7 +1121,7 @@
             }
 
             video.playbackRate = 1;
-            if (speakerGainNode) speakerGainNode.gain.value = 1;
+            SpeechSyncEngine.setMuted(false);
 
             if (foundSpeechTime !== null) {
                 video.currentTime = foundSpeechTime;
@@ -1142,7 +1143,7 @@
         } catch (err) {
             console.error("Ses tarama hatası:", err);
             video.playbackRate = 1;
-            if (speakerGainNode) speakerGainNode.gain.value = 1;
+            SpeechSyncEngine.setMuted(false);
             if (wasPlaying) video.play().catch(() => {});
             else video.pause();
         } finally {
@@ -1156,7 +1157,6 @@
 
     function skipDialog(direction) {
         if (isSeekingLock) return;
-        initAudioEngine();
 
         let cues = parsedDialogues;
         if (!cues || cues.length === 0) {
@@ -1877,7 +1877,6 @@
             }).catch(() => {});
         }
 
-        setTimeout(() => autoFetchSubtitles(currentMeta), 1000); 
     }
 
     if (window.electronAPI && typeof window.electronAPI.onOpenExternalFile === 'function') {
@@ -1923,8 +1922,6 @@
                     }
                 }).catch(e => console.warn('[EchoPlay] Probe hatası:', e));
             }
-
-            autoFetchSubtitles(currentMeta);
         });
     }
 

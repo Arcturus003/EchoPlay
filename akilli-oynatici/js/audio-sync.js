@@ -174,9 +174,14 @@
         return foundSpeechTime;
     }
 
+    function setMuted(muted) {
+        if (speakerGainNode) speakerGainNode.gain.value = muted ? 0 : 1;
+    }
+
     window.SpeechSyncEngine = {
         init,
         getInstantAudioEnergy,
+        setMuted,
         startVAD,
         stopVAD,
         findFirstDialogue
