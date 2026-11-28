@@ -43,16 +43,20 @@
     tabQuality.addEventListener('click', () => setTab(tabQuality));
     tabSpeed.addEventListener('click', () => setTab(tabSpeed));
 
+    const touchOnly = matchMedia('(hover: none) and (pointer: coarse)').matches;
+    // Keyboard hints mean nothing on a phone
+    const hint = (k) => (touchOnly ? '' : ` (${k})`);
     const row = (label, controls) => `<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin:6px 0;font-size:12px;color:#ddd;"><span>${label}</span><span style="display:flex;gap:4px;">${controls}</span></div>`;
     const btn = (id, text, active) => `<button class="menu-btn${active ? ' active' : ''}" data-act="${id}" style="font-size:12px;padding:4px 8px;width:auto;">${text}</button>`;
 
     function renderTools() {
         toolsContent.innerHTML = [
-            row('Ekran görüntüsü (S)', btn('shot', '<i class="ph-bold ph-camera"></i>')),
+            row('Ekran görüntüsü' + hint('S'), btn('shot', '<i class="ph-bold ph-camera"></i>')),
             row('Gece modu', btn('night', nightOn ? 'Açık' : 'Kapalı', nightOn)),
-            row('Otomatik sonraki bölüm', btn('autonext', settings.autoNext ? 'Açık' : 'Kapalı', settings.autoNext)),
-            row(`Ses gecikmesi (J/K): ${audioDelay.toFixed(1)}s`, btn('delay-', '−') + btn('delay0', '0') + btn('delay+', '+')),
-            row(`A-B döngü (L)`, btn('ab', abState())),
+            // Next-episode and audio-delay need the desktop app (folder access, ffmpeg)
+            desktop ? row('Otomatik sonraki bölüm', btn('autonext', settings.autoNext ? 'Açık' : 'Kapalı', settings.autoNext)) : '',
+            desktop ? row(`Ses gecikmesi${hint('J/K')}: ${audioDelay.toFixed(1)}s`, btn('delay-', '−') + btn('delay0', '0') + btn('delay+', '+')) : '',
+            row('A-B döngü' + hint('L'), btn('ab', abState())),
             row('Uyku zamanlayıcı', ['0', '15', '30', '60', 'end'].map(m => btn('sleep' + m, m === '0' ? 'Yok' : m === 'end' ? 'Bölüm' : m + 'dk', sleepMode === m)).join('')),
             row(`Altyazı boyutu %${settings.subSize}`, btn('size-', 'A−') + btn('size+', 'A+')),
             row('Altyazı rengi', [['#ffffff', 'Beyaz'], ['#ffeb3b', 'Sarı'], ['#80deea', 'Mavi']].map(([c, n]) => btn('color' + c, n, settings.subColor === c)).join('')),
