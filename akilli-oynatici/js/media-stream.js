@@ -29,7 +29,7 @@
     }
 
     function load(videoElement, url, localFilePath = '', callbacks = {}) {
-        const isM3u8 = url.toLowerCase().includes('.m3u8');
+        const isM3u8 = callbacks.isHls || url.toLowerCase().includes('.m3u8');
         const onFeedback = callbacks.onFeedback || function() {};
         const onManifestParsed = callbacks.onManifestParsed || function() {};
 
@@ -57,6 +57,18 @@
                 videoElement.src = url;
                 videoElement.play().catch(e => console.log('[MediaStreamAdapter] Native HLS hatası:', e));
             }
+        } else if (/^https?:/i.test(url)) {
+            // Ask for CORS so Web Audio (night mode, speech scan) may read the sound. Most video hosts
+            // don't send CORS headers and then the load fails outright: retry once without it.
+            videoElement.crossOrigin = 'anonymous';
+            videoElement.addEventListener('error', () => {
+                if (videoElement.getAttribute('src') !== url || videoElement.crossOrigin === null) return;
+                videoElement.removeAttribute('crossorigin');
+                videoElement.src = url;
+                videoElement.play().catch(() => {});
+            }, { once: true });
+            videoElement.src = url;
+            videoElement.play().catch(e => console.log('[MediaStreamAdapter] Oynatma hatası:', e));
         } else {
             videoElement.removeAttribute('crossorigin');
             videoElement.src = url;
@@ -150,7 +162,16 @@
                         sb.remove(0, behind);
                         await waitIdle(sb);
                     }
-                    sb.appendBuffer(value);
+                    // AHEAD_MAX counts seconds, the browser's buffer limit (~150 MB in Chromium) counts bytes:
+                    // on a high-bitrate file it fills first. Free what is behind, else wait for playback to move.
+                    while (gen === state.generation) {
+                        try { sb.appendBuffer(value); break; } catch (e) {
+                            if (e.name !== 'QuotaExceededError') throw e;
+                            const keep = videoElement.currentTime - 2;
+                            if (sb.buffered.length && sb.buffered.start(0) < keep) { sb.remove(0, keep); await waitIdle(sb); }
+                            else await new Promise(r => { state.resume = r; });
+                        }
+                    }
                 }
                 await waitIdle(sb);
                 if (gen === state.generation && ms.readyState === 'open' &&

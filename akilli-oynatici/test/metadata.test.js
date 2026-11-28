@@ -23,6 +23,13 @@ const cases = [
     ['Re:Zero 1. Bölüm izle', 'Re:Zero', 1, 1],
     ['Steins;Gate 12. Bölüm', 'Steins;Gate', 1, 12],
     ['https://cdn.example/animes/re-zero-kara-hajimeru/1/3-7083395-1080p.mp4?big=1', 'Re Zero Kara Hajimeru', 1, 3],
+    // Films: no episode, and a number in the name is part of the title
+    ['Tears of Steel (2012) 720p.mov', 'Tears of Steel', 0, 0],
+    ['Inception.2010.1080p.BluRay.x264.mkv', 'Inception', 0, 0],
+    ['Blade Runner 2049 (2017).mkv', 'Blade Runner 2049', 0, 0],
+    ["Ocean's 11 (2001).mkv", "Ocean's 11", 0, 0],
+    ['1917.2019.1080p.mkv', '1917', 0, 0],
+    ['Doctor Who (2005) S01E03.mkv', 'Doctor Who', 1, 3],
 ];
 
 let failed = 0;
@@ -36,6 +43,9 @@ for (const [input, title, season, episode] of cases) {
 assert.strictEqual(parse('Movie Name tt1234567 1080p.mkv').imdb, 'tt1234567');
 const p = parse('random.mp4', { title: 'Re Zero', s: '2', e: '4' });
 assert.deepStrictEqual([p.title, p.season, p.episode], ['Re Zero', 2, 4]);
+
+// A film's title bar shows no invented "S01B01"
+assert.strictEqual(parse('Inception.2010.1080p.mkv').displayTitle, 'Inception');
 
 assert.strictEqual(failed, 0, failed + ' case(s) failed');
 console.log('OK', cases.length, 'names');

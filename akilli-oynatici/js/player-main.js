@@ -79,105 +79,16 @@
         closeAllMenus();
     }
 
-    function switchQuality(newSrc, newLabel, btnElement) {
-        const wasPlaying = !video.paused;
-        const currentTime = video.currentTime;
-        
-        if (newSrc.startsWith('http://') || newSrc.startsWith('https://')) {
-            video.crossOrigin = "anonymous";
-        } else {
-            video.removeAttribute('crossorigin');
-        }
-        video.src = newSrc;
-        
-        video.addEventListener('loadedmetadata', function onLoaded() {
-            video.currentTime = currentTime;
-            if (wasPlaying) {
-                video.play().catch(e => console.log("Oynatma sürdürme:", e));
-            }
-            video.removeEventListener('loadedmetadata', onLoaded);
-        });
-        
-        const btns = document.getElementById('qualityList').querySelectorAll('.menu-btn');
-        btns.forEach(b => b.classList.remove('active'));
-        if(btnElement) btnElement.classList.add('active');
-        closeAllMenus();
-    }
-    
-    // Video Yükleme (MP4 / HLS)
+    // Video Yükleme (MP4 / HLS): same loader as local files and the extension
     if (videoSrc) {
         let isHls = urlParams.get('streamType') === 'hls';
-        try {
-            if (new URL(videoSrc).pathname.toLowerCase().endsWith('.m3u8')) {
-                isHls = true;
-            }
-        } catch (e) {
-            if (videoSrc.toLowerCase().includes('.m3u8')) {
-                isHls = true;
-            }
-        }
-
-        if (isHls) {
-            let hls;
-            if (Hls.isSupported()) {
-                hls = new Hls();
-                hls.loadSource(videoSrc);
-                hls.attachMedia(video);
-                hls.on(Hls.Events.MANIFEST_PARSED, function (event, data) {
-                    const levels = data.levels;
-                    const qualityList = document.getElementById('qualityList');
-                    qualityList.innerHTML = '';
-                    
-                    let autoBtn = document.createElement('button');
-                    autoBtn.className = 'menu-btn active';
-                    autoBtn.textContent = 'Otomatik';
-                    autoBtn.onclick = () => { hls.currentLevel = -1; updateQualityMenu(autoBtn); };
-                    qualityList.appendChild(autoBtn);
-
-                    levels.slice().reverse().forEach((level, index) => {
-                        const originalIndex = levels.length - 1 - index; 
-                        let btn = document.createElement('button');
-                        btn.className = 'menu-btn';
-                        btn.textContent = level.height + 'p';
-                        btn.onclick = () => { hls.currentLevel = originalIndex; updateQualityMenu(btn); };
-                        qualityList.appendChild(btn);
-                    });
-                });
-
-                hls.on(Hls.Events.ERROR, function (event, data) {
-                    if (data.fatal) {
-                        switch (data.type) {
-                            case Hls.ErrorTypes.NETWORK_ERROR:
-                                console.warn("HLS Network Error:", data);
-                                showFeedback('<i class="ph-bold ph-warning-circle"></i> Sunucu erişimi reddetti (403/Ağ Hatası)', window.innerWidth / 2);
-                                hls.destroy();
-                                break;
-                            case Hls.ErrorTypes.MEDIA_ERROR:
-                                console.log("HLS Media Error, recovering...", data);
-                                hls.recoverMediaError();
-                                break;
-                            default:
-                                hls.destroy();
-                                break;
-                        }
-                    }
-                });
-            } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
-                video.src = videoSrc;
-            }
-        } else {
-            if (videoSrc.startsWith('http://') || videoSrc.startsWith('https://')) {
-                video.crossOrigin = "anonymous";
-            }
-            video.src = videoSrc;
-            
-            const qualityList = document.getElementById('qualityList');
-            qualityList.innerHTML = '';
-            let btn = document.createElement('button');
-            btn.className = 'menu-btn active';
-            btn.textContent = 'Yerel Dosya';
-            qualityList.appendChild(btn);
-        }
+        try { isHls = isHls || new URL(videoSrc).pathname.toLowerCase().endsWith('.m3u8'); }
+        catch (e) { isHls = isHls || videoSrc.toLowerCase().includes('.m3u8'); }
+        MediaStreamAdapter.load(video, videoSrc, '', {
+            isHls,
+            onFeedback: (html) => showFeedback(html, window.innerWidth / 2),
+            onManifestParsed: (levels) => onHlsManifest(null, { levels })
+        });
     }
 
     // =========================================================================
@@ -185,22 +96,6 @@
     // =========================================================================
     let parsedDialogues = [];
     let currentSubtitleMode = 'off'; // Başlangıçta kapalı (kullanıcı isterse açar)
-
-    function parseTimestamp(timeStr) {
-        if (!timeStr) return 0;
-        const clean = timeStr.trim().replace(',', '.');
-        const parts = clean.split(':');
-        if (parts.length === 3) {
-            return (parseFloat(parts[0]) * 3600) + (parseFloat(parts[1]) * 60) + parseFloat(parts[2]);
-        } else if (parts.length === 2) {
-            return (parseFloat(parts[0]) * 60) + parseFloat(parts[1]);
-        }
-        return parseFloat(clean) || 0;
-    }
-
-    function parseVttCues(vttText) {
-        return SubtitleEngine.parseVttCues(vttText);
-    }
 
     let subtitleSyncOffset = 0;
 
@@ -702,89 +597,21 @@
 
         const wasPlaying = !video.paused;
         const initialTime = video.currentTime;
-        const step = direction === 'forward' ? 1.5 : -1.5;
-        const maxScanSeconds = 25;
-
-        // Tarama bildirimini sadece ses yoksa sonradan gösterelim veya cızırtı/hızlı sarma sesi duyulmasın diye sessize alalım
-        SpeechSyncEngine.setMuted(true);
-        video.playbackRate = 4;
-        
         try {
-            await video.play().catch(() => {});
-
-            let probe = initialTime;
-            let foundSpeechTime = null;
-            let iterations = 0;
-            const maxIter = Math.floor(maxScanSeconds / Math.abs(step));
-
-            while (iterations < maxIter) {
-                iterations++;
-                probe += step;
-                if (probe <= 0) {
-                    foundSpeechTime = 0;
-                    break;
-                }
-                if (probe >= video.duration) {
-                    foundSpeechTime = video.duration;
-                    break;
-                }
-
-                video.currentTime = probe;
-                await Promise.race([
-                    new Promise(r => video.addEventListener('seeked', r, { once: true })),
-                    new Promise(r => setTimeout(r, 1200))
-                ]);
-                await new Promise(r => setTimeout(r, 40));
-
-                const energy = SpeechSyncEngine.getInstantAudioEnergy();
-                if (energy > 18) { // Threshold increased from 16 to 18 to reduce false positives in musical scenes
-                    // DİYALOG DOĞRULAMASI (Müzik atlama)
-                    let isDialogue = false;
-                    let energies = [];
-                    for (let j = 0; j < 25; j++) {
-                        energies.push(SpeechSyncEngine.getInstantAudioEnergy());
-                        await new Promise(r => setTimeout(r, 20));
-                    }
-                    let avg = energies.reduce((a, b) => a + b, 0) / energies.length;
-                    let drops = 0;
-                    for (let k = 1; k < energies.length; k++) {
-                        if (energies[k - 1] > avg && energies[k] < avg * 0.7) drops++;
-                    }
-                    
-                    if (drops >= 1) {
-                        foundSpeechTime = probe;
-                        break;
-                    }
-                }
-            }
-
-            video.playbackRate = 1;
-            SpeechSyncEngine.setMuted(false);
-
-            if (foundSpeechTime !== null) {
-                video.currentTime = foundSpeechTime;
-                if (wasPlaying) await video.play().catch(() => {});
-                else video.pause();
-
-                const diff = Math.round(foundSpeechTime - initialTime);
-                const diffStr = diff > 0 ? `+${diff}s` : `${diff}s`;
-                showFeedback(`<i class="ph-bold ph-speaker-high"></i> Konuşma Bulundu (${diffStr})`, window.innerWidth / 2);
+            const found = await SpeechSyncEngine.findSpeech(video, initialTime, direction === 'forward' ? 1.5 : -1.5, 25);
+            if (found.time !== null) {
+                video.currentTime = found.time;
+                const diff = Math.round(found.time - initialTime);
+                showFeedback(`<i class="ph-bold ph-speaker-high"></i> Konuşma Bulundu (${diff > 0 ? '+' : ''}${diff}s)`, window.innerWidth / 2);
             } else {
-                const fallback = direction === 'forward' 
-                    ? Math.min(video.duration, initialTime + 10)
-                    : Math.max(0, initialTime - 10);
-                video.currentTime = fallback;
-                if (wasPlaying) await video.play().catch(() => {});
-                else video.pause();
+                video.currentTime = direction === 'forward' ? Math.min(video.duration, initialTime + 10) : Math.max(0, initialTime - 10);
                 showFeedback(`<i class="ph-bold ph-waveform"></i> Konuşma Yok (10s Geçildi)`, window.innerWidth / 2);
             }
         } catch (err) {
             console.error("Ses tarama hatası:", err);
-            video.playbackRate = 1;
-            SpeechSyncEngine.setMuted(false);
+        } finally {
             if (wasPlaying) video.play().catch(() => {});
             else video.pause();
-        } finally {
             setTimeout(() => {
                 isScanningAudio = false;
                 isSeekingLock = false;

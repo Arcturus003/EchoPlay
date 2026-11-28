@@ -58,6 +58,11 @@
             .replace(/\./g, ' ')    // Kalan tüm noktaları boşluğa
             .replace(/\s{2,}/g, ' ').trim();
 
+        // Last year-like number of the name (1080p/2160p are not years)
+        const years = [...filename.matchAll(/(?:^|\D)((?:19|20)\d{2})(?![\dp])/gi)];
+        const year = years.length ? years[years.length - 1][1] : null;
+        let movie = false;
+
         // --- SEZON TESPİTİ ---
         if (!season) {
             const sp = [
@@ -91,12 +96,15 @@
                     /\b(?:bölüm|bolum)\s+0*(\d{1,4})\b/i,                  // Bölüm 7
                     /\bE0*(\d{1,4})\b/i,                                    // E05
                     /\s-\s0*(\d{1,4})(?:v\d)?(?:\s|$)/i,                    // - 07
-                    /\s(\d{1,4})\s*$/i,                                     // sondaki numara
                 ];
                 for (const p of ep) { const m = stripped.match(p); if (m) { episode = parseInt(m[1]); break; } }
+                // A year marks a film: "Blade Runner 2049 (2017)", "Ocean's 11 (2001)" are not episodes
+                if (!episode && year) movie = true;
+                else if (!episode) { const m = stripped.match(/\s(\d{1,4})\s*$/); if (m) episode = parseInt(m[1]); }   // sondaki numara
             }
         }
-        if (!episode) episode = 1;
+        // Nothing found: a film (or unknown), not "episode 1"; subtitle search treats episode > 0 as a series
+        if (!episode) { movie = true; season = 0; episode = 0; }
 
         // --- BAŞLIK TEMİZLEME ---
         if (!title) {
@@ -105,7 +113,9 @@
                     .replace(/[-_]+/g, ' ')
                     .replace(/\b\w/g, c => c.toUpperCase());
             } else {
-                let clean = stripped
+                // Film: the title ends before the year ("1917 2019 1080p" -> "1917")
+                const cut = movie && year ? stripped.lastIndexOf(year) : -1;
+                let clean = (cut > 0 ? stripped.slice(0, cut) : stripped)
                     // Kalite/Codec
                     .replace(/\b(1080p|720p|480p|360p|2160p|4k|uhd|fhd|hd|sd|web[\s-]*dl|web[\s-]*rip|bdrip|dvdrip|bluray|blu\s*ray|x264|x265|hevc|h\s*264|h\s*265|avc|aac|flac|opus|10bit|8bit|hi10p|dual\s*audio|multi\s*sub|eng?\s*sub|tr\s*alt|türkçe\s*altyazılı?|hardcoded|softcoded|izle|online)\b/gi, ' ')
                     // SxxExx
@@ -128,15 +138,15 @@
                     .replace(/\bv\d\b/gi, ' ')
                     .replace(/\bR\d\b/g, ' ')
                     .replace(/\bS0*\d{1,2}\b/gi, ' ')
-                    // Sondaki yalnız numara
-                    .replace(/\s\d{1,4}\s*$/gi, ' ')
                     .replace(/\s{2,}/g, ' ')
                     .trim();
+                // Sondaki yalnız numara is the episode, except in a film's name
+                if (!movie) clean = clean.replace(/\s\d{1,4}\s*$/, '').trim();
                 title = clean.length >= 2 ? clean : "Video";
             }
         }
 
-        const displayTitle = `${title} - S${season < 10 ? '0' : ''}${season}B${episode < 10 ? '0' : ''}${episode}`;
+        const displayTitle = movie ? title : `${title} - S${season < 10 ? '0' : ''}${season}B${episode < 10 ? '0' : ''}${episode}`;
         return { imdb, season, episode, title, displayTitle };
     }
 
