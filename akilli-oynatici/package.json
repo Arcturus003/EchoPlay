@@ -4,9 +4,11 @@
   "description": "",
   "main": "main.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
+    "test": "node test/subtitle-sources.test.js",
     "start": "electron . --remote-debugging-port=9222",
-    "build": "electron-builder --win"
+    "build": "electron-builder --win",
+    "vendor": "node scripts/vendor.js",
+    "build:web": "node scripts/vendor.js --web"
   },
   "keywords": [],
   "author": "",
@@ -15,21 +17,27 @@
   "devDependencies": {
     "electron": "^44.4.3",
     "electron-builder": "^26.15.3",
-    "electron-packager": "^17.1.2"
+    "electron-packager": "^17.1.2",
+    "hls.js": "1.7.4",
+    "@phosphor-icons/web": "2.1.2"
   },
   "build": {
     "appId": "com.vega.echoplay",
     "productName": "EchoPlay",
-    "publish": [{
-      "provider": "github",
-      "owner": "Arcturus003",
-      "repo": "EchoPlay"
-    }],
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "Arcturus003",
+        "repo": "EchoPlay"
+      }
+    ],
     "extraResources": [
       {
         "from": "bin/",
         "to": "bin/",
-        "filter": ["**/*"]
+        "filter": [
+          "**/*"
+        ]
       }
     ],
     "win": {
@@ -57,7 +65,8 @@
         "description": "EchoPlay HLS Stream",
         "role": "Viewer"
       }
-    ]
+    ],
+    "icon": "icon.png"
   },
   "dependencies": {
     "electron-updater": "^6.8.9"
