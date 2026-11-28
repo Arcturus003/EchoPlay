@@ -19,6 +19,10 @@ for (const weight of ['bold', 'fill', 'light', 'duotone']) {
         .replace(/src:[\s\S]*?;/, `src: url("./${font}") format("woff2");`);
     fs.writeFileSync(path.join(vendor, 'phosphor', weight, 'style.css'), css);
 }
+// ASS/SSA renderer (libass WASM). 1.x ships a UMD build, so no bundler is needed.
+for (const f of ['jassub.umd.js', 'jassub-worker.js', 'jassub-worker.wasm', 'jassub-worker-modern.wasm', 'default.woff2']) {
+    copy(nm('jassub', 'dist', f), path.join(vendor, 'jassub', f));
+}
 console.log('vendor/ updated');
 
 if (process.argv.includes('--web')) {

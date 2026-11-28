@@ -5,6 +5,7 @@ const fs = require('fs');
 const { pathToFileURL } = require('url');
 const streamServer = require('./stream-server');
 const subtitleSources = require('./subtitle-sources');
+const mediaTools = require('./media-tools');
 
 // GPU Donanım Hızlandırması ve Video Çözücü Desteği (H.264, HEVC / H.265 vb.)
 app.commandLine.appendSwitch('enable-features', 'PlatformHEVCDecoderSupport');
@@ -93,8 +94,22 @@ if (!gotTheLock) {
     return await streamServer.probeMedia(filePath);
   });
 
-  ipcMain.handle('get-transmux-url', async (_event, filePath, audioIndex, startTime, transcodeVideo) => {
-    return streamServer.getStreamUrl(filePath, audioIndex, startTime, transcodeVideo);
+  ipcMain.handle('get-transmux-url', async (_event, filePath, audioIndex, startTime, transcodeVideo, audioDelay) => {
+    return streamServer.getStreamUrl(filePath, audioIndex, startTime, transcodeVideo, audioDelay);
+  });
+
+  ipcMain.handle('adjacent-episode', (_event, filePath, step) => mediaTools.adjacentEpisode(filePath, step));
+  ipcMain.handle('screenshot', (_event, filePath, time) => mediaTools.screenshot(filePath, time, app.getPath('pictures')));
+  ipcMain.handle('thumbnails', (_event, filePath) => mediaTools.thumbnails(filePath, app.getPath('userData')));
+  ipcMain.handle('skip-times', (_event, filePath, meta, duration) => mediaTools.skipTimes(filePath, meta, duration));
+  ipcMain.handle('extract-ass', async (_event, filePath, subtitleIndex) => {
+    const r = await mediaTools.extractAss(filePath, subtitleIndex);
+    // Fonts go to the renderer as bytes: the subtitle worker can't fetch file:// URLs
+    return r && { ass: r.ass, fonts: r.fonts.map(f => fs.readFileSync(f)) };
+  });
+  ipcMain.handle('asset-url', (_event, name) => streamServer.getAssetUrl(name));
+  ipcMain.on('open-path', (_event, filePath) => {
+    if (mainWindow && typeof filePath === 'string' && fs.existsSync(filePath)) mainWindow.webContents.send('open-external-file', filePath);
   });
 
   ipcMain.handle('extract-embedded-subtitle', async (_event, filePath, subtitleIndex) => {

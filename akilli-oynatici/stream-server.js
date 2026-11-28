@@ -52,10 +52,13 @@ function probeMedia(filePath) {
                 let subtitleIndex = 0;
                 const subtitleTracks = [];
                 let videoCodec = '';
+                let fps = 0;
 
                 for (const s of streams) {
                     if (s.codec_type === 'video' && !videoCodec) {
                         videoCodec = (s.codec_name || '').toLowerCase();
+                        const [num, den] = String(s.avg_frame_rate || s.r_frame_rate || '0/1').split('/').map(Number);
+                        fps = den ? num / den : 0;
                     } else if (s.codec_type === 'audio') {
                         const codec = (s.codec_name || '').toLowerCase();
                         const lang = s.tags?.language || 'und';
@@ -93,6 +96,7 @@ function probeMedia(filePath) {
                 resolve({
                     duration: parseFloat(data.format?.duration) || 0,
                     videoCodec,
+                    fps,
                     needsVideoTranscode,
                     hasUnsupportedAudio,
                     needsTransmux,
@@ -200,11 +204,22 @@ function startServer() {
                 res.writeHead(403);
                 return res.end('Forbidden');
             }
+            // Static renderer assets that must be fetched over http (wasm can't be fetched from file://)
+            const asset = reqUrl.pathname.startsWith('/asset/') && ASSETS[reqUrl.pathname.slice(7)];
+            if (asset && reqUrl.searchParams.get('token') === streamToken) {
+                fs.readFile(path.join(__dirname, 'vendor', 'jassub', reqUrl.pathname.slice(7)), (err, data) => {
+                    if (err) { res.writeHead(404); return res.end(); }
+                    res.writeHead(200, { 'Content-Type': asset, 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'max-age=86400' });
+                    res.end(data);
+                });
+                return;
+            }
             if (reqUrl.pathname === '/stream') {
                 const filePath = reqUrl.searchParams.get('file');
                 const audioIndex = parseInt(reqUrl.searchParams.get('audio') || '0', 10);
                 const startTime = parseFloat(reqUrl.searchParams.get('start') || '0');
                 const transcodeVideo = reqUrl.searchParams.get('transcodeVideo') === '1';
+                const audioDelay = parseFloat(reqUrl.searchParams.get('delay') || '0') || 0;
 
                 if (!filePath) {
                     res.writeHead(400);
@@ -216,12 +231,17 @@ function startServer() {
                     args.push('-ss', startTime.toFixed(3));
                 }
                 args.push('-i', filePath);
+                // Audio delay: read the audio from a second, time-shifted copy of the input
+                if (audioDelay) {
+                    if (startTime > 0) args.push('-ss', startTime.toFixed(3));
+                    args.push('-itsoffset', audioDelay.toFixed(3), '-i', filePath);
+                }
                 // Keep the original timeline so currentTime, subtitles and the seek bar stay correct after a restart
                 if (startTime > 0) {
                     args.push('-output_ts_offset', startTime.toFixed(3));
                 }
                 args.push('-map', '0:v:0');
-                args.push('-map', `0:a:${audioIndex}`);
+                args.push('-map', `${audioDelay ? 1 : 0}:a:${audioIndex}`);
 
                 if (transcodeVideo) {
                     args.push('-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '22', '-tune', 'zerolatency', '-pix_fmt', 'yuv420p');
@@ -284,9 +304,19 @@ function startServer() {
     });
 }
 
-function getStreamUrl(filePath, audioIndex = 0, startTime = 0, transcodeVideo = false) {
+function getStreamUrl(filePath, audioIndex = 0, startTime = 0, transcodeVideo = false, audioDelay = 0) {
     if (!serverPort) return null;
-    return `http://127.0.0.1:${serverPort}/stream?file=${encodeURIComponent(filePath)}&audio=${audioIndex}&start=${startTime}&transcodeVideo=${transcodeVideo ? 1 : 0}&token=${streamToken}&t=${Date.now()}`;
+    return `http://127.0.0.1:${serverPort}/stream?file=${encodeURIComponent(filePath)}&audio=${audioIndex}&start=${startTime}&transcodeVideo=${transcodeVideo ? 1 : 0}&delay=${Number(audioDelay) || 0}&token=${streamToken}&t=${Date.now()}`;
+}
+
+const ASSETS = {
+    'jassub-worker.wasm': 'application/wasm',
+    'jassub-worker-modern.wasm': 'application/wasm',
+    'default.woff2': 'font/woff2'
+};
+
+function getAssetUrl(name) {
+    return serverPort && ASSETS[name] ? `http://127.0.0.1:${serverPort}/asset/${name}?token=${streamToken}` : null;
 }
 
 function stopServer() {
@@ -310,6 +340,7 @@ function stopServer() {
 
 module.exports = {
     getBinaryPath,
+    getAssetUrl,
     startServer,
     stopServer,
     probeMedia,

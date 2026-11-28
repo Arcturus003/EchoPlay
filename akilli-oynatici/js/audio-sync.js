@@ -10,6 +10,8 @@
     let audioSourceNode = null;
     let speakerGainNode = null;
     let vocalFilter = null;
+    let nightCompressor = null;
+    let nightMode = false;
     let audioAnalyser = null;
     let isAudioEngineInitialized = false;
 
@@ -40,6 +42,14 @@
                 // Hoparlör ses kontrolü (Tarama sırasında cızırtıyı engellemek için)
                 speakerGainNode = audioCtx.createGain();
                 speakerGainNode.gain.value = 1;
+
+                // Gece modu: yüksek sesleri bastırıp kısıkları öne çıkaran kompresör (varsayılan devre dışı)
+                nightCompressor = audioCtx.createDynamicsCompressor();
+                nightCompressor.threshold.value = -40;
+                nightCompressor.knee.value = 20;
+                nightCompressor.ratio.value = 8;
+                nightCompressor.attack.value = 0.005;
+                nightCompressor.release.value = 0.25;
 
                 // Bağlantılar
                 audioSourceNode.connect(speakerGainNode);
@@ -174,14 +184,32 @@
         return foundSpeechTime;
     }
 
+    // Muted wins over night-mode makeup gain
     function setMuted(muted) {
-        if (speakerGainNode) speakerGainNode.gain.value = muted ? 0 : 1;
+        if (speakerGainNode) speakerGainNode.gain.value = muted ? 0 : (nightMode ? 2.2 : 1);
+    }
+
+    function setNightMode(videoElement, on) {
+        if (!init(videoElement)) return false;
+        nightMode = on;
+        try { audioSourceNode.disconnect(speakerGainNode); } catch (e) {}
+        try { audioSourceNode.disconnect(nightCompressor); } catch (e) {}
+        try { nightCompressor.disconnect(); } catch (e) {}
+        if (on) {
+            audioSourceNode.connect(nightCompressor);
+            nightCompressor.connect(speakerGainNode);
+        } else {
+            audioSourceNode.connect(speakerGainNode);
+        }
+        setMuted(false);
+        return true;
     }
 
     window.SpeechSyncEngine = {
         init,
         getInstantAudioEnergy,
         setMuted,
+        setNightMode,
         startVAD,
         stopVAD,
         findFirstDialogue
