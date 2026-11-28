@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>EchoPlay</title>
     <script src="vendor/hls.min.js"></script>
+    <script src="vendor/jassub/jassub.umd.js"></script>
     <link rel="stylesheet" href="vendor/phosphor/bold/style.css">
     <link rel="stylesheet" href="vendor/phosphor/fill/style.css">
     <link rel="stylesheet" href="vendor/phosphor/light/style.css">
@@ -280,7 +281,7 @@
                         <button class="menu-btn" id="uploadSubBtn" style="color: #4caf50; font-size: 11px; padding: 6px 8px; border-radius: 4px; width: auto; flex: none;">
                             <i class="ph-bold ph-upload-simple"></i> Yükle
                         </button>
-                        <input type="file" id="subFileInput" accept=".srt,.vtt" style="display:none;">
+                        <input type="file" id="subFileInput" accept=".srt,.vtt,.ass,.ssa" style="display:none;">
                     </div>
                 </div>
             </div>
@@ -827,6 +828,13 @@
                 } catch (e2) {
                     content = new TextDecoder('iso-8859-9').decode(buffer);
                 }
+            }
+            if (/\.(ass|ssa)$/i.test(file.name) && window.EchoAss) {
+                EchoAss.load(content, file.name);
+                document.getElementById('subtitleTracksList').querySelectorAll('.menu-btn').forEach(b => b.classList.remove('active'));
+                uploadSubBtn.classList.add('active');
+                closeAllMenus();
+                return;
             }
             if (file.name.toLowerCase().endsWith('.srt')) {
                 content = content.replace(/(\d{2}:\d{2}:\d{2}),(\d{3})/g, '$1.$2');
@@ -1608,6 +1616,10 @@
     const nextEpBtn = document.getElementById('nextEpBtn');
     nextEpBtn.addEventListener('click', (e) => {
         e.stopPropagation();
+        if (window.electronAPI && currentLocalVideoPath && window.playAdjacentEpisode) {
+            playAdjacentEpisode(1);
+            return;
+        }
         if (videoSrc && (videoSrc.startsWith('file://') || videoSrc.startsWith('blob:'))) {
             showFeedback('<i class="ph-bold ph-warning"></i> Yerel dosyalarda sonraki bölüm desteklenmiyor', window.innerWidth / 2);
             return;
@@ -1861,7 +1873,7 @@
         const name = (file.name || '').toLowerCase();
         const isVideo = (file.type && file.type.startsWith("video/")) || 
             ['.mp4', '.mkv', '.webm', '.m3u8', '.avi', '.mov', '.ts', '.flv', '.m4v'].some(ext => name.endsWith(ext));
-        const isSub = ['.srt', '.vtt'].some(ext => name.endsWith(ext));
+        const isSub = ['.srt', '.vtt', '.ass', '.ssa'].some(ext => name.endsWith(ext));
 
         if (isVideo) {
             loadUserVideo(file);
@@ -1959,7 +1971,7 @@
         activeTransmux = MediaStreamAdapter.loadTransmux(video, {
             duration: meta.duration,
             audioIndex,
-            getUrl: (start, audio) => window.electronAPI.getTransmuxStreamUrl(filePath, audio, start, meta.needsVideoTranscode),
+            getUrl: (start, audio) => window.electronAPI.getTransmuxStreamUrl(filePath, audio, start, meta.needsVideoTranscode, window.echoAudioDelay || 0),
             onError: () => showFeedback('<i class="ph-bold ph-warning"></i> Canlı çözümleme durdu', window.innerWidth / 2)
         });
         return activeTransmux;
@@ -2013,5 +2025,6 @@
 
     resetIdleTimer();
 </script>
+<script src="js/features.js"></script>
 </body>
 </html>

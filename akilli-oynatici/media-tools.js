@@ -1,0 +1,169 @@
+// Main-process helpers for player features: sibling episodes, screenshots, seek-bar
+// thumbnails, OP/ED skip times (AniSkip for anime, chromaprint intro match otherwise),
+// and ASS subtitle extraction with embedded fonts.
+const fs = require('node:fs');
+const path = require('node:path');
+const os = require('node:os');
+const crypto = require('node:crypto');
+const { spawn } = require('node:child_process');
+const { getBinaryPath } = require('./stream-server');
+
+const VIDEO_EXT = /\.(mp4|mkv|webm|m4v|mov|avi|ts|m2ts)$/i;
+
+function run(args, { stdout = false, stderr = false, timeoutMs = 120000, cwd } = {}) {
+    return new Promise((resolve) => {
+        const proc = spawn(getBinaryPath('ffmpeg'), args, cwd ? { cwd } : undefined);
+        const out = [], err = [];
+        if (stdout) proc.stdout.on('data', c => out.push(c)); else proc.stdout.resume();
+        proc.stderr.on('data', c => { if (stderr) err.push(c); });
+        const timer = setTimeout(() => proc.kill('SIGKILL'), timeoutMs);
+        proc.on('error', () => { clearTimeout(timer); resolve({ code: -1, out: Buffer.alloc(0), err: '' }); });
+        proc.on('close', (code) => { clearTimeout(timer); resolve({ code, out: Buffer.concat(out), err: Buffer.concat(err).toString('utf8') }); });
+    });
+}
+
+const fileKey = (filePath) => {
+    const st = fs.statSync(filePath);
+    return crypto.createHash('sha1').update(filePath + ':' + st.size + ':' + st.mtimeMs).digest('hex');
+};
+
+// ---- Sibling episodes -------------------------------------------------------------
+function listVideos(dir) {
+    return fs.readdirSync(dir).filter(f => VIDEO_EXT.test(f))
+        .sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
+}
+
+function adjacentEpisode(filePath, step) {
+    if (!filePath || !fs.existsSync(filePath)) return null;
+    const dir = path.dirname(filePath);
+    const files = listVideos(dir);
+    const i = files.indexOf(path.basename(filePath));
+    const next = files[i + step];
+    return i >= 0 && next ? path.join(dir, next) : null;
+}
+
+// ---- Screenshot -------------------------------------------------------------------
+async function screenshot(filePath, time, picturesDir) {
+    const outDir = path.join(picturesDir, 'EchoPlay');
+    fs.mkdirSync(outDir, { recursive: true });
+    const stamp = new Date(time * 1000).toISOString().substr(11, 8).replace(/:/g, '-');
+    const out = path.join(outDir, `${path.parse(filePath).name}_${stamp}.png`);
+    const r = await run(['-v', 'error', '-y', '-ss', time.toFixed(3), '-i', filePath, '-frames:v', '1', out]);
+    return r.code === 0 && fs.existsSync(out) ? out : null;
+}
+
+// ---- Seek-bar thumbnails (keyframes only: fast even for long files) ---------------
+const thumbJobs = new Map();
+function thumbnails(filePath, cacheRoot) {
+    const key = fileKey(filePath);
+    if (thumbJobs.has(key)) return thumbJobs.get(key);
+    const job = (async () => {
+        const dir = path.join(cacheRoot, 'thumbs', key);
+        const index = path.join(dir, 'index.json');
+        if (fs.existsSync(index)) return JSON.parse(fs.readFileSync(index, 'utf8'));
+        fs.mkdirSync(dir, { recursive: true });
+        const r = await run(['-v', 'info', '-skip_frame', 'nokey', '-i', filePath, '-an', '-sn',
+            '-vf', 'scale=176:-2,showinfo', '-fps_mode', 'passthrough', '-q:v', '6', path.join(dir, '%d.jpg')],
+            { stderr: true, timeoutMs: 300000 });
+        const times = [...r.err.matchAll(/pts_time:([\d.]+)/g)].map(m => parseFloat(m[1]));
+        if (!times.length) return null;
+        const result = { dir, times };
+        fs.writeFileSync(index, JSON.stringify(result));
+        return result;
+    })();
+    thumbJobs.set(key, job);
+    job.catch(() => thumbJobs.delete(key));
+    return job;
+}
+
+// ---- OP/ED skip times -------------------------------------------------------------
+async function getJson(url, opts = {}) {
+    const res = await fetch(url, { signal: AbortSignal.timeout(8000), ...opts, headers: { 'User-Agent': 'EchoPlay', ...(opts.headers || {}) } });
+    if (!res.ok) throw new Error(`${res.status}`);
+    return res.json();
+}
+
+async function aniSkip(title, episode, duration) {
+    if (!title || !episode) return [];
+    const q = await getJson('https://graphql.anilist.co', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ query: 'query($s:String){Media(search:$s,type:ANIME){idMal}}', variables: { s: title } })
+    }).catch(() => null);
+    const mal = q && q.data && q.data.Media && q.data.Media.idMal;
+    if (!mal) return [];
+    const d = await getJson(`https://api.aniskip.com/v2/skip-times/${mal}/${episode}?types[]=op&types[]=ed&types[]=recap&episodeLength=${Math.round(duration || 0)}`).catch(() => null);
+    return (d && d.found ? d.results : []).map(r => ({ type: r.skipType, start: r.interval.startTime, end: r.interval.endTime, source: 'AniSkip' }));
+}
+
+// Chromaprint intro match against a neighbouring episode (same idea as Jellyfin Intro Skipper)
+const FP_ITEM = 0.1238;          // seconds per chromaprint item
+const FP_SECONDS = 420;          // only the first 7 minutes; intros live there
+async function fingerprint(filePath) {
+    const r = await run(['-v', 'error', '-t', String(FP_SECONDS), '-i', filePath, '-vn', '-ac', '1',
+        '-f', 'chromaprint', '-fp_format', 'raw', '-'], { stdout: true });
+    if (r.code !== 0 || r.out.length < 400) return null;
+    return new Uint32Array(r.out.buffer.slice(r.out.byteOffset, r.out.byteOffset + (r.out.length & ~3)));
+}
+
+function popcount(x) {
+    x -= (x >>> 1) & 0x55555555;
+    x = (x & 0x33333333) + ((x >>> 2) & 0x33333333);
+    return (((x + (x >>> 4)) & 0x0F0F0F0F) * 0x01010101) >>> 24;
+}
+
+// Longest run where a[i] ~ b[i + shift]; returns the segment in a's timeline
+function longestCommon(a, b, minSeconds = 15) {
+    let best = null;
+    const minLen = Math.round(minSeconds / FP_ITEM);
+    for (let shift = -b.length + minLen; shift < a.length - minLen; shift++) {
+        let runStart = -1, misses = 0;
+        const lo = Math.max(0, -shift), hi = Math.min(a.length, b.length - shift);
+        for (let i = lo; i <= hi; i++) {
+            const match = i < hi && popcount(a[i] ^ b[i + shift]) <= 6;
+            if (match) { if (runStart < 0) runStart = i; misses = 0; continue; }
+            if (runStart >= 0 && i < hi && ++misses <= 3) continue;   // tolerate short glitches
+            if (runStart >= 0) {
+                const end = i - misses;
+                if (end - runStart >= minLen && (!best || end - runStart > best.end - best.start)) best = { start: runStart, end };
+            }
+            runStart = -1; misses = 0;
+        }
+    }
+    return best && { start: best.start * FP_ITEM, end: best.end * FP_ITEM };
+}
+
+async function introByFingerprint(filePath) {
+    const other = adjacentEpisode(filePath, 1) || adjacentEpisode(filePath, -1);
+    if (!other) return [];
+    const [a, b] = await Promise.all([fingerprint(filePath), fingerprint(other)]);
+    if (!a || !b) return [];
+    const seg = longestCommon(a, b);
+    return seg ? [{ type: 'op', start: seg.start, end: seg.end, source: 'Ses parmak izi' }] : [];
+}
+
+const skipCache = new Map();
+async function skipTimes(filePath, meta, duration) {
+    const key = filePath ? fileKey(filePath) : JSON.stringify(meta);
+    if (skipCache.has(key)) return skipCache.get(key);
+    let result = await aniSkip(meta && meta.title, meta && meta.episode, duration).catch(() => []);
+    if (!result.length && filePath) result = await introByFingerprint(filePath).catch(() => []);
+    skipCache.set(key, result);
+    return result;
+}
+
+// ---- ASS/SSA extraction with embedded fonts ----------------------------------------
+async function extractAss(filePath, subtitleIndex) {
+    const r = await run(['-v', 'error', '-i', filePath, '-map', `0:s:${subtitleIndex}`, '-c:s', 'copy', '-f', 'ass', 'pipe:1'], { stdout: true });
+    if (r.code !== 0 || !r.out.length) return null;
+    const fontDir = path.join(os.tmpdir(), 'echoplay-fonts', fileKey(filePath));
+    if (!fs.existsSync(fontDir)) {
+        fs.mkdirSync(fontDir, { recursive: true });
+        // Dumping attachments needs an output; ffmpeg exits non-zero but writes the files
+        await run(['-v', 'error', '-dump_attachment:t', '', '-i', filePath], { timeoutMs: 60000, cwd: fontDir }).catch(() => {});
+    }
+    const fonts = fs.readdirSync(fontDir).filter(f => /\.(ttf|otf|ttc|woff2?)$/i.test(f)).map(f => path.join(fontDir, f));
+    return { ass: r.out.toString('utf8'), fonts };
+}
+
+module.exports = { adjacentEpisode, listVideos, screenshot, thumbnails, skipTimes, aniSkip, introByFingerprint, longestCommon, extractAss, FP_ITEM };
