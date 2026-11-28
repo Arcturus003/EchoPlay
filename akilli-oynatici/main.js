@@ -4,6 +4,7 @@ const path = require('path');
 const fs = require('fs');
 const { pathToFileURL } = require('url');
 const streamServer = require('./stream-server');
+const subtitleSources = require('./subtitle-sources');
 
 // GPU Donanım Hızlandırması ve Video Çözücü Desteği (H.264, HEVC / H.265 vb.)
 app.commandLine.appendSwitch('enable-features', 'PlatformHEVCDecoderSupport');
@@ -104,6 +105,18 @@ if (!gotTheLock) {
     return await streamServer.detectSpeechOnset(filePath, startTime, duration);
   });
 
+
+  ipcMain.handle('find-subtitles', async (_event, filePath, meta, force) => {
+    return await subtitleSources.findSubtitles({ filePath, meta, force, userDataDir: app.getPath('userData') });
+  });
+
+  ipcMain.handle('download-subtitle-candidate', async (_event, url, filePath) => {
+    return await subtitleSources.downloadCandidate(url, filePath);
+  });
+
+  ipcMain.handle('score-subtitle', async (_event, filePath, vtt) => {
+    return await subtitleSources.scoreSubtitle(filePath, vtt);
+  });
 
   let isMini = false;
   let oldBounds = null;

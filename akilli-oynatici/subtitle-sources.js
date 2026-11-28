@@ -1,0 +1,268 @@
+// Multi-source subtitle finder (main process).
+// Sources: OpenSubtitles V3 (Stremio, keyless) + Gestdown (Addic7ed, keyless).
+// Candidates are ranked by file-hash match, release-name match, language and
+// downloads, then the top few are scored against the video's speech activity.
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const { spawn } = require('node:child_process');
+const { getBinaryPath } = require('./stream-server');
+
+const CINEMETA = 'https://v3-cinemeta.strem.io';
+const OS_V3 = 'https://opensubtitles-v3.strem.io';
+const GESTDOWN = 'https://api.gestdown.info';
+const LANGS = { tur: 'tr', tr: 'tr', eng: 'en', en: 'en' };
+const WIN = 0.1;            // speech mask resolution, seconds
+const MASK_SECONDS = 1200;  // shortcut: only the first 20 min are analysed; enough for alignment
+const AUDIO_SCORE_TOP = 4;  // how many candidates get downloaded and audio-scored
+
+async function getJson(url, ms = 8000) {
+    const res = await fetch(url, { signal: AbortSignal.timeout(ms), headers: { 'User-Agent': 'EchoPlay' } });
+    if (!res.ok) throw new Error(`${res.status} ${url}`);
+    return res.json();
+}
+
+async function getText(url, ms = 10000) {
+    const res = await fetch(url, { signal: AbortSignal.timeout(ms), headers: { 'User-Agent': 'EchoPlay' } });
+    if (!res.ok) throw new Error(`${res.status} ${url}`);
+    const buf = Buffer.from(await res.arrayBuffer());
+    const utf8 = new TextDecoder('utf-8').decode(buf);
+    // Legacy Turkish files are often Windows-1254
+    return utf8.includes('�') ? new TextDecoder('windows-1254').decode(buf) : utf8;
+}
+
+// OpenSubtitles hash: file size + 64-bit sum of the first and last 64 KiB
+function openSubtitlesHash(filePath) {
+    const size = fs.statSync(filePath).size;
+    if (size < 131072) return null;
+    const fd = fs.openSync(filePath, 'r');
+    try {
+        let sum = BigInt(size);
+        for (const pos of [0, size - 65536]) {
+            const buf = Buffer.alloc(65536);
+            fs.readSync(fd, buf, 0, 65536, pos);
+            for (let i = 0; i < 65536; i += 8) sum += buf.readBigUInt64LE(i);
+        }
+        return { hash: (sum & 0xFFFFFFFFFFFFFFFFn).toString(16).padStart(16, '0'), size };
+    } finally {
+        fs.closeSync(fd);
+    }
+}
+
+const norm = (s) => (s || '').toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, ' ').trim();
+const tokens = (s) => new Set(norm(s).split(' ').filter(t => t.length > 1));
+
+const SERIES_TYPES = new Set(['tvSeries', 'tvMiniSeries']);
+
+// IMDb suggestion API ranks by popularity; Cinemeta is the fallback.
+async function resolveImdb(title, isEpisode) {
+    const q = encodeURIComponent(title.toLowerCase());
+    const hits = await getJson(`https://v3.sg.media-imdb.com/suggestion/x/${q}.json`)
+        .then(d => (d.d || []).filter(x => /^tt\d+$/.test(x.id) && x.qid)
+            .map(x => ({ imdb: x.id, type: SERIES_TYPES.has(x.qid) ? 'series' : 'movie', name: x.l })))
+        .catch(() => []);
+    if (!hits.length) {
+        for (const type of ['series', 'movie']) {
+            const metas = await getJson(`${CINEMETA}/catalog/${type}/top/search=${q}.json`).then(d => d.metas || []).catch(() => []);
+            for (const m of metas) hits.push({ imdb: m.imdb_id || m.id, type, name: m.name });
+        }
+    }
+    const wantType = isEpisode ? 'series' : 'movie';
+    return hits.find(h => h.type === wantType) || hits[0] || null;
+}
+
+async function searchOpenSubtitlesV3(id, hashInfo) {
+    const extra = hashInfo ? `/videoHash=${hashInfo.hash}&videoSize=${hashInfo.size}` : '';
+    const data = await getJson(`${OS_V3}/subtitles/${id.type}/${id.key}${extra}.json`);
+    return (data.subtitles || []).filter(s => LANGS[s.lang]).map(s => ({
+        source: 'OpenSubtitles',
+        lang: LANGS[s.lang],
+        release: s.movieReleaseName || s.subtitleFileName || '',
+        downloads: parseInt(s.g, 10) || 0,
+        hashMatch: s.m === 'h',
+        url: s.url
+    }));
+}
+
+async function searchGestdown(name, season, episode) {
+    if (!season || !episode) return [];
+    // 404 means Addic7ed has no such show, not a failure
+    const shows = (await getJson(`${GESTDOWN}/shows/search/${encodeURIComponent(name)}`).catch(e => (e.message.startsWith('404') ? {} : Promise.reject(e)))).shows || [];
+    const show = shows.find(s => norm(s.name) === norm(name)) || shows[0];
+    if (!show) return [];
+    const out = [];
+    for (const [language, lang] of [['Turkish', 'tr'], ['English', 'en']]) {
+        const d = await getJson(`${GESTDOWN}/subtitles/get/${show.id}/${season}/${episode}/${language}`).catch(() => null);
+        for (const s of (d && d.matchingSubtitles) || []) {
+            if (!s.completed) continue;
+            out.push({ source: 'Addic7ed', lang, release: s.version || '', downloads: s.downloadCount || 0, hashMatch: false, url: GESTDOWN + s.downloadUri });
+        }
+    }
+    return out;
+}
+
+function rankCandidates(cands, fileName) {
+    const fileTok = tokens(fileName);
+    for (const c of cands) {
+        const rel = tokens(c.release);
+        let overlap = 0;
+        for (const t of rel) if (fileTok.has(t)) overlap++;
+        c.releaseScore = rel.size ? overlap / rel.size : 0;
+        c.rank = (c.hashMatch ? 100 : 0) + (c.lang === 'tr' ? 20 : 0) + c.releaseScore * 30 + Math.log10(1 + c.downloads) * 2;
+    }
+    // Dedupe identical releases from different sources, keep the best-ranked
+    const seen = new Map();
+    for (const c of cands.sort((a, b) => b.rank - a.rank)) {
+        const key = c.lang + '|' + norm(c.release);
+        if (!seen.has(key)) seen.set(key, c);
+    }
+    return [...seen.values()];
+}
+
+function toVtt(text) {
+    const body = text.replace(/^﻿/, '').replace(/\r/g, '');
+    if (body.startsWith('WEBVTT')) return body;
+    return 'WEBVTT\n\n' + body.replace(/(\d{1,2}:\d{2}:\d{2}),(\d{3})/g, '$1.$2');
+}
+
+function cueTimes(vtt) {
+    const out = [];
+    const re = /(\d{1,2}):(\d{2}):(\d{2})[.,](\d{3})\s*-->\s*(\d{1,2}):(\d{2}):(\d{2})[.,](\d{3})/g;
+    let m;
+    while ((m = re.exec(vtt))) {
+        const t = (h, mi, s, ms) => (+h) * 3600 + (+mi) * 60 + (+s) + (+ms) / 1000;
+        out.push([t(m[1], m[2], m[3], m[4]), t(m[5], m[6], m[7], m[8])]);
+    }
+    return out;
+}
+
+// Speech activity mask: 1 where the voice band (300-3400 Hz) is louder than the
+// file's own adaptive threshold, per 100 ms window.
+const maskCache = new Map();
+function speechMask(filePath) {
+    if (maskCache.has(filePath)) return maskCache.get(filePath);
+    const p = new Promise((resolve) => {
+        const proc = spawn(getBinaryPath('ffmpeg'), ['-v', 'quiet', '-t', String(MASK_SECONDS), '-i', filePath, '-vn',
+            '-af', 'highpass=f=300,lowpass=f=3400', '-ac', '1', '-ar', '8000', '-f', 's16le', 'pipe:1']);
+        const chunks = [];
+        proc.stdout.on('data', c => chunks.push(c));
+        proc.on('error', () => resolve(null));
+        proc.on('close', () => {
+            const buf = Buffer.concat(chunks);
+            const samples = new Int16Array(buf.buffer, buf.byteOffset, Math.floor(buf.length / 2));
+            const w = 8000 * WIN;
+            const energy = [];
+            for (let i = 0; i + w <= samples.length; i += w) {
+                let sum = 0;
+                for (let j = i; j < i + w; j++) sum += samples[j] * samples[j];
+                energy.push(Math.log10(1 + sum / w));
+            }
+            if (energy.length < 50) return resolve(null);
+            const sorted = [...energy].sort((a, b) => a - b);
+            const med = sorted[Math.floor(sorted.length * 0.5)], p90 = sorted[Math.floor(sorted.length * 0.9)];
+            const th = med + 0.4 * (p90 - med);
+            resolve(Uint8Array.from(energy, e => (e > th ? 1 : 0)));
+        });
+    });
+    maskCache.set(filePath, p);
+    return p;
+}
+
+// Fraction of subtitle time that lands on speech, at the best offset within +/-30 s.
+function alignScore(mask, cues, maxShift = 300) {
+    const n = mask.length;
+    const cueMask = new Uint8Array(n);
+    let total = 0;
+    for (const [a, b] of cues) {
+        for (let i = Math.max(0, Math.floor(a / WIN)); i < Math.min(n, Math.ceil(b / WIN)); i++) { cueMask[i] = 1; total++; }
+    }
+    if (total < 20) return null;
+    const hitsAt = (shift) => {
+        let hits = 0;
+        for (let i = 0; i < n; i++) if (cueMask[i]) { const j = i + shift; if (j >= 0 && j < n && mask[j]) hits++; }
+        return hits / total;
+    };
+    let best = { shift: 0, score: -1 };
+    for (let s = -maxShift; s <= maxShift; s++) {
+        const sc = hitsAt(s);
+        if (sc > best.score) best = { shift: s, score: sc };
+    }
+    // atZero: how well it fits without any shift (small tolerance for jitter)
+    let atZero = 0;
+    for (let s = -3; s <= 3; s++) atZero = Math.max(atZero, hitsAt(s));
+    return { offset: best.shift * WIN, score: best.score, atZero };
+}
+
+async function scoreSubtitle(filePath, vtt) {
+    const mask = filePath ? await speechMask(filePath) : null;
+    return mask ? alignScore(mask, cueTimes(vtt)) : null;
+}
+
+function cachePath(userDataDir, filePath, meta) {
+    let key = JSON.stringify([meta.title, meta.season, meta.episode]);
+    try { const st = fs.statSync(filePath); key += st.size + ':' + st.mtimeMs; } catch {}
+    return path.join(userDataDir, 'subtitle-cache', crypto.createHash('sha1').update(key).digest('hex') + '.json');
+}
+
+async function findSubtitles({ filePath, meta, userDataDir, force = false }) {
+    const cacheFile = userDataDir ? cachePath(userDataDir, filePath, meta) : null;
+    if (!force && cacheFile && fs.existsSync(cacheFile)) {
+        return { ...JSON.parse(fs.readFileSync(cacheFile, 'utf8')), cached: true };
+    }
+
+    const errors = [];
+    const fileName = filePath ? path.basename(filePath) : (meta.title || '');
+    const isEpisode = meta.episode > 0;
+    let id = meta.imdb ? { imdb: meta.imdb, type: isEpisode ? 'series' : 'movie', name: meta.title } : null;
+    if (!id && meta.title) id = await resolveImdb(meta.title, isEpisode).catch(e => { errors.push('Cinemeta: ' + e.message); return null; });
+
+    let hashInfo = null;
+    try { if (filePath) hashInfo = openSubtitlesHash(filePath); } catch {}
+
+    const jobs = [];
+    if (id) {
+        const key = id.type === 'series' ? `${id.imdb}:${meta.season || 1}:${meta.episode || 1}` : id.imdb;
+        jobs.push(searchOpenSubtitlesV3({ type: id.type, key }, hashInfo).catch(e => { errors.push('OpenSubtitles: ' + e.message); return []; }));
+    }
+    if (isEpisode) {
+        jobs.push(searchGestdown(meta.title || (id && id.name), meta.season || 1, meta.episode).catch(e => { errors.push('Addic7ed: ' + e.message); return []; }));
+    }
+    let cands = rankCandidates((await Promise.all(jobs)).flat(), fileName);
+    if (cands.some(c => c.lang === 'tr')) cands = cands.filter(c => c.lang === 'tr');
+
+    if (!cands.length) {
+        const reason = !id ? `"${meta.title}" için IMDb kaydı bulunamadı` : 'Kaynaklarda bu bölüm için altyazı yok';
+        return { best: null, candidates: [], reason, errors };
+    }
+
+    // Download and audio-score the top few; the rest stay as manual choices
+    const top = cands.slice(0, AUDIO_SCORE_TOP);
+    await Promise.all(top.map(async (c) => {
+        try {
+            c.vtt = toVtt(await getText(c.url));
+            c.audio = await scoreSubtitle(filePath, c.vtt);
+        } catch (e) { errors.push(`${c.source}: ${e.message}`); }
+    }));
+    const usable = top.filter(c => c.vtt);
+    if (!usable.length) return { best: null, candidates: [], reason: 'Altyazı dosyaları indirilemedi', errors };
+
+    // Hash match wins; otherwise the one that already fits the audio best without shifting
+    usable.sort((a, b) => (b.hashMatch - a.hashMatch) || ((b.audio ? b.audio.atZero : 0) - (a.audio ? a.audio.atZero : 0)) || (b.rank - a.rank));
+    const best = usable[0];
+    const strip = ({ vtt, ...c }) => c;
+    const result = { best: { ...strip(best), vtt: best.vtt, lang: best.lang }, candidates: cands.slice(0, 8).map(strip), reason: null, errors };
+    if (cacheFile) {
+        fs.mkdirSync(path.dirname(cacheFile), { recursive: true });
+        fs.writeFileSync(cacheFile, JSON.stringify(result));
+    }
+    return result;
+}
+
+async function downloadCandidate(url, filePath) {
+    // Only fetch from the sources this module itself returned
+    if (!/^https:\/\/([a-z0-9-]+\.)*(strem\.io|gestdown\.info)\//.test(url)) throw new Error('Bilinmeyen altyazı adresi');
+    const vtt = toVtt(await getText(url));
+    return { vtt, audio: await scoreSubtitle(filePath, vtt) };
+}
+
+module.exports = { findSubtitles, searchGestdown, downloadCandidate, scoreSubtitle, openSubtitlesHash, rankCandidates, alignScore, cueTimes, toVtt, resolveImdb };

@@ -28,6 +28,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   probeMedia: (filePath) => ipcRenderer.invoke('probe-media', filePath),
   getTransmuxStreamUrl: (filePath, audioIndex, startTime, transcodeVideo) => ipcRenderer.invoke('get-transmux-url', filePath, audioIndex, startTime, transcodeVideo),
   extractEmbeddedSubtitle: (filePath, subtitleIndex) => ipcRenderer.invoke('extract-embedded-subtitle', filePath, subtitleIndex),
-  detectSpeechOnset: (filePath, startTime, duration) => ipcRenderer.invoke('detect-speech-onset', filePath, startTime, duration)
+  detectSpeechOnset: (filePath, startTime, duration) => ipcRenderer.invoke('detect-speech-onset', filePath, startTime, duration),
+  findSubtitles: (filePath, meta, force) => ipcRenderer.invoke('find-subtitles', filePath, meta, force),
+  downloadSubtitleCandidate: (url, filePath) => ipcRenderer.invoke('download-subtitle-candidate', url, filePath),
+  scoreSubtitle: (filePath, vtt) => ipcRenderer.invoke('score-subtitle', filePath, vtt)
 });
 

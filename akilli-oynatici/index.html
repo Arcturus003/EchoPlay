@@ -262,6 +262,7 @@
                                 <i class="ph-bold ph-sparkle"></i> Otomatik Ara
                             </button>
                         </div>
+                        <div id="subtitleCandidatesList" style="display: flex; flex-direction: column; gap: 4px; max-height: 150px; overflow-y: auto; margin-top: 6px;"></div>
                     </div>
                 </div>
 
@@ -660,6 +661,22 @@
             
             showFeedback(`<i class="ph-bold ph-spinner-gap"></i> Altyazı Aranıyor...`, window.innerWidth / 2);
             
+            // Desktop: multi-source search in the main process (OpenSubtitles V3 + Addic7ed, ranked by hash/release/audio)
+            if (window.electronAPI && typeof window.electronAPI.findSubtitles === 'function') {
+                const plainMeta = { title: meta.title, season: meta.season, episode: meta.episode, imdb: meta.imdb };
+                const result = await window.electronAPI.findSubtitles(currentLocalVideoPath || '', plainMeta, !!customMeta);
+                renderSubtitleCandidates(result.candidates || []);
+                if (!result.best) {
+                    showFeedback(`<div style="font-size:16px; line-height:1.4;"><i class="ph-bold ph-warning" style="color:#e91e63;"></i><br>${escapeHtml(result.reason || 'Altyazı bulunamadı')}<br><span style="font-size:12px; opacity:0.8;">(Menüden orijinal adıyla aramayı deneyin)</span></div>`, window.innerWidth / 2);
+                    if (result.errors && result.errors.length) console.warn('[AutoSub]', result.errors);
+                    return;
+                }
+                applySubtitle(result.best.vtt, `${result.best.source} (${result.best.lang.toUpperCase()})`);
+                const fit = result.best.audio ? ` · Sese uyum %${Math.round(result.best.audio.atZero * 100)}` : '';
+                showFeedback(`<i class="ph-bold ph-subtitles"></i> ${escapeHtml(result.best.source)} ${result.best.lang.toUpperCase()} (${parsedDialogues.length} Diyalog)${fit}${result.cached ? ' · önbellek' : ''}`, window.innerWidth / 2);
+                return;
+            }
+
             const requestData = {
                 title: meta.title,
                 imdb_id: meta.imdb,
@@ -695,6 +712,41 @@
         }
     }
     // autoFetchSubtitles() artık sayfa yüklendiğinde değil, menüden seçilince tetiklenecek.
+
+    function escapeHtml(s) {
+        return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    }
+
+    function renderSubtitleCandidates(cands) {
+        const list = document.getElementById('subtitleCandidatesList');
+        if (!list) return;
+        list.innerHTML = '';
+        cands.forEach((c) => {
+            const btn = document.createElement('button');
+            btn.className = 'menu-btn';
+            btn.style.fontSize = '12px';
+            btn.style.padding = '6px 8px';
+            btn.title = c.release;
+            const tag = c.hashMatch ? ' ✓dosya' : '';
+            btn.innerHTML = `<i class="ph-bold ph-download-simple"></i> ${escapeHtml(c.source)} ${c.lang.toUpperCase()}${tag} · ${escapeHtml((c.release || '').slice(0, 28))}`;
+            btn.onclick = async (e) => {
+                e.stopPropagation();
+                showFeedback('<i class="ph-bold ph-spinner-gap"></i> Altyazı indiriliyor...', window.innerWidth / 2);
+                try {
+                    const r = await window.electronAPI.downloadSubtitleCandidate(c.url, currentLocalVideoPath || '');
+                    applySubtitle(r.vtt, `${c.source} (${c.lang.toUpperCase()})`);
+                    currentSubtitleMode = 'auto';
+                    list.querySelectorAll('.menu-btn').forEach(b => b.classList.remove('active'));
+                    btn.classList.add('active');
+                    const fit = r.audio ? ` · Sese uyum %${Math.round(r.audio.atZero * 100)}` : '';
+                    showFeedback(`<i class="ph-bold ph-subtitles"></i> ${escapeHtml(c.source)} (${parsedDialogues.length} Diyalog)${fit}`, window.innerWidth / 2);
+                } catch (err) {
+                    showFeedback(`<i class="ph-bold ph-warning"></i> İndirilemedi: ${escapeHtml(err.message)}`, window.innerWidth / 2);
+                }
+            };
+            list.appendChild(btn);
+        });
+    }
 
     function setSubtitleMode(mode, btnElement) {
         currentSubtitleMode = mode;
@@ -967,6 +1019,20 @@
         showFeedback('<i class="ph-bold ph-magic-wand"></i> İlk Diyalog Aranıyor...', window.innerWidth / 2);
         
         try {
+            // Desktop: whole-file audio correlation instead of the first-burst guess
+            if (window.electronAPI && typeof window.electronAPI.scoreSubtitle === 'function' && currentLocalVideoPath) {
+                const fit = await window.electronAPI.scoreSubtitle(currentLocalVideoPath, SubtitleEngine.generateVtt(parsedDialogues));
+                if (!fit) {
+                    showFeedback(`<i class="ph-bold ph-warning"></i> Ses analiz edilemedi`, window.innerWidth / 2);
+                } else if (Math.abs(fit.offset) > 0.2) {
+                    adjustSubtitleSync(fit.offset);
+                    showFeedback(`<i class="ph-bold ph-check-circle"></i> Sese Kilitlendi! (${fit.offset > 0 ? '+' : ''}${fit.offset.toFixed(1)}s)`, window.innerWidth / 2);
+                } else {
+                    showFeedback(`<i class="ph-bold ph-check"></i> Zaten Sese Uygun`, window.innerWidth / 2);
+                }
+                return;
+            }
+
             let foundSpeechTime = null;
             if (window.electronAPI && typeof window.electronAPI.detectSpeechOnset === 'function' && currentLocalVideoPath) {
                 foundSpeechTime = await window.electronAPI.detectSpeechOnset(currentLocalVideoPath, originalTime, 30);
