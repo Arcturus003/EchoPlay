@@ -1,16 +1,16 @@
-// Run: node test/media-tools.test.js <fixtureDir>
-// fixtureDir must hold show/Show S01E01.mp4 + show/Show S01E02.mp4 (E02 = 8 s other footage,
-// then E01's first 20 s, then more) and ass_test.mkv (ASS subtitle + attached font).
+// Run: node test/media-tools.test.js [testVideosDir]
+// Uses the set built by scripts/test-media.js (default ../sandbox-test/test-videos):
+// "10_EchoTest dizisi" has 3 episodes sharing a 35 s intro (E02 opens with 30 s of other footage),
+// and file 08 has an ASS subtitle with an attached Comic Sans font.
 const assert = require('node:assert');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const t = require('../media-tools');
 
-const fx = process.argv[2];
-if (!fx) { console.error('usage: node test/media-tools.test.js <fixtureDir>'); process.exit(2); }
-const ep1 = path.join(fx, 'show', 'Show S01E01.mp4');
-const ep2 = path.join(fx, 'show', 'Show S01E02.mp4');
+const fx = process.argv[2] || path.join(__dirname, '..', '..', 'sandbox-test', 'test-videos');
+const ep = (n) => path.join(fx, '10_EchoTest dizisi', `EchoTest S01E0${n}.mp4`);
+const [ep1, ep2, ep3] = [ep(1), ep(2), ep(3)];
 
 (async () => {
     // Cache pruning keeps the newest entries; state file round-trips
@@ -26,7 +26,7 @@ const ep2 = path.join(fx, 'show', 'Show S01E02.mp4');
 
     assert.strictEqual(t.adjacentEpisode(ep1, 1), ep2, 'next episode');
     assert.strictEqual(t.adjacentEpisode(ep2, -1), ep1, 'previous episode');
-    assert.strictEqual(t.adjacentEpisode(ep2, 1), null, 'no episode after last');
+    assert.strictEqual(t.adjacentEpisode(ep3, 1), null, 'no episode after last');
 
     // Synthetic fingerprint match: b contains a[100..300) at offset 50
     const a = Uint32Array.from({ length: 600 }, (_, i) => (i * 2654435761) >>> 0);
@@ -35,8 +35,11 @@ const ep2 = path.join(fx, 'show', 'Show S01E02.mp4');
     assert.ok(seg && Math.abs(seg.start / t.FP_ITEM - 100) <= 1 && Math.abs(seg.end / t.FP_ITEM - 300) <= 2, 'synthetic segment ' + JSON.stringify(seg));
 
     const intro = await t.introByFingerprint(ep1);
-    console.log('intro', intro);
-    assert.ok(intro.length && intro[0].start < 2 && Math.abs(intro[0].end - 20) < 3, 'real intro ~0-20 s');
+    console.log('intro E01', intro);
+    assert.ok(intro.length && intro[0].start < 2 && Math.abs(intro[0].end - 35) < 3, 'E01 intro ~0-35 s');
+    const intro2 = await t.introByFingerprint(ep2);
+    console.log('intro E02', intro2);
+    assert.ok(intro2.length && Math.abs(intro2[0].start - 30) < 3 && Math.abs(intro2[0].end - 65) < 3, 'E02 intro after cold open ~30-65 s');
 
     const shot = await t.screenshot(ep1, 5, os.tmpdir());
     assert.ok(shot && fs.statSync(shot).size > 10000, 'screenshot written');
@@ -46,9 +49,9 @@ const ep2 = path.join(fx, 'show', 'Show S01E02.mp4');
     console.log('thumbs', th.times.length, th.times.slice(0, 4));
     assert.ok(th.times.length >= 2 && fs.existsSync(path.join(th.dir, '1.jpg')), 'thumbnails');
 
-    const ass = await t.extractAss(path.join(fx, 'ass_test.mkv'), 0);
+    const ass = await t.extractAss(path.join(fx, '08_ToS klip - ASS altyazi + gomulu font.mkv'), 0);
     assert.ok(ass && ass.ass.includes('[Script Info]') && ass.ass.includes('Dialogue:'), 'ASS extracted');
-    assert.ok(ass.fonts.some(f => /arial\.ttf$/i.test(f)), 'attached font dumped ' + JSON.stringify(ass.fonts));
+    assert.ok(ass.fonts.some(f => /comic\.ttf$/i.test(f)), 'attached font dumped ' + JSON.stringify(ass.fonts));
 
     const op = await t.aniSkip('re zero', 1, 1515);
     console.log('aniskip', op);

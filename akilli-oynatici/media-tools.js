@@ -100,6 +100,7 @@ async function aniSkip(title, episode, duration) {
 // Chromaprint intro match against a neighbouring episode (same idea as Jellyfin Intro Skipper)
 const FP_ITEM = 0.1238;          // seconds per chromaprint item
 const FP_SECONDS = 420;          // only the first 7 minutes; intros live there
+const MAX_INTRO = 150;           // seconds; real openings are 1-2.5 min
 async function fingerprint(filePath) {
     const r = await run(['-v', 'error', '-t', String(FP_SECONDS), '-i', filePath, '-vn', '-ac', '1',
         '-f', 'chromaprint', '-fp_format', 'raw', '-'], { stdout: true });
@@ -134,8 +135,12 @@ function longestCommon(a, b, minSeconds = 15) {
     return best && { start: best.start * FP_ITEM, end: best.end * FP_ITEM };
 }
 
+// Episodes of one series have names that differ only in numbers (and [group]/[CRC] tags)
+const seriesStem = (p) => path.parse(p).name.replace(/\[[^\]]*\]|\([^)]*\)/g, '').replace(/\d+/g, '#').trim().toLowerCase();
+
 async function introByFingerprint(filePath) {
-    const other = adjacentEpisode(filePath, 1) || adjacentEpisode(filePath, -1);
+    const other = [adjacentEpisode(filePath, 1), adjacentEpisode(filePath, -1)]
+        .find(p => p && seriesStem(p) === seriesStem(filePath));
     if (!other) return [];
     const [a, b] = await Promise.all([fingerprint(filePath), fingerprint(other)]);
     if (!a || !b) return [];
@@ -143,7 +148,8 @@ async function introByFingerprint(filePath) {
     const seg = await runPure(`const FP_ITEM = ${FP_ITEM};
 ${popcount}
 ${longestCommon}`, 'longestCommon', [a, b]);
-    return seg ? [{ type: 'op', start: seg.start, end: seg.end, source: 'Ses parmak izi' }] : [];
+    // A shared stretch longer than any real opening means the files are cuts of the same video, not episodes
+    return seg && seg.end - seg.start <= MAX_INTRO ? [{ type: 'op', start: seg.start, end: seg.end, source: 'Ses parmak izi' }] : [];
 }
 
 const skipCache = new Map();
@@ -193,4 +199,4 @@ function saveState(file, state) {
     fs.renameSync(tmp, file);   // atomic replace: a crash mid-write never leaves a half file
 }
 
-module.exports = { pruneCache, loadState, saveState, adjacentEpisode, listVideos, screenshot, thumbnails, skipTimes, aniSkip, introByFingerprint, longestCommon, extractAss, FP_ITEM };
+module.exports = { VIDEO_EXT, pruneCache, loadState, saveState, adjacentEpisode, listVideos, screenshot, thumbnails, skipTimes, aniSkip, introByFingerprint, longestCommon, extractAss, FP_ITEM };

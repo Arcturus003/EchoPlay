@@ -25,8 +25,9 @@ if (!gotTheLock) {
     for (let i = 1; i < args.length; i++) {
       const arg = args[i];
       if (arg && !arg.startsWith('-')) {
-        let parsedPath = arg.toLowerCase().split('?')[0];
-        if (parsedPath.endsWith('.mp4') || parsedPath.endsWith('.mkv') || parsedPath.endsWith('.webm') || parsedPath.endsWith('.m3u8')) {
+        // Same extension list the player uses for episodes (.mov/.avi/.ts were ignored before)
+        const parsedPath = arg.split('?')[0];
+        if (mediaTools.VIDEO_EXT.test(parsedPath) || /\.m3u8$/i.test(parsedPath)) {
           return arg;
         }
       }
