@@ -4,7 +4,7 @@
   "description": "",
   "main": "main.js",
   "scripts": {
-    "test": "node test/metadata.test.js && node test/subtitle-sources.test.js",
+    "test": "node test/metadata.test.js && node test/subtitle-engine.test.js && node test/subtitle-sources.test.js && node test/media-tools.test.js",
     "start": "electron . --remote-debugging-port=9222",
     "build": "electron-builder --win",
     "vendor": "node scripts/vendor.js",
@@ -38,6 +38,13 @@
       {
         "from": "bin/",
         "to": "bin/",
+        "filter": [
+          "**/*"
+        ]
+      },
+      {
+        "from": "models/",
+        "to": "models/",
         "filter": [
           "**/*"
         ]

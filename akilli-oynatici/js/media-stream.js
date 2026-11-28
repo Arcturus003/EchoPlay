@@ -91,6 +91,15 @@
         transmux = null;
     }
 
+    // Seconds buffered ahead of t in the range that holds t. Ranges left over from an earlier
+    // position don't count: after a backward seek they would stall reading forever.
+    function bufferedAhead(sb, t) {
+        for (let i = 0; i < sb.buffered.length; i++) {
+            if (sb.buffered.start(i) <= t + 0.5 && sb.buffered.end(i) > t) return sb.buffered.end(i) - t;
+        }
+        return 0;
+    }
+
     function isBuffered(sb, t) {
         for (let i = 0; i < sb.buffered.length; i++) {
             if (t >= sb.buffered.start(i) && t < sb.buffered.end(i) - 0.5) return true;
@@ -121,14 +130,18 @@
             try { sb.abort(); } catch (e) {}
             try {
                 const url = await getUrl(start, state.audioIndex);
-                const reader = (await fetch(url, { signal: state.controller.signal })).body.getReader();
+                const res = await fetch(url, { signal: state.controller.signal });
+                // Fragments always start at 0; place them at the source time the server reports
+                const mediaStart = parseFloat(res.headers.get('X-Media-Start'));
+                await waitIdle(sb);
+                sb.timestampOffset = isFinite(mediaStart) ? mediaStart : start;
+                const reader = res.body.getReader();
                 for (;;) {
                     const { done, value } = await reader.read();
                     if (done || gen !== state.generation) break;
                     await waitIdle(sb);
                     // Throttle: don't decode the whole file into memory
-                    while (gen === state.generation && sb.buffered.length &&
-                           sb.buffered.end(sb.buffered.length - 1) - videoElement.currentTime > AHEAD_MAX) {
+                    while (gen === state.generation && bufferedAhead(sb, videoElement.currentTime) > AHEAD_MAX) {
                         await new Promise(r => { state.resume = r; });
                     }
                     if (gen !== state.generation) break;
