@@ -298,6 +298,7 @@ function stopServer() {
 }
 
 module.exports = {
+    getBinaryPath,
     startServer,
     stopServer,
     probeMedia,
