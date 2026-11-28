@@ -1,5 +1,3 @@
-try {
-
     const video = document.getElementById('myPlayer');
     const playPauseBtn = document.getElementById('playPauseBtn');
     const bigPlayBtn = document.getElementById('bigPlayBtn');
@@ -32,138 +30,9 @@ try {
     // Dr. Stone 3rd Season - 07.mp4                 -> Dr Stone S03B07
     // One_Punch_Man_2.Sezon_12.Bölüm_720p.mp4      -> One Punch Man S02B12
     // bleach_366.mp4                                -> bleach S01B366
+    // Parsing lives in js/metadata.js (tested in test/metadata.test.js)
     function detectVideoMetadata(src) {
-        const urlParams = new URLSearchParams(window.location.search);
-        
-        let imdb = urlParams.get('imdb') || urlParams.get('imdb_id') || null;
-        let season = parseInt(urlParams.get('s') || urlParams.get('season') || "0");
-        let episode = parseInt(urlParams.get('e') || urlParams.get('episode') || urlParams.get('b') || urlParams.get('bolum') || "0");
-        let title = urlParams.get('title') || urlParams.get('dizi');
-
-        let pathname = "";
-        let filename = "";
-        try {
-            const parsedUrl = new URL(src, window.location.href);
-            pathname = decodeURIComponent(parsedUrl.pathname);
-            filename = pathname.split('/').pop();
-        } catch (e) {
-            pathname = src;
-            filename = src.split('/').pop();
-        }
-
-        // Kalıp 1: OpenAni / Zyapbot CDN (/animes/<slug>/<season>/<episode>-...)
-        const animeMatch = pathname.match(/\/animes\/([^\/]+)\/(\d+)\/(\d+)/i);
-        let extractedSlug = "";
-        if (animeMatch) {
-            extractedSlug = animeMatch[1];
-            if (!season) season = parseInt(animeMatch[2]);
-            if (!episode) episode = parseInt(animeMatch[3]);
-        }
-
-        // IMDb Tespiti
-        if (!imdb) {
-            const imdbMatch = (pathname + filename).match(/tt\d{7,8}/i);
-            if (imdbMatch) imdb = imdbMatch[0];
-        }
-
-        // --- Dosya adını normalize et ---
-        let stripped = filename
-            .replace(/\.(mp4|mkv|webm|m3u8|avi|ts|mov|wmv|flv)$/i, '')
-            .replace(/\[[^\]]*\]/g, ' ')    // [TempestFansub], [1080p], [ABCD1234]
-            .replace(/\([^)]*\)/g, ' ');    // (BD 1080p), (WEB)
-        
-        // Alt çizgiyi boşluğa
-        stripped = stripped.replace(/_/g, ' ');
-        
-        // "7. Bölüm", "2. Sezon" kalıplarını normalize et (noktayı kaldır)
-        stripped = stripped
-            .replace(/(\d+)\.\s*(?=(?:bölüm|bolum|sezon|season))/gi, '$1 ')
-            .replace(/\./g, ' ')    // Kalan tüm noktaları boşluğa
-            .replace(/\s{2,}/g, ' ').trim();
-
-        // --- SEZON TESPİTİ ---
-        if (!season) {
-            const sp = [
-                /\b(\d{1,2})(?:st|nd|rd|th)\s+(?:season|sezon)\b/i,   // 3rd Season
-                /\b(\d{1,2})\s+(?:season|sezon)\b/i,                   // 2 Sezon
-                /\b(?:season|sezon)\s+0*(\d{1,2})\b/i,                 // Season 2
-                /\b(?:part|cour|kisim|kısım)\s+0*(\d{1,2})\b/i,        // Part 2
-                /\bR(\d)\b/,                                            // R2
-                /\bS0*(\d{1,2})\b(?!\w)/i,                              // S2
-            ];
-            // SxxExx birleşik kontrolü
-            const sxex = stripped.match(/\bS0*(\d{1,2})\s*E0*(\d{1,4})\b/i);
-            if (sxex) {
-                season = parseInt(sxex[1]);
-            } else {
-                for (const p of sp) { const m = stripped.match(p); if (m) { season = parseInt(m[1]); break; } }
-            }
-        }
-        if (!season) season = 1;
-
-        // --- BÖLÜM TESPİTİ ---
-        if (!episode) {
-            // SxxExx birleşik kontrolü
-            const sxex = stripped.match(/\bS0*(\d{1,2})\s*E0*(\d{1,4})\b/i);
-            if (sxex) {
-                episode = parseInt(sxex[2]);
-            } else {
-                const ep = [
-                    /\b(?:ep|episode)\s+0*(\d{1,4})\b/i,                   // Episode 5
-                    /\b(\d{1,4})\s+(?:bölüm|bolum)\b/i,                    // 7 Bölüm
-                    /\b(?:bölüm|bolum)\s+0*(\d{1,4})\b/i,                  // Bölüm 7
-                    /\bE0*(\d{1,4})\b/i,                                    // E05
-                    /\s-\s0*(\d{1,4})(?:v\d)?(?:\s|$)/i,                    // - 07
-                    /\s(\d{1,4})\s*$/i,                                     // sondaki numara
-                ];
-                for (const p of ep) { const m = stripped.match(p); if (m) { episode = parseInt(m[1]); break; } }
-            }
-        }
-        if (!episode) episode = 1;
-
-        // --- BAŞLIK TEMİZLEME ---
-        if (!title) {
-            if (extractedSlug) {
-                title = extractedSlug
-                    .replace(/[-_]+/g, ' ')
-                    .replace(/\b\w/g, c => c.toUpperCase());
-            } else {
-                let clean = stripped
-                    // Site isimleri ve gereksiz "izle" ekleri
-                    .replace(/\s*[-|]\s*(Tranimeizle|Dizigom|Dizilla|SezonlukDizi|YabanciDizi|Diziwatch|Sinefy|Dizipal|Anime izle|DiziBOX|DiziBOX).*$/gi, ' ')
-                    .replace(/(?:\s|^)([iİIı]zle|hd\s+[iİIı]zle|full\s+[iİIı]zle|türkçe dublaj|türkçe altyazılı|altyazılı [iİIı]zle)(?:\s|$)/gi, ' ')
-                    // Kalite/Codec
-                    .replace(/\b(1080p|720p|480p|360p|2160p|4k|uhd|fhd|hd|sd|web\s*dl|webrip|bdrip|dvdrip|bluray|blu\s*ray|x264|x265|hevc|h\s*264|h\s*265|avc|aac|flac|opus|10bit|8bit|hi10p|dual\s*audio|multi\s*sub|eng?\s*sub|tr\s*alt|türkçe\s*altyazılı?|hardcoded|softcoded)\b/gi, ' ')
-                    // SxxExx
-                    .replace(/\bS0*\d{1,2}\s*E0*\d{1,4}(?:v\d)?\b/gi, ' ')
-                    // Season/Sezon
-                    .replace(/\b\d{1,2}(?:st|nd|rd|th)\s+(?:season|sezon)\b/gi, ' ')
-                    .replace(/\b\d{1,2}\s+(?:season|sezon)\b/gi, ' ')
-                    .replace(/\b(?:season|sezon)\s+0*\d{1,2}\b/gi, ' ')
-                    .replace(/\b(?:part|cour|kisim|kısım)\s+0*\d{1,2}\b/gi, ' ')
-                    // Episode/Bölüm
-                    .replace(/\b(?:ep|episode)\s+0*\d{1,4}(?:v\d)?\b/gi, ' ')
-                    .replace(/\bE0*\d{1,4}(?:v\d)?\b/gi, ' ')
-                    .replace(/\b\d{1,4}\s+(?:bölüm|bolum)\b/gi, ' ')
-                    .replace(/\b(?:bölüm|bolum)\s+0*\d{1,4}\b/gi, ' ')
-                    .replace(/\b(?:bölüm|bolum)\b/gi, ' ')
-                    .replace(/\b(?:second)\b/gi, ' ')
-                    // Fansub tire formatı: - 07
-                    .replace(/\s-\s0*\d{1,4}(?:v\d)?\b/gi, ' ')
-                    // Versiyon/R tag/S tag
-                    .replace(/\bv\d\b/gi, ' ')
-                    .replace(/\bR\d\b/g, ' ')
-                    .replace(/\bS0*\d{1,2}\b/gi, ' ')
-                    // Sondaki yalnız numara
-                    .replace(/\s\d{1,4}\s*$/gi, ' ')
-                    .replace(/\s{2,}/g, ' ')
-                    .trim();
-                title = clean.length >= 2 ? clean : "Video";
-            }
-        }
-
-        const displayTitle = `${title} - S${season < 10 ? '0' : ''}${season}B${episode < 10 ? '0' : ''}${episode}`;
-        return { imdb, season, episode, title, displayTitle };
+        return MediaName.parse(src, Object.fromEntries(new URLSearchParams(window.location.search)), window.location.href);
     }
 
     // =========================================================================
@@ -171,82 +40,45 @@ try {
     // =========================================================================
     const urlParams = new URLSearchParams(window.location.search);
     let videoSrc = urlParams.get('video') || urlParams.get('src') || ''; 
-    let pageTitle = urlParams.get('tabTitle') || '';
-    
-    // Eğer pageTitle varsa onu kullan, yoksa videoSrc kullan
-    let metadataSource = pageTitle ? pageTitle : videoSrc;
-    let currentMeta = videoSrc ? detectVideoMetadata(metadataSource) : { displayTitle: "Video Bekleniyor...", title: "", season: null, episode: null, imdb: null };
+    // The browser extension passes the page title, which names the show better than a CDN URL
+    const pageTitle = urlParams.get('tabTitle') || '';
+    let currentMeta = videoSrc ? detectVideoMetadata(pageTitle || videoSrc) : { displayTitle: "Video Bekleniyor...", title: "", season: null, episode: null, imdb: null };
 
-    // Eklentiden video gelirse başlangıç ekranını gizle
     if (videoSrc) {
-        const splashScreen = document.getElementById('splashScreen');
-        if (splashScreen) splashScreen.style.display = 'none';
-        
-        const bigPlayBtn = document.getElementById('bigPlayBtn');
-        if (bigPlayBtn) bigPlayBtn.style.display = 'flex';
+        document.getElementById('splashScreen').style.display = 'none';
+        document.getElementById('bigPlayBtn').style.display = 'flex';
     }
 
-    // Iframe embed kaynaklarını tespit et
-    const isIframeEmbed = urlParams.get('type') === 'iframe' || (videoSrc && (videoSrc.includes('youtube.com') || videoSrc.includes('youtu.be') || videoSrc.includes('dood') || videoSrc.includes('filemoon') || videoSrc.includes('vimeo')));
-    
+    // Embed-only hosts can't be played as a raw stream: YouTube opens on its own site, others in an iframe
+    const isIframeEmbed = urlParams.get('type') === 'iframe' || /youtube\.com|youtu\.be|dood|filemoon|vimeo/i.test(videoSrc);
     if (isIframeEmbed) {
-        // YouTube yönlendirmesi (B Planı)
-        if (videoSrc.includes('youtube.com') || videoSrc.includes('youtu.be')) {
-            let watchUrl = videoSrc;
-            if (videoSrc.includes('/embed/')) {
-                watchUrl = videoSrc.split('?')[0].replace('/embed/', '/watch?v=');
-            }
-            
-            document.body.innerHTML = `
-                <div style="display:flex; flex-direction:column; justify-content:center; align-items:center; height:100vh; background:#0f0f13; color:white; font-family:sans-serif;">
-                    <i class="ph-bold ph-youtube-logo" style="font-size: 60px; color: #ff0000; margin-bottom: 20px;"></i>
-                    <h2>YouTube Yönlendirmesi</h2>
-                    <p style="color:#aaa;">Bu video dış sitelerde gömülü oynatılmaya kapatılmış.</p>
-                    <p>YouTube'da açılıyor...</p>
-                </div>
-            `;
-            
-            setTimeout(() => {
-                window.location.replace(watchUrl);
-            }, 1500);
-            throw new Error("Yönlendiriliyor...");
+        if (/youtube\.com|youtu\.be/i.test(videoSrc)) {
+            const watchUrl = videoSrc.includes('/embed/') ? videoSrc.split('?')[0].replace('/embed/', '/watch?v=') : videoSrc;
+            window.location.replace(watchUrl);
+        } else {
+            const iframe = document.createElement('iframe');
+            iframe.src = videoSrc;
+            iframe.style.cssText = 'width:100%;height:100%;border:none;';
+            iframe.setAttribute('allowfullscreen', 'true');
+            iframe.setAttribute('allow', 'autoplay; encrypted-media; picture-in-picture; fullscreen');
+            video.parentNode.replaceChild(iframe, video);
+            document.getElementById('controlsContainer').style.display = 'none';
+            document.getElementById('bigPlayBtn').style.display = 'none';
         }
-
-        // Diğer siteler (Doodstream, Filemoon vb.) için iframe devam ediyor
-        const iframe = document.createElement('iframe');
-        iframe.src = videoSrc;
-        iframe.style.width = '100%';
-        iframe.style.height = '100%';
-        iframe.style.border = 'none';
-        iframe.setAttribute('allowfullscreen', 'true');
-        iframe.setAttribute('allow', 'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share');
-        
-        video.parentNode.replaceChild(iframe, video);
-        
-        // Kontrolleri gizle çünkü iframe'de kendi kontrolleri var
-        document.getElementById('controlsContainer').style.display = 'none';
-        document.getElementById('bigPlayBtn').style.display = 'none';
-        
-        // Hata mesajı/uyarı göster
-        setTimeout(() => {
-            const fb = document.createElement('div');
-            fb.className = 'tap-feedback';
-            fb.innerHTML = '<i class="ph-bold ph-warning"></i> Gömülü oynatıcı tespit edildi. Özel kontroller devre dışı.';
-            fb.style.left = (window.innerWidth / 2) + 'px';
-            document.getElementById('videoWrapper').appendChild(fb);
-            setTimeout(() => { fb.style.opacity = '0'; }, 500);
-            setTimeout(() => { fb.remove(); }, 1000);
-        }, 1000);
-        
-        videoSrc = ""; 
+        videoSrc = '';
     }
-
-
 
     // Üst Bar Başlığını Güncelle
     document.getElementById('videoTitle').textContent = currentMeta.displayTitle;
 
     // Kesintisiz Kalite Değiştirme
+    function updateQualityMenu(btnElement) {
+        const btns = document.getElementById('qualityList').querySelectorAll('.menu-btn');
+        btns.forEach(b => b.classList.remove('active'));
+        if (btnElement) btnElement.classList.add('active');
+        closeAllMenus();
+    }
+
     function switchQuality(newSrc, newLabel, btnElement) {
         const wasPlaying = !video.paused;
         const currentTime = video.currentTime;
@@ -311,18 +143,17 @@ try {
                         qualityList.appendChild(btn);
                     });
                 });
-                
+
                 hls.on(Hls.Events.ERROR, function (event, data) {
                     if (data.fatal) {
                         switch (data.type) {
                             case Hls.ErrorTypes.NETWORK_ERROR:
-                                // fatal network error (e.g. 403 Forbidden because of missing Referer, or 404 Not Found)
-                                console.log("HLS Network Error:", data);
-                                showFeedback('<i class="ph-bold ph-warning-circle"></i> Sunucu erişimi reddetti. (Korsan koruması / 403). Lütfen sayfayı yenileyin veya farklı bir oynatıcı seçin.', window.innerWidth / 2);
+                                console.warn("HLS Network Error:", data);
+                                showFeedback('<i class="ph-bold ph-warning-circle"></i> Sunucu erişimi reddetti (403/Ağ Hatası)', window.innerWidth / 2);
                                 hls.destroy();
                                 break;
                             case Hls.ErrorTypes.MEDIA_ERROR:
-                                console.log("HLS Media Error, trying to recover...", data);
+                                console.log("HLS Media Error, recovering...", data);
                                 hls.recoverMediaError();
                                 break;
                             default:
@@ -368,139 +199,26 @@ try {
     }
 
     function parseVttCues(vttText) {
-        const cues = [];
-        if (!vttText) return cues;
-        const lines = vttText.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n');
-        let i = 0;
-
-        while (i < lines.length) {
-            const line = lines[i].trim();
-            if (line.includes('-->')) {
-                const parts = line.split('-->');
-                const startTime = parseTimestamp(parts[0]);
-                const endTime = parseTimestamp(parts[1].trim().split(' ')[0]);
-
-                i++;
-                let text = "";
-                while (i < lines.length && lines[i].trim() !== "" && !lines[i].includes('-->')) {
-                    if (!/^\d+$/.test(lines[i].trim())) {
-                        text += (text ? " " : "") + lines[i].trim();
-                    }
-                    i++;
-                }
-                const cleanText = text.replace(/<[^>]+>/g, '').trim();
-                if (cleanText && !isNaN(startTime)) {
-                    cues.push({ startTime, endTime, text: cleanText });
-                }
-            } else {
-                i++;
-            }
-        }
-        
-        cues.sort((a, b) => a.startTime - b.startTime);
-        
-        // Çakışma (Overlap) Konumlandırma Algoritması
-        // Eğer bir altyazı başladığında ekranda hala başka altyazılar varsa, yenisini ekranın üstüne taşı (Anime Stili).
-        for (let j = 0; j < cues.length; j++) {
-            let activeOverlaps = 0;
-            for (let k = 0; k < j; k++) {
-                // Eğer önceki bir altyazının bitişi, yenisinin başlangıcından sonraysa ekranda hala var demektir
-                if (cues[k].endTime > cues[j].startTime) {
-                    activeOverlaps++;
-                }
-            }
-            if (activeOverlaps > 0) {
-                // Her yeni çakışma için yukarıdan %5-%10'luk yer aç
-                cues[j].line = (activeOverlaps * 5) + "%"; 
-            }
-        }
-        return cues;
-    }
-
-    function formatVttTime(seconds) {
-        const h = Math.floor(seconds / 3600);
-        const m = Math.floor((seconds % 3600) / 60);
-        const s = Math.floor(seconds % 60);
-        const ms = Math.floor((seconds % 1) * 1000);
-        return `${h.toString().padStart(2, '0')}:${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}.${ms.toString().padStart(3, '0')}`;
-    }
-
-    function generateVtt(cues) {
-        let vtt = "WEBVTT\n\n";
-        cues.forEach(c => {
-            const settings = c.line ? ` line:${c.line}` : "";
-            vtt += `${formatVttTime(c.startTime)} --> ${formatVttTime(c.endTime)}${settings}\n${c.text}\n\n`;
-        });
-        return vtt;
+        return SubtitleEngine.parseVttCues(vttText);
     }
 
     let subtitleSyncOffset = 0;
 
     function adjustSubtitleSync(deltaSeconds) {
         if (!parsedDialogues || parsedDialogues.length === 0) return;
-
         subtitleSyncOffset += deltaSeconds;
-
-        // Sadece arka plan array'ini güncelle
-        for (let i = 0; i < parsedDialogues.length; i++) {
-            parsedDialogues[i].startTime = Math.max(0, parsedDialogues[i].startTime + deltaSeconds);
-            parsedDialogues[i].endTime = Math.max(0, parsedDialogues[i].endTime + deltaSeconds);
-        }
-
-        // Native cue'ları manipüle etmek Chrome'da "ghosting" (ekranda donup kalma) bug'ı yaratır.
-        // Bu yüzden tüm altyazı track'ini sıfırdan güvenle yeniden yaratıyoruz.
+        SubtitleEngine.adjustSync(parsedDialogues, deltaSeconds);
         applySubtitle(null, 'Senkronlu Altyazı', true);
-
         const sign = subtitleSyncOffset > 0 ? '+' : '';
         showFeedback(`<i class="ph-bold ph-clock"></i> Senkron: ${sign}${subtitleSyncOffset.toFixed(1)}s`, window.innerWidth / 2);
     }
 
     function applySubtitle(vttText, label = "Türkçe", isSyncAdjustment = false) {
         if (!isSyncAdjustment) {
-            parsedDialogues = parseVttCues(vttText);
-            subtitleSyncOffset = 0; // Yeni altyazı yüklendiğinde sıfırla
+            parsedDialogues = SubtitleEngine.parseVttCues(vttText);
+            subtitleSyncOffset = 0;
         }
-        
-        // Ham dosyayı değil, çakışmalardan (overlap) arındırılmış temiz dosyayı kullan
-        const cleanVtt = generateVtt(parsedDialogues);
-        const blob = new Blob([cleanVtt], { type: 'text/vtt' });
-        const blobUrl = URL.createObjectURL(blob);
-        
-        let existingTrack = document.getElementById('subtitleTrack');
-        if (existingTrack) {
-            // BUG FIX: Track'i DOM'dan silmeden önce kesinlikle gizli moda (hidden) al!
-            // Aksi takdirde silinen elementin o anki cue'su ekranda sonsuza kadar takılı kalır (ghosting/üst üste binme).
-            if (existingTrack.track) existingTrack.track.mode = 'hidden';
-            if (existingTrack.src) URL.revokeObjectURL(existingTrack.src);
-            existingTrack.remove();
-        }
-        
-        const newTrack = document.createElement('track');
-        newTrack.id = 'subtitleTrack';
-        newTrack.label = label;
-        newTrack.kind = 'subtitles';
-        newTrack.srclang = 'tr';
-        newTrack.default = true;
-        newTrack.src = blobUrl;
-        // Track yüklendiğinde ve cue'lar parse edildiğinde tetiklenecek event
-        newTrack.onload = () => {
-            if (video.textTracks && video.textTracks.length > 0) {
-                // Diğer tüm dahili (.mkv) altyazıları gizle
-                for (let i = 0; i < video.textTracks.length; i++) {
-                    video.textTracks[i].mode = 'hidden';
-                }
-                
-                // Sadece bizim yüklediğimiz track'i göster (hardsub/off değilse)
-                if (currentSubtitleMode !== 'hardsub' && currentSubtitleMode !== 'off') {
-                    newTrack.track.mode = 'showing';
-                }
-            }
-
-            // Otomatik senkron özelliği kullanıcının isteği üzerine video yüklenişinden kaldırıldı.
-            // Sadece menüden "Otomatik Altyazı" seçildiğinde veya Senkron butonuna tıklandığında çalışacak.
-        };
-
-        video.appendChild(newTrack);
+        SubtitleEngine.applyToVideo(parsedDialogues, video, label);
     }
 
     // Oynatıcı Başladığında Otomatik Altyazı Sorgula (Arka Planda Otonom Çeker)
@@ -511,35 +229,45 @@ try {
             
             showFeedback(`<i class="ph-bold ph-spinner-gap"></i> Altyazı Aranıyor...`, window.innerWidth / 2);
             
-            const requestData = {
-                title: meta.title,
-                imdb_id: meta.imdb,
-                season: meta.season,
-                episode: meta.episode,
-                lang: 'tr'
-            };
-            
-            const response = await fetch("https://buprmxeystecnnarhpnj.supabase.co/functions/v1/fetch-subtitle", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify(requestData)
-            });
-            
-            if (!response.ok) {
-                const errData = await response.json().catch(() => ({}));
-                const errMsg = errData.error || "Altyazı bulunamadı veya sunucu hatası.";
-                showFeedback(`<div style="font-size:16px; line-height:1.4;"><i class="ph-bold ph-warning" style="color:#e91e63;"></i><br>${errMsg}<br><span style="font-size:12px; opacity:0.8;">(Menüden orijinal adıyla aramayı deneyin)</span></div>`, window.innerWidth / 2);
-                console.warn("[AutoSub Error]", errMsg);
+            // Desktop: multi-source search in the main process (OpenSubtitles V3 + Addic7ed, ranked by hash/release/audio)
+            if (window.electronAPI && typeof window.electronAPI.findSubtitles === 'function') {
+                const plainMeta = { title: meta.title, season: meta.season, episode: meta.episode, imdb: meta.imdb };
+                const result = await window.electronAPI.findSubtitles(currentLocalVideoPath || '', plainMeta, !!customMeta);
+                renderSubtitleCandidates(result.candidates || []);
+                if (!result.best) {
+                    showFeedback(`<div style="font-size:16px; line-height:1.4;"><i class="ph-bold ph-warning" style="color:#e91e63;"></i><br>${escapeHtml(result.reason || 'Altyazı bulunamadı')}<br><span style="font-size:12px; opacity:0.8;">(Menüden orijinal adıyla aramayı deneyin)</span></div>`, window.innerWidth / 2);
+                    if (result.errors && result.errors.length) console.warn('[AutoSub]', result.errors);
+                    return;
+                }
+                applySubtitle(result.best.vtt, `${result.best.source} (${result.best.lang.toUpperCase()})`);
+                const fit = result.best.audio ? ` · Sese uyum %${Math.round(result.best.audio.atZero * 100)}` : '';
+                showFeedback(`<i class="ph-bold ph-subtitles"></i> ${escapeHtml(result.best.source)} ${result.best.lang.toUpperCase()} (${parsedDialogues.length} Diyalog)${fit}${result.cached ? ' · önbellek' : ''}`, window.innerWidth / 2);
                 return;
             }
-            const data = await response.json();
-            
-            if (data.vtt) {
-                applySubtitle(data.vtt, 'Otomatik Altyazı');
-                showFeedback(`<i class="ph-bold ph-subtitles"></i> Altyazı İndirildi (${parsedDialogues.length} Diyalog)`, window.innerWidth / 2);
-            } else {
-                showFeedback(`<i class="ph-bold ph-warning"></i> Altyazı Bulunamadı`, window.innerWidth / 2);
+
+            // Web: browser-side search. Cinemeta and OpenSubtitles V3 both allow CORS.
+            // shortcut: single source, no hash/audio ranking; desktop path above does the full job.
+            const isEpisode = meta.episode > 0;
+            let imdb = meta.imdb;
+            let type = isEpisode ? 'series' : 'movie';
+            if (!imdb) {
+                for (const t of (isEpisode ? ['series', 'movie'] : ['movie', 'series'])) {
+                    const res = await fetch(`https://v3-cinemeta.strem.io/catalog/${t}/top/search=${encodeURIComponent(meta.title)}.json`);
+                    const hit = res.ok ? ((await res.json()).metas || [])[0] : null;
+                    if (hit) { imdb = hit.imdb_id || hit.id; type = t; break; }
+                }
             }
+            const subs = imdb ? await fetch(`https://opensubtitles-v3.strem.io/subtitles/${type}/${type === 'series' ? `${imdb}:${meta.season || 1}:${meta.episode || 1}` : imdb}.json`)
+                .then(r => r.ok ? r.json() : { subtitles: [] }).then(d => d.subtitles || []) : [];
+            const pick = subs.find(s => s.lang === 'tur') || subs.find(s => s.lang === 'eng');
+            if (!pick) {
+                const reason = imdb ? 'Bu bölüm için altyazı yok' : `"${meta.title}" bulunamadı`;
+                showFeedback(`<div style="font-size:16px; line-height:1.4;"><i class="ph-bold ph-warning" style="color:#e91e63;"></i><br>${escapeHtml(reason)}<br><span style="font-size:12px; opacity:0.8;">(Menüden orijinal adıyla aramayı deneyin)</span></div>`, window.innerWidth / 2);
+                return;
+            }
+            const text = await (await fetch(pick.url)).text();
+            applySubtitle(text.startsWith('WEBVTT') ? text : SubtitleEngine.srtToVtt(text), pick.lang === 'tur' ? 'Türkçe' : 'English');
+            showFeedback(`<i class="ph-bold ph-subtitles"></i> Altyazı İndirildi (${parsedDialogues.length} Diyalog)`, window.innerWidth / 2);
         } catch (e) {
             console.log("Otonom altyazı çekme bilgisi:", e);
             showFeedback(`<i class="ph-bold ph-warning"></i> Bağlantı Hatası: ${e.message}`, window.innerWidth / 2);
@@ -547,9 +275,44 @@ try {
     }
     // autoFetchSubtitles() artık sayfa yüklendiğinde değil, menüden seçilince tetiklenecek.
 
+    function escapeHtml(s) {
+        return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    }
+
+    function renderSubtitleCandidates(cands) {
+        const list = document.getElementById('subtitleCandidatesList');
+        if (!list) return;
+        list.innerHTML = '';
+        cands.forEach((c) => {
+            const btn = document.createElement('button');
+            btn.className = 'menu-btn';
+            btn.style.fontSize = '12px';
+            btn.style.padding = '6px 8px';
+            btn.title = c.release;
+            const tag = c.hashMatch ? ' ✓dosya' : '';
+            btn.innerHTML = `<i class="ph-bold ph-download-simple"></i> ${escapeHtml(c.source)} ${c.lang.toUpperCase()}${tag} · ${escapeHtml((c.release || '').slice(0, 28))}`;
+            btn.onclick = async (e) => {
+                e.stopPropagation();
+                showFeedback('<i class="ph-bold ph-spinner-gap"></i> Altyazı indiriliyor...', window.innerWidth / 2);
+                try {
+                    const r = await window.electronAPI.downloadSubtitleCandidate(c.url, currentLocalVideoPath || '');
+                    applySubtitle(r.vtt, `${c.source} (${c.lang.toUpperCase()})`);
+                    currentSubtitleMode = 'auto';
+                    list.querySelectorAll('.menu-btn').forEach(b => b.classList.remove('active'));
+                    btn.classList.add('active');
+                    const fit = r.audio ? ` · Sese uyum %${Math.round(r.audio.atZero * 100)}` : '';
+                    showFeedback(`<i class="ph-bold ph-subtitles"></i> ${escapeHtml(c.source)} (${parsedDialogues.length} Diyalog)${fit}`, window.innerWidth / 2);
+                } catch (err) {
+                    showFeedback(`<i class="ph-bold ph-warning"></i> İndirilemedi: ${escapeHtml(err.message)}`, window.innerWidth / 2);
+                }
+            };
+            list.appendChild(btn);
+        });
+    }
+
     function setSubtitleMode(mode, btnElement) {
         currentSubtitleMode = mode;
-        document.getElementById('fansubList').querySelectorAll('.menu-btn').forEach(b => b.classList.remove('active'));
+        document.getElementById('subtitleTracksList').querySelectorAll('.menu-btn').forEach(b => b.classList.remove('active'));
         if (btnElement) btnElement.classList.add('active');
         closeAllMenus();
 
@@ -563,7 +326,6 @@ try {
             if (video.textTracks && video.textTracks.length > 0) {
                 for (let i = 0; i < video.textTracks.length; i++) video.textTracks[i].mode = 'hidden';
             }
-            initAudioEngine();
             if (parsedDialogues.length === 0) {
                 autoFetchSubtitles(); // Arka plan zıplamaları için veriyi sessizce çek
             }
@@ -620,108 +382,184 @@ try {
         if (!file) return;
         const reader = new FileReader();
         reader.onload = function(evt) {
-            let content = evt.target.result;
-            if (file.name.endsWith('.srt')) {
+            const buffer = evt.target.result;
+            let content;
+            try {
+                content = new TextDecoder('utf-8', { fatal: true }).decode(buffer);
+            } catch (err) {
+                try {
+                    content = new TextDecoder('windows-1254').decode(buffer);
+                } catch (e2) {
+                    content = new TextDecoder('iso-8859-9').decode(buffer);
+                }
+            }
+            if (/\.(ass|ssa)$/i.test(file.name) && window.EchoAss) {
+                EchoAss.load(content, file.name);
+                document.getElementById('subtitleTracksList').querySelectorAll('.menu-btn').forEach(b => b.classList.remove('active'));
+                uploadSubBtn.classList.add('active');
+                closeAllMenus();
+                return;
+            }
+            if (file.name.toLowerCase().endsWith('.srt')) {
                 content = content.replace(/(\d{2}:\d{2}:\d{2}),(\d{3})/g, '$1.$2');
                 content = "WEBVTT\n\n" + content;
             }
             currentSubtitleMode = 'auto';
             applySubtitle(content, 'Özel Altyazı');
-            document.getElementById('fansubList').querySelectorAll('.menu-btn').forEach(b => b.classList.remove('active'));
+            document.getElementById('subtitleTracksList').querySelectorAll('.menu-btn').forEach(b => b.classList.remove('active'));
             uploadSubBtn.classList.add('active');
             closeAllMenus();
             showFeedback(`<i class="ph-bold ph-upload-simple"></i> Altyazı Yüklendi (${parsedDialogues.length} Diyalog)`, window.innerWidth / 2);
         };
-        reader.readAsText(file);
+        reader.readAsArrayBuffer(file);
     });
 
     // =========================================================================
-    // 🎙️ 4. OTONOM SES ANALİZİ VE VAD (WEB AUDIO API)
+    // 🎛️ ÇOKLU SES & GÖMÜLÜ ALTYAZI YÖNETİMİ (AUDIO & SUBTITLE TRACKS)
     // =========================================================================
-    let audioCtx = null;
-    let audioSourceNode = null;
-    let speakerGainNode = null;
-    let vocalFilter = null;
-    let audioAnalyser = null;
-    let isAudioEngineInitialized = false;
+    let currentLocalVideoPath = '';
+    let currentMediaTracks = { audioTracks: [], subtitleTracks: [] };
+    let activeAudioTrackIndex = 0;
 
-    function initAudioEngine() {
-        if (isAudioEngineInitialized && audioCtx && audioCtx.state === 'running') return;
-        try {
-            const AudioContextClass = window.AudioContext || window.webkitAudioContext;
-            if (!AudioContextClass) return;
-
-            if (!audioCtx) {
-                audioCtx = new AudioContextClass();
-                audioSourceNode = audioCtx.createMediaElementSource(video);
-
-                // İnsan sesi için bandpass filtreleme (300Hz - 3400Hz)
-                vocalFilter = audioCtx.createBiquadFilter();
-                vocalFilter.type = 'bandpass';
-                vocalFilter.frequency.value = 1000;
-                vocalFilter.Q.value = 1.0;
-
-                // Spektrum Analizörü
-                audioAnalyser = audioCtx.createAnalyser();
-                audioAnalyser.fftSize = 512;
-                audioAnalyser.smoothingTimeConstant = 0.2;
-
-                // Hoparlör ses şiddeti kontrolü (Tarama sırasında cızırtıyı engellemek için)
-                speakerGainNode = audioCtx.createGain();
-                speakerGainNode.gain.value = 1;
-
-                // Bağlantılar: Hoparlör (Gain üzerinden) + Ses Analiz Hattı
-                audioSourceNode.connect(speakerGainNode);
-                speakerGainNode.connect(audioCtx.destination);
-
-                audioSourceNode.connect(vocalFilter);
-                vocalFilter.connect(audioAnalyser);
-
-                isAudioEngineInitialized = true;
+    const quickSyncTrackBtn = document.getElementById('quickSyncTrackBtn');
+    if (quickSyncTrackBtn) {
+        quickSyncTrackBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            if (!parsedDialogues || parsedDialogues.length === 0) {
+                showFeedback('<i class="ph-bold ph-warning"></i> Önce bir altyazı seçin', window.innerWidth / 2);
+                return;
             }
+            fastForwardSync();
+        });
+    }
 
-            if (audioCtx && audioCtx.state === 'suspended') {
-                audioCtx.resume();
+    function updateTrackMenus(meta, filePath) {
+        currentLocalVideoPath = filePath || '';
+        currentMediaTracks = meta || { audioTracks: [], subtitleTracks: [] };
+        activeAudioTrackIndex = 0;
+
+        const badge = document.getElementById('activeAudioCodecBadge');
+        const audioList = document.getElementById('audioTracksList');
+        const subList = document.getElementById('subtitleTracksList');
+
+        if (!audioList || !subList) return;
+
+        // Ses Rozeti Güncelle
+        if (badge) {
+            if (meta && meta.audioTracks && meta.audioTracks.length > 0) {
+                const firstAudio = meta.audioTracks[0];
+                badge.textContent = `${(firstAudio.codec || 'SES').toUpperCase()} ${firstAudio.channels || 2}ch`;
+                badge.style.color = firstAudio.isSupported ? '#00e676' : '#ff9800';
+            } else {
+                badge.textContent = 'Varsayılan';
+                badge.style.color = '#00e676';
             }
-        } catch (e) {
-            console.warn("Web Audio Motoru:", e);
+        }
+
+        // Ses Parçalarını Doldur
+        audioList.innerHTML = '';
+        if (meta && meta.audioTracks && meta.audioTracks.length > 0) {
+            meta.audioTracks.forEach((track, idx) => {
+                const btn = document.createElement('button');
+                btn.className = `menu-btn ${idx === activeAudioTrackIndex ? 'active' : ''}`;
+                btn.style.fontSize = '12px';
+                btn.style.padding = '6px 8px';
+                const tag = track.isSupported ? '' : ' <span style="font-size:11px; color:#ff9800;">(Canlı)</span>';
+                btn.innerHTML = `<i class="ph-bold ph-speaker-high"></i> ${escapeHtml(track.title || ('Ses ' + (idx + 1)))}${tag}`;
+                btn.onclick = (e) => {
+                    e.stopPropagation();
+                    switchAudioTrack(track, idx);
+                };
+                audioList.appendChild(btn);
+            });
+        } else {
+            audioList.innerHTML = '<button class="menu-btn active" style="font-size: 12px; padding: 6px 8px;"><i class="ph-bold ph-speaker-high"></i> Varsayılan Ses</button>';
+        }
+
+        // Gömülü Altyazı Parçalarını Doldur
+        subList.innerHTML = `
+            <button class="menu-btn ${currentSubtitleMode === 'off' ? 'active' : ''}" id="subOffBtn" data-sub-mode="off" style="font-size: 12px; padding: 6px 8px;">
+                <i class="ph-bold ph-eye-slash"></i> Kapalı
+            </button>
+            <button class="menu-btn ${currentSubtitleMode === 'auto' ? 'active' : ''}" id="subAutoBtn" data-sub-mode="auto" style="font-size: 12px; padding: 6px 8px;">
+                <i class="ph-bold ph-sparkle"></i> Otomatik Ara
+            </button>
+        `;
+
+        if (meta && meta.subtitleTracks && meta.subtitleTracks.length > 0) {
+            meta.subtitleTracks.forEach((sub) => {
+                const subBtn = document.createElement('button');
+                subBtn.className = 'menu-btn';
+                subBtn.style.fontSize = '12px';
+                subBtn.style.padding = '6px 8px';
+                subBtn.innerHTML = `<i class="ph-bold ph-subtitles"></i> ${escapeHtml(sub.title || 'Gömülü Altyazı')}`;
+                subBtn.onclick = (e) => {
+                    e.stopPropagation();
+                    selectEmbeddedSubtitle(sub, subBtn);
+                };
+                subList.appendChild(subBtn);
+            });
         }
     }
 
-    ['click', 'keydown', 'play', 'touchstart'].forEach(evt => {
-        window.addEventListener(evt, () => { initAudioEngine(); }, { once: true });
-    });
+    async function switchAudioTrack(track, trackIndex) {
+        if (trackIndex === activeAudioTrackIndex) return;
+        activeAudioTrackIndex = trackIndex;
 
-    function getInstantAudioEnergy() {
-        if (!audioAnalyser) return 0;
-        const buffer = new Uint8Array(audioAnalyser.frequencyBinCount);
-        audioAnalyser.getByteFrequencyData(buffer);
-        let sum = 0;
-        for (let i = 0; i < buffer.length; i++) sum += buffer[i];
-        return sum / buffer.length;
+        document.querySelectorAll('#audioTracksList .menu-btn').forEach((b, i) => {
+            b.classList.toggle('active', i === trackIndex);
+        });
+
+        const curTime = video.currentTime;
+        const wasPaused = video.paused;
+
+        if (window.electronAPI && typeof window.electronAPI.getTransmuxStreamUrl === 'function' && currentLocalVideoPath) {
+            showFeedback(`<i class="ph-bold ph-waveform"></i> ${escapeHtml(track.title || 'Ses')} akışına geçiliyor...`, window.innerWidth / 2);
+            if (activeTransmux) {
+                await activeTransmux.setAudioIndex(track.audioIndex);
+            } else {
+                // Natively playing file: switch to the transmux stream at the same position
+                startTransmux(currentLocalVideoPath, currentMediaTracks, track.audioIndex);
+                video.addEventListener('loadedmetadata', () => {
+                    video.currentTime = curTime;
+                    if (wasPaused) video.pause();
+                }, { once: true });
+            }
+        }
     }
 
+    async function selectEmbeddedSubtitle(sub, btnElement) {
+        if (window.electronAPI && typeof window.electronAPI.extractEmbeddedSubtitle === 'function' && currentLocalVideoPath) {
+            showFeedback(`<i class="ph-bold ph-download-simple"></i> Altyazı ayıklanıyor: ${escapeHtml(sub.title)}`, window.innerWidth / 2);
+            const vttText = await window.electronAPI.extractEmbeddedSubtitle(currentLocalVideoPath, sub.subtitleIndex);
+            if (vttText) {
+                const cues = SubtitleEngine.parseVttCues(vttText);
+                parsedDialogues = cues;
+                SubtitleEngine.applyToVideo(cues, video, sub.title);
+                currentSubtitleMode = 'auto';
+
+                document.querySelectorAll('#subtitleTracksList .menu-btn').forEach(b => b.classList.remove('active'));
+                if (btnElement) btnElement.classList.add('active');
+
+                showFeedback(`<i class="ph-bold ph-subtitles"></i> ${escapeHtml(sub.title)} Aktif (${cues.length} Diyalog)`, window.innerWidth / 2);
+            } else {
+                showFeedback('<i class="ph-bold ph-warning"></i> Gömülü altyazı okunamadı', window.innerWidth / 2);
+            }
+        }
+    }
+
+    // =========================================================================
+    // 🎙️ 4. OTONOM SES ANALİZİ VE VAD (WEB AUDIO API - Sadece İstenildiğinde)
+    // =========================================================================
     const vadIndicator = document.getElementById('vadIndicator');
-    function monitorVAD() {
-        if (isDialogSkipMode && audioAnalyser && !video.paused) {
-            const energy = getInstantAudioEnergy();
-            if (vadIndicator) {
-                vadIndicator.style.display = 'block';
-                if (energy > 20) {
-                    vadIndicator.style.background = '#00e676';
-                    vadIndicator.style.boxShadow = '0 0 8px #00e676';
-                } else {
-                    vadIndicator.style.background = '#666';
-                    vadIndicator.style.boxShadow = 'none';
-                }
-            }
-        } else if (vadIndicator) {
-            vadIndicator.style.display = isDialogSkipMode ? 'block' : 'none';
-            vadIndicator.style.background = '#e91e63';
+    function checkStartVAD() {
+        if (isDialogSkipMode) {
+            SpeechSyncEngine.init(video);
+            SpeechSyncEngine.startVAD(video, vadIndicator, isDialogSkipMode);
+        } else {
+            SpeechSyncEngine.stopVAD(vadIndicator);
         }
-        requestAnimationFrame(monitorVAD);
     }
-    requestAnimationFrame(monitorVAD);
 
     // =========================================================================
     // 🎧 AKILLI SES SENKRONU (Fast-Forward Audio-Subtitle Sync)
@@ -747,80 +585,37 @@ try {
     async function fastForwardSync() {
         if (!parsedDialogues || parsedDialogues.length === 0 || isScanningAudio || isSeekingLock) return;
         
-        initAudioEngine();
-        
         isScanningAudio = true;
         isSeekingLock = true;
         
         const originalTime = video.currentTime;
-        const wasPlaying = !video.paused;
-
         showFeedback('<i class="ph-bold ph-magic-wand"></i> İlk Diyalog Aranıyor...', window.innerWidth / 2);
         
-        if (speakerGainNode) speakerGainNode.gain.value = 0;
-        video.playbackRate = 4;
-        
         try {
-            await video.play().catch(() => {});
-            
-            // MANUEL MOD: Kullanıcının olduğu zamandan ileriye doğru ilk konuşmayı arar.
-            let probe = originalTime;
-            let maxIter = 100; // max 150 saniye tarar
-            
-            let foundSpeechTime = null;
-            let iterations = 0;
-
-            while (iterations < maxIter) {
-                iterations++;
-                probe += 1.5;
-                if (probe >= video.duration || probe >= originalTime + 180) break;
-                
-                video.currentTime = probe;
-                await new Promise(r => video.addEventListener('seeked', r, { once: true }));
-                await new Promise(r => setTimeout(r, 40));
-
-                const energy = getInstantAudioEnergy();
-                if (energy > 18) {
-                    // POTANSİYEL SES BULUNDU. PEKİ BU GERÇEKTEN BİR İNSAN DİYALOĞU MU? (Müzik/Gürültü Koruması)
-                    let isDialogue = false;
-                    let energies = [];
-                    
-                    // Sesi yarım saniye boyunca detaylı analiz et (Hece boşluklarını ara)
-                    for (let j = 0; j < 25; j++) {
-                        energies.push(getInstantAudioEnergy());
-                        await new Promise(r => setTimeout(r, 20));
-                    }
-                    
-                    let avg = energies.reduce((a, b) => a + b, 0) / energies.length;
-                    let drops = 0;
-                    
-                    // İnsan konuşmasında nefes ve sessiz harf boşlukları olur (mikro enerji düşüşleri)
-                    // Müzik ve stüdyo jeneriklerinde ise enerji genelde sürekli yüksek seyreder.
-                    for (let k = 1; k < energies.length; k++) {
-                        if (energies[k - 1] > avg && energies[k] < avg * 0.7) {
-                            drops++;
-                        }
-                    }
-                    
-                    if (drops >= 1) {
-                        isDialogue = true; // Heceleme tespit edildi -> İnsan Sesi
-                    } else {
-                        console.log(`[SmartSync] ${probe.toFixed(1)}s'deki ses sürekli/müzik olarak reddedildi.`);
-                    }
-
-                    if (isDialogue) {
-                        foundSpeechTime = probe;
-                        break;
-                    }
+            // Desktop: whole-file audio correlation instead of the first-burst guess
+            if (window.electronAPI && typeof window.electronAPI.scoreSubtitle === 'function' && currentLocalVideoPath) {
+                const fit = await window.electronAPI.scoreSubtitle(currentLocalVideoPath, SubtitleEngine.generateVtt(parsedDialogues));
+                if (!fit) {
+                    showFeedback(`<i class="ph-bold ph-warning"></i> Ses analiz edilemedi`, window.innerWidth / 2);
+                } else if (Math.abs(fit.offset) > 0.2) {
+                    adjustSubtitleSync(fit.offset);
+                    showFeedback(`<i class="ph-bold ph-check-circle"></i> Sese Kilitlendi! (${fit.offset > 0 ? '+' : ''}${fit.offset.toFixed(1)}s)`, window.innerWidth / 2);
+                } else {
+                    showFeedback(`<i class="ph-bold ph-check"></i> Zaten Sese Uygun`, window.innerWidth / 2);
                 }
+                return;
             }
 
+            const foundSpeechTime = await SpeechSyncEngine.findFirstDialogue(video, originalTime, 60);
+
             if (foundSpeechTime !== null) {
-                const firstSubTime = parsedDialogues[0].startTime;
+                let targetSub = parsedDialogues.find(sub => sub.startTime >= originalTime);
+                if (!targetSub) targetSub = parsedDialogues[0];
+                
+                const firstSubTime = targetSub ? targetSub.startTime : parsedDialogues[0].startTime;
                 const offset = foundSpeechTime - firstSubTime;
-                if (Math.abs(offset) > 0.5) {
-                    const delta = offset - subtitleSyncOffset;
-                    adjustSubtitleSync(delta);
+                if (Math.abs(offset) > 0.4) {
+                    adjustSubtitleSync(offset);
                     showFeedback(`<i class="ph-bold ph-check-circle"></i> Sese Kilitlendi! (${offset > 0 ? '+' : ''}${offset.toFixed(1)}s)`, window.innerWidth / 2);
                 } else {
                     showFeedback(`<i class="ph-bold ph-check"></i> Zaten Sese Uygun`, window.innerWidth / 2);
@@ -828,18 +623,9 @@ try {
             } else {
                 showFeedback(`<i class="ph-bold ph-warning"></i> Diyalog Bulunamadı`, window.innerWidth / 2);
             }
-
         } catch (err) {
             console.error("FastForward Sync Hatası:", err);
         } finally {
-            video.playbackRate = 1;
-            if (speakerGainNode) speakerGainNode.gain.value = 1;
-            
-            video.currentTime = originalTime;
-            
-            if (wasPlaying) await video.play().catch(() => {});
-            else video.pause();
-            
             setTimeout(() => {
                 isScanningAudio = false;
                 isSeekingLock = false;
@@ -847,20 +633,22 @@ try {
         }
     }
 
+
     let isDialogSkipMode = false;
     const dialogSkipToggle = document.getElementById('dialogSkipToggle');
     dialogSkipToggle.addEventListener('click', (e) => {
         e.stopPropagation();
         isDialogSkipMode = !isDialogSkipMode;
-        initAudioEngine();
         if (isDialogSkipMode) {
             dialogSkipToggle.style.color = '#e91e63';
             dialogSkipToggle.title = 'Akıllı Diyalog & Ses Atlama (Açık)';
             showFeedback('<i class="ph-bold ph-quotes"></i> Diyalog Atlama Açık', window.innerWidth / 2);
+            checkStartVAD();
         } else {
             dialogSkipToggle.style.color = '';
             dialogSkipToggle.title = 'Akıllı Diyalog & Ses Atlama (Kapalı)';
             showFeedback('<i class="ph-bold ph-quotes"></i> Diyalog Atlama Kapalı', window.innerWidth / 2);
+            checkStartVAD();
         }
         resetIdleTimer();
     });
@@ -903,7 +691,7 @@ try {
 
     async function scanAndSkipAudio(direction) {
         if (isSeekingLock || isScanningAudio) return;
-        initAudioEngine();
+        if (!SpeechSyncEngine.init(video)) return jumpTime(direction === 'forward' ? 10 : -10);
 
         isScanningAudio = true;
         isSeekingLock = true;
@@ -914,7 +702,7 @@ try {
         const maxScanSeconds = 25;
 
         // Tarama bildirimini sadece ses yoksa sonradan gösterelim veya cızırtı/hızlı sarma sesi duyulmasın diye sessize alalım
-        if (speakerGainNode) speakerGainNode.gain.value = 0;
+        SpeechSyncEngine.setMuted(true);
         video.playbackRate = 4;
         
         try {
@@ -938,16 +726,19 @@ try {
                 }
 
                 video.currentTime = probe;
-                await new Promise(r => video.addEventListener('seeked', r, { once: true }));
+                await Promise.race([
+                    new Promise(r => video.addEventListener('seeked', r, { once: true })),
+                    new Promise(r => setTimeout(r, 1200))
+                ]);
                 await new Promise(r => setTimeout(r, 40));
 
-                const energy = getInstantAudioEnergy();
+                const energy = SpeechSyncEngine.getInstantAudioEnergy();
                 if (energy > 18) { // Threshold increased from 16 to 18 to reduce false positives in musical scenes
                     // DİYALOG DOĞRULAMASI (Müzik atlama)
                     let isDialogue = false;
                     let energies = [];
                     for (let j = 0; j < 25; j++) {
-                        energies.push(getInstantAudioEnergy());
+                        energies.push(SpeechSyncEngine.getInstantAudioEnergy());
                         await new Promise(r => setTimeout(r, 20));
                     }
                     let avg = energies.reduce((a, b) => a + b, 0) / energies.length;
@@ -964,7 +755,7 @@ try {
             }
 
             video.playbackRate = 1;
-            if (speakerGainNode) speakerGainNode.gain.value = 1;
+            SpeechSyncEngine.setMuted(false);
 
             if (foundSpeechTime !== null) {
                 video.currentTime = foundSpeechTime;
@@ -986,7 +777,7 @@ try {
         } catch (err) {
             console.error("Ses tarama hatası:", err);
             video.playbackRate = 1;
-            if (speakerGainNode) speakerGainNode.gain.value = 1;
+            SpeechSyncEngine.setMuted(false);
             if (wasPlaying) video.play().catch(() => {});
             else video.pause();
         } finally {
@@ -1000,7 +791,6 @@ try {
 
     function skipDialog(direction) {
         if (isSeekingLock) return;
-        initAudioEngine();
 
         let cues = parsedDialogues;
         if (!cues || cues.length === 0) {
@@ -1071,14 +861,8 @@ try {
     function togglePlay() {
         if (video.paused) {
             video.play().catch(err => {
-                const errMsg = err && err.message ? err.message : err.toString();
-                
-                // "The play() request was interrupted by a call to pause()" gibi
-                // asenkron hatalarda kullanıcıyı rahatsız etmemek ve eklenti simgesinde hata rozeti 
-                // çıkartmamak için bu tür zararsız hataları tamamen yutuyoruz (konsola bile yazmıyoruz).
-                if (!errMsg.includes("interrupted by a call to pause") && !errMsg.includes("supported source was found")) {
-                    console.log("Oynatma hatası (Log):", errMsg);
-                }
+                console.error("Video oynatma hatası:", err);
+                alert("Oynatma Hatası: " + err.message);
             });
         } else {
             video.pause();
@@ -1098,6 +882,7 @@ try {
     video.addEventListener('play', () => {
         playPauseBtn.innerHTML = '<i class="ph-fill ph-pause"></i>';
         bigPlayBtn.style.display = 'none'; 
+        checkStartVAD();
         resetIdleTimer();
     });
     
@@ -1106,6 +891,25 @@ try {
         bigPlayBtn.style.display = 'flex'; 
         videoWrapper.classList.remove('idle');
         clearTimeout(idleTimer);
+        checkStartVAD();
+    });
+
+    video.addEventListener('error', () => {
+        if (video.error) {
+            console.warn('Video oynatma hatası:', video.error);
+            showFeedback('<i class="ph-bold ph-warning-circle"></i> Video formatı/codec desteklenmiyor', window.innerWidth / 2);
+        }
+    });
+
+    let codecCheckTimer = null;
+    video.addEventListener('loadedmetadata', () => {
+        if (codecCheckTimer) clearTimeout(codecCheckTimer);
+        codecCheckTimer = setTimeout(() => {
+            const isAudioOnly = /\.(mp3|wav|ogg|m4a|aac|flac)$/i.test(currentMeta?.rawTitle || currentMeta?.displayTitle || videoSrc || '');
+            if (video.videoWidth === 0 && video.videoHeight === 0 && videoSrc && !isAudioOnly) {
+                showFeedback('<i class="ph-bold ph-warning-circle"></i> Görüntü akışı çözülemedi (Desteklenmeyen codec)', window.innerWidth / 2);
+            }
+        }, 800);
     });
 
     function formatTime(seconds) {
@@ -1309,6 +1113,9 @@ try {
     }
 
     videoWrapper.addEventListener('mousemove', resetIdleTimer);
+    // Capture phase: remember whether controls were hidden before this touch reveals them
+    let wasIdleOnTouch = false;
+    videoWrapper.addEventListener('touchstart', () => { wasIdleOnTouch = videoWrapper.classList.contains('idle'); }, true);
     videoWrapper.addEventListener('touchstart', resetIdleTimer);
     videoWrapper.addEventListener('click', resetIdleTimer);
 
@@ -1327,10 +1134,20 @@ try {
 
     // Mobil Çift Dokunma (dblclick mobilde güvenilmez)
     let lastTapTime = 0;
+    let tapTimeout = null;
     video.addEventListener('touchend', (e) => {
+        e.preventDefault();
+        
+        // Eğer menüler açıksa, sadece onları kapat ve işlemi anında bitir
+        if (settingsMenu.classList.contains('show') || fansubMenu.classList.contains('show')) {
+            closeAllMenus();
+            lastTapTime = 0;
+            return;
+        }
+        
         const now = Date.now();
         if (now - lastTapTime < 300) {
-            e.preventDefault();
+            clearTimeout(tapTimeout);
             const touch = e.changedTouches[0];
             const screenWidth = window.innerWidth;
             if (touch.clientX < screenWidth / 3) {
@@ -1343,6 +1160,11 @@ try {
             lastTapTime = 0;
         } else {
             lastTapTime = now;
+            tapTimeout = setTimeout(() => {
+                // Tap on hidden controls only brings them back (as on mobile video apps)
+                if (!wasIdleOnTouch) togglePlay();
+                resetIdleTimer();
+            }, 300);
         }
     });
 
@@ -1357,6 +1179,14 @@ try {
     const nextEpBtn = document.getElementById('nextEpBtn');
     nextEpBtn.addEventListener('click', (e) => {
         e.stopPropagation();
+        if (window.electronAPI && currentLocalVideoPath && window.playAdjacentEpisode) {
+            playAdjacentEpisode(1);
+            return;
+        }
+        if (videoSrc && (videoSrc.startsWith('file://') || videoSrc.startsWith('blob:'))) {
+            showFeedback('<i class="ph-bold ph-warning"></i> Yerel dosyalarda sonraki bölüm desteklenmiyor', window.innerWidth / 2);
+            return;
+        }
         if (currentMeta && currentMeta.episode) {
             const currentEp = currentMeta.episode;
             const nextEp = currentEp + 1;
@@ -1405,14 +1235,13 @@ try {
     const pipBtn = document.getElementById('pipBtn');
     pipBtn.addEventListener('click', async (e) => {
         e.stopPropagation();
-        try {
-            const { ipcRenderer } = require('electron');
-            ipcRenderer.send('toggle-pip');
-        } catch (err) {
+        if (window.electronAPI && typeof window.electronAPI.togglePiP === 'function') {
+            window.electronAPI.togglePiP();
+        } else {
             // Electron yoksa (mobil/web) standart PiP API kullan
             try {
                 if (document.pictureInPictureElement) await document.exitPictureInPicture();
-                else await video.requestPictureInPicture();
+                else if (video.requestPictureInPicture) await video.requestPictureInPicture();
             } catch (e2) { console.error("PiP Hatası:", e2); }
         }
     });
@@ -1527,6 +1356,19 @@ try {
                 e.preventDefault(); 
                 fullScreenBtn.click();
                 break;
+            case 'KeyO':
+                e.preventDefault();
+                const videoInput = document.getElementById('localVideoInput');
+                if (videoInput) videoInput.click();
+                break;
+            case 'KeyP':
+                e.preventDefault();
+                if (window.electronAPI && typeof window.electronAPI.togglePiP === 'function') {
+                    window.electronAPI.togglePiP();
+                } else if (pipBtn) {
+                    pipBtn.click();
+                }
+                break;
         }
     });
 
@@ -1567,84 +1409,112 @@ try {
         });
     }
 
-    // Drag & Drop
-    videoWrapper.addEventListener('dragover', (e) => {
-        e.preventDefault();
-        videoWrapper.style.boxShadow = 'inset 0 0 50px rgba(233, 30, 99, 0.5)';
+    // Drag & Drop (Pencere geneli ve kapsayıcı)
+    ['dragenter', 'dragover'].forEach(eventType => {
+        window.addEventListener(eventType, (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            videoWrapper.style.boxShadow = 'inset 0 0 50px rgba(233, 30, 99, 0.5)';
+        });
     });
-    videoWrapper.addEventListener('dragleave', (e) => {
-        e.preventDefault();
-        videoWrapper.style.boxShadow = 'none';
+
+    ['dragleave', 'drop'].forEach(eventType => {
+        window.addEventListener(eventType, (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            videoWrapper.style.boxShadow = 'none';
+        });
     });
-    videoWrapper.addEventListener('drop', (e) => {
+
+    window.addEventListener("drop", (e) => {
         e.preventDefault();
-        videoWrapper.style.boxShadow = 'none';
-        const file = e.dataTransfer.files[0];
-        if (file && file.type.startsWith('video/')) {
+        e.stopPropagation();
+        videoWrapper.style.boxShadow = "none";
+        const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+        if (!file) return;
+
+        const name = (file.name || '').toLowerCase();
+        const isVideo = (file.type && file.type.startsWith("video/")) || 
+            ['.mp4', '.mkv', '.webm', '.m3u8', '.avi', '.mov', '.ts', '.flv', '.m4v'].some(ext => name.endsWith(ext));
+        const isSub = ['.srt', '.vtt', '.ass', '.ssa'].some(ext => name.endsWith(ext));
+
+        if (isVideo) {
             loadUserVideo(file);
-        } else if (file && (file.name.endsWith('.srt') || file.name.endsWith('.vtt'))) {
-            // Eğer altyazı sürüklenmişse altyazı yükleyiciyi tetikle
+        } else if (isSub) {
             const dt = new DataTransfer();
             dt.items.add(file);
-            document.getElementById('subFileInput').files = dt.files;
-            document.getElementById('subFileInput').dispatchEvent(new Event('change'));
+            document.getElementById("subFileInput").files = dt.files;
+            document.getElementById("subFileInput").dispatchEvent(new Event("change"));
         }
     });
 
     function loadUserVideo(file) {
-        document.getElementById('splashScreen').style.display = 'none';
-        document.getElementById('bigPlayBtn').style.display = 'none';
+        document.getElementById("splashScreen").style.display = "none";
+        document.getElementById("bigPlayBtn").style.display = "none";
         
+        const rawPath = (window.electronAPI && typeof window.electronAPI.getPathForFile === 'function')
+            ? window.electronAPI.getPathForFile(file)
+            : (file.path || '');
+
         const fileUrl = URL.createObjectURL(file);
         videoSrc = fileUrl;
         
-        // Metadata'yı yeni dosya adına göre güncelle
+        const nameLower = (file.name || '').toLowerCase();
+        const sourceUrl = nameLower.endsWith(".m3u8") && window.electronAPI && rawPath ? window.electronAPI.toFileUrl(rawPath) : fileUrl;
+        videoSrc = sourceUrl;
+        const useProbe = !!(window.electronAPI && typeof window.electronAPI.probeMedia === 'function' && rawPath);
+        if (useProbe) openLocalFile(sourceUrl, rawPath);
+        else loadMediaSource(sourceUrl, rawPath);
+        
         currentMeta = detectVideoMetadata(file.name);
-        document.getElementById('videoTitle').textContent = currentMeta.displayTitle;
+        document.getElementById("videoTitle").textContent = currentMeta.displayTitle;
         
-        // Videoyu yükle
-        video.removeAttribute('crossorigin');
-        video.src = fileUrl;
-        video.play().catch(e => console.log('Oynatma hatası:', e));
-        
-        // Altyazıları sıfırla
         parsedDialogues = [];
         if (video.textTracks && video.textTracks.length > 0) {
             for (let i = 0; i < video.textTracks.length; i++) {
-                video.textTracks[i].mode = 'hidden';
+                video.textTracks[i].mode = "hidden";
             }
         }
         
-        const customTrack = document.getElementById('subtitleTrack');
+        const customTrack = document.getElementById("subtitleTrack");
         if (customTrack) {
-            customTrack.src = '';
-            if(customTrack.track) customTrack.track.mode = 'hidden';
+            customTrack.src = "";
+            if(customTrack.track) customTrack.track.mode = "hidden";
         }
 
-        showFeedback(`<i class="ph-bold ph-folder-open"></i> Yüklendi: ${currentMeta.displayTitle}`, window.innerWidth / 2);
+        showFeedback('<i class="ph-bold ph-folder-open"></i> Yüklendi: ' + escapeHtml(currentMeta.displayTitle), window.innerWidth / 2);
         
-        // Yeni video için otonom altyazı çekmeyi başlat
-        // Sadece auto moddaysa değil, genel olarak çeksin (hardsub atlama için de lazım)
-        setTimeout(() => autoFetchSubtitles(), 1000); 
+        if (!useProbe && file.name.toLowerCase().endsWith('.mkv') && typeof SubtitleEngine.parseMatroskaTracks === 'function') {
+            const slice = file.slice(0, 2 * 1024 * 1024);
+            slice.arrayBuffer().then(buf => {
+                const parsed = SubtitleEngine.parseMatroskaTracks(buf);
+                if (parsed && (parsed.audio.length || parsed.subtitle.length)) {
+                    updateTrackMenus({
+                        audioTracks: parsed.audio.map((a, i) => ({ title: a.name, codec: a.codec, isSupported: true, audioIndex: i })),
+                        subtitleTracks: parsed.subtitle.map((s, i) => ({ title: s.name, codec: s.codec, subtitleIndex: i })),
+                        hasUnsupportedAudio: false,
+                        needsTransmux: false
+                    }, '');
+                }
+            }).catch(() => {});
+        }
+
     }
 
-    try {
-        const { ipcRenderer } = require('electron');
-        ipcRenderer.on('open-external-file', (event, filePath) => {
+    if (window.electronAPI && typeof window.electronAPI.onOpenExternalFile === 'function') {
+        window.electronAPI.onOpenExternalFile((filePath) => {
             document.getElementById('splashScreen').style.display = 'none';
             document.getElementById('bigPlayBtn').style.display = 'none';
             
-            const fileUrl = 'file:///' + filePath.replace(/\\/g, '/');
+            const fileUrl = window.electronAPI.toFileUrl ? window.electronAPI.toFileUrl(filePath) : ('file:///' + filePath.replace(/\\/g, '/'));
             videoSrc = fileUrl;
             
             const fileName = filePath.split('\\').pop().split('/').pop();
             currentMeta = detectVideoMetadata(fileName);
             document.getElementById('videoTitle').textContent = currentMeta.displayTitle;
             
-            video.removeAttribute('crossorigin');
-            video.src = fileUrl;
-            video.play().catch(e => console.log('Oynatma hatası:', e));
-            
+            openLocalFile(fileUrl, filePath);
+
             parsedDialogues = [];
             if (video.textTracks && video.textTracks.length > 0) {
                 for (let i = 0; i < video.textTracks.length; i++) video.textTracks[i].mode = 'hidden';
@@ -1654,44 +1524,76 @@ try {
                 customTrack.src = '';
                 if(customTrack.track) customTrack.track.mode = 'hidden';
             }
+
         });
-    } catch(e) {}
+    }
+
+    // Desktop: probe first, then either play the file directly or through the ffmpeg transmux stream
+    let activeTransmux = null;
+    function startTransmux(filePath, meta, audioIndex) {
+        activeTransmux = MediaStreamAdapter.loadTransmux(video, {
+            duration: meta.duration,
+            audioIndex,
+            getUrl: (start, audio) => window.electronAPI.getTransmuxStreamUrl(filePath, audio, start, meta.needsVideoTranscode, window.echoAudioDelay || 0),
+            onError: () => showFeedback('<i class="ph-bold ph-warning"></i> Canlı çözümleme durdu', window.innerWidth / 2)
+        });
+        return activeTransmux;
+    }
+
+    async function openLocalFile(url, filePath) {
+        activeTransmux = null;
+        const meta = await window.electronAPI.probeMedia(filePath).catch(e => { console.warn('[EchoPlay] Probe hatası:', e); return null; });
+        if (meta) updateTrackMenus(meta, filePath);
+        if (meta && meta.needsTransmux) {
+            startTransmux(filePath, meta, 0);
+            const msg = meta.needsVideoTranscode
+                ? '<i class="ph-bold ph-lightning"></i> Video Canlı Dönüştürülüyor...'
+                : '<i class="ph-bold ph-waveform"></i> AC3/DTS Canlı Çözümleniyor...';
+            showFeedback(msg, window.innerWidth / 2);
+            return;
+        }
+        loadMediaSource(url, filePath);
+    }
+
+    // YARDIMCI FONKSİYON: HLS ve Normal Video Ayrımı
+    function loadMediaSource(url, localFilePath = '') {
+        activeTransmux = null;
+        MediaStreamAdapter.load(video, url, localFilePath, {
+            onFeedback: (html) => showFeedback(html, window.innerWidth / 2),
+            onManifestParsed: (levels) => onHlsManifest(null, { levels })
+        });
+    }
+    
+    function onHlsManifest(event, data) {
+        const levels = data.levels;
+        const qualityList = document.getElementById('qualityList');
+        if (qualityList) {
+            qualityList.innerHTML = '';
+            let autoBtn = document.createElement('button');
+            autoBtn.className = 'menu-btn active';
+            autoBtn.textContent = 'Otomatik';
+            autoBtn.onclick = () => { window.hlsInstance.currentLevel = -1; updateQualityMenu(autoBtn); };
+            qualityList.appendChild(autoBtn);
+            levels.slice().reverse().forEach((level, index) => {
+                const originalIndex = levels.length - 1 - index;
+                let btn = document.createElement('button');
+                btn.className = 'menu-btn';
+                btn.textContent = level.height + 'p';
+                btn.onclick = () => { window.hlsInstance.currentLevel = originalIndex; updateQualityMenu(btn); };
+                qualityList.appendChild(btn);
+            });
+        }
+        video.play().catch(e => console.log('HLS Oynatma hatası:', e));
+    }
 
     resetIdleTimer();
 
-
-// --- AUTO-GENERATED EVENT LISTENERS FOR CSP --- 
-document.getElementById('auto_btn_ynwr35c0w').addEventListener('click', function(e) {
-    document.getElementById('reportModal').style.display='none'
-});
-document.getElementById('subAutoBtn').addEventListener('click', function(e) {
-    setSubtitleMode('auto', e.currentTarget)
-});
-document.getElementById('subHardsubBtn').addEventListener('click', function(e) {
-    setSubtitleMode('hardsub', e.currentTarget)
-});
-document.getElementById('subOffBtn').addEventListener('click', function(e) {
-    setSubtitleMode('off', e.currentTarget)
-});
-document.getElementById('auto_btn_gooaedhuw').addEventListener('click', function(e) {
-    changeSpeed(0.5, e.currentTarget)
-});
-document.getElementById('auto_btn_vewaxt5ww').addEventListener('click', function(e) {
-    changeSpeed(0.75, e.currentTarget)
-});
-document.getElementById('auto_btn_n2o1f675z').addEventListener('click', function(e) {
-    changeSpeed(1, e.currentTarget)
-});
-document.getElementById('auto_btn_jx5wahvd9').addEventListener('click', function(e) {
-    changeSpeed(1.25, e.currentTarget)
-});
-document.getElementById('auto_btn_1q85l5zgf').addEventListener('click', function(e) {
-    changeSpeed(1.5, e.currentTarget)
-});
-document.getElementById('auto_btn_tsstenh3u').addEventListener('click', function(e) {
-    changeSpeed(2, e.currentTarget)
-});
-
-} catch (e) { alert(e.toString() + ' at ' + e.stack); }
-
-
+    // Delegated handlers for the data-* buttons (no inline handlers: extension CSP).
+    // Capture phase, because the menus stop click propagation.
+    document.addEventListener('click', (e) => {
+        const sub = e.target.closest('[data-sub-mode]');
+        if (sub) { setSubtitleMode(sub.dataset.subMode, sub); return; }
+        const speed = e.target.closest('[data-speed]');
+        if (speed) { changeSpeed(parseFloat(speed.dataset.speed), speed); return; }
+        if (e.target.closest('[data-close-report]')) document.getElementById('reportModal').style.display = 'none';
+    }, true);

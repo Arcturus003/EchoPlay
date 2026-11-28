@@ -34,8 +34,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
   extractAss: (filePath, subtitleIndex) => ipcRenderer.invoke('extract-ass', filePath, subtitleIndex),
   openPath: (filePath) => ipcRenderer.send('open-path', filePath),
   assetUrl: (name) => ipcRenderer.invoke('asset-url', name),
+  loadState: () => ipcRenderer.invoke('state-load'),
+  // Sync so the last position is on disk before the window closes
+  saveState: (state) => ipcRenderer.sendSync('state-save', state),
   extractEmbeddedSubtitle: (filePath, subtitleIndex) => ipcRenderer.invoke('extract-embedded-subtitle', filePath, subtitleIndex),
-  detectSpeechOnset: (filePath, startTime, duration) => ipcRenderer.invoke('detect-speech-onset', filePath, startTime, duration),
   findSubtitles: (filePath, meta, force) => ipcRenderer.invoke('find-subtitles', filePath, meta, force),
   downloadSubtitleCandidate: (url, filePath) => ipcRenderer.invoke('download-subtitle-candidate', url, filePath),
   scoreSubtitle: (filePath, vtt) => ipcRenderer.invoke('score-subtitle', filePath, vtt)

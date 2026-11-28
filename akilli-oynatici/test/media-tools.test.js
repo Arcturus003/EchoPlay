@@ -13,6 +13,17 @@ const ep1 = path.join(fx, 'show', 'Show S01E01.mp4');
 const ep2 = path.join(fx, 'show', 'Show S01E02.mp4');
 
 (async () => {
+    // Cache pruning keeps the newest entries; state file round-trips
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'echoplay-test-'));
+    for (let i = 0; i < 5; i++) { const f = path.join(tmp, i + '.json'); fs.writeFileSync(f, '{}'); fs.utimesSync(f, i + 1, i + 1); }
+    assert.strictEqual(t.pruneCache(tmp, 2), 3, 'pruned 3');
+    assert.deepStrictEqual(fs.readdirSync(tmp).sort(), ['3.json', '4.json'], 'newest kept');
+    const stateFile = path.join(tmp, 'state.json');
+    t.saveState(stateFile, { positions: { a: 12 }, history: [] });
+    assert.strictEqual(t.loadState(stateFile).positions.a, 12, 'state round-trip');
+    assert.deepStrictEqual(t.loadState(path.join(tmp, 'missing.json')), { positions: {}, history: [] }, 'missing state file');
+    fs.rmSync(tmp, { recursive: true, force: true });
+
     assert.strictEqual(t.adjacentEpisode(ep1, 1), ep2, 'next episode');
     assert.strictEqual(t.adjacentEpisode(ep2, -1), ep1, 'previous episode');
     assert.strictEqual(t.adjacentEpisode(ep2, 1), null, 'no episode after last');

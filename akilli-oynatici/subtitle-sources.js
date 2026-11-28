@@ -7,6 +7,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { spawn } = require('node:child_process');
 const { getBinaryPath } = require('./stream-server');
+const { runPure } = require('./run-pure');
 
 const CINEMETA = 'https://v3-cinemeta.strem.io';
 const OS_V3 = 'https://opensubtitles-v3.strem.io';
@@ -195,7 +196,9 @@ function alignScore(mask, cues, maxShift = 300) {
 
 async function scoreSubtitle(filePath, vtt) {
     const mask = filePath ? await speechMask(filePath) : null;
-    return mask ? alignScore(mask, cueTimes(vtt)) : null;
+    // ~7M comparisons per candidate: keep it off the main thread
+    return mask ? runPure(`const WIN = ${WIN};
+${alignScore}`, 'alignScore', [mask, cueTimes(vtt)]) : null;
 }
 
 function cachePath(userDataDir, filePath, meta) {

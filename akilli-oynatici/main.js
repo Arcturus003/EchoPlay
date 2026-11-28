@@ -73,7 +73,8 @@ if (!gotTheLock) {
   // Yerel m3u8 dosyalarını okuma ve göreceli yolları güvenle mutlak file:// yollarına çevirme
   ipcMain.handle('read-local-m3u8', async (event, filePath) => {
     try {
-      if (!fs.existsSync(filePath)) return null;
+      // Only playlists: this handler must not become a way to read arbitrary files
+      if (typeof filePath !== 'string' || !/\.m3u8$/i.test(filePath) || !fs.existsSync(filePath)) return null;
       const content = fs.readFileSync(filePath, 'utf8');
       const dir = path.dirname(filePath);
       const fixedContent = content.split('\n').map(line => {
@@ -108,16 +109,18 @@ if (!gotTheLock) {
     return r && { ass: r.ass, fonts: r.fonts.map(f => fs.readFileSync(f)) };
   });
   ipcMain.handle('asset-url', (_event, name) => streamServer.getAssetUrl(name));
+  const stateFile = () => path.join(app.getPath('userData'), 'watch-state.json');
+  ipcMain.handle('state-load', () => mediaTools.loadState(stateFile()));
+  ipcMain.on('state-save', (event, state) => {
+    try { mediaTools.saveState(stateFile(), state); } catch (e) { console.warn('[EchoPlay] state save failed:', e.message); }
+    event.returnValue = true;
+  });
   ipcMain.on('open-path', (_event, filePath) => {
     if (mainWindow && typeof filePath === 'string' && fs.existsSync(filePath)) mainWindow.webContents.send('open-external-file', filePath);
   });
 
   ipcMain.handle('extract-embedded-subtitle', async (_event, filePath, subtitleIndex) => {
     return await streamServer.extractSubtitle(filePath, subtitleIndex);
-  });
-
-  ipcMain.handle('detect-speech-onset', async (_event, filePath, startTime, duration) => {
-    return await streamServer.detectSpeechOnset(filePath, startTime, duration);
   });
 
 
@@ -152,6 +155,14 @@ if (!gotTheLock) {
   app.whenReady().then(async () => {
     await streamServer.startServer();
     createWindow();
+
+    // Caches only grow otherwise: keep the newest entries
+    const ud = app.getPath('userData');
+    try {
+      mediaTools.pruneCache(path.join(ud, 'thumbs'), 50);
+      mediaTools.pruneCache(path.join(ud, 'subtitle-cache'), 200);
+      mediaTools.pruneCache(path.join(require('node:os').tmpdir(), 'echoplay-fonts'), 20);
+    } catch (e) { console.warn('[EchoPlay] cache prune failed:', e.message); }
 
     autoUpdater.autoDownload = false;
 
