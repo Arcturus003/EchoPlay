@@ -156,6 +156,11 @@ function build() {
     episode('EchoTest S01E02.mp4', [[TOS, 220, 30], intro, [TOS, 250, 180]]);   // cold open, then intro
     episode('EchoTest S01E03.mp4', [intro, [TOS, 430, 180]]);
 
+    // 11: deliberately broken — audio 2 s late (audio delay, Smart Sync and A/V sync tests)
+    ff([...cut, '-i', TOS, ...cut, '-itsoffset', '2', '-i', TOS, '-map', '0:v', '-map', '1:a',
+        '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '22', '-c:a', 'aac', '-b:a', '160k', out('11_ToS klip - SES 2sn GEC (bozuk).mkv')]);
+    fs.writeFileSync(out('11_ToS klip - SES 2sn GEC (bozuk).en.srt'), writeSrt(clipSubs[0][1]));
+
     fs.writeFileSync(out('README_TEST.txt'), README);
 }
 
@@ -181,6 +186,9 @@ Yeniden üretmek için: cd akilli-oynatici && node scripts/test-media.js
 10_EchoTest dizisi/                    — 3 bölüm, ortak 35 sn intro (Sintel açılışı)
   * N / sonraki bölüm, bölüm sonunda otomatik geçiş
   * "Opening'i Atla" (Ses parmak izi): E01 0-35 sn, E02'de 30 sn soğuk açılıştan sonra
+11 SES 2sn GEC (bozuk)                — bilerek bozuk: ses görüntüden 2 sn geç
+  * Resmi altyazıyla Akıllı Senkron: altyazıyı konuşmaya taşır (+2.0s)
+  * J tuşuyla ses gecikmesi -2.0: ses düzelir; ardından Akıllı Senkron "Zaten Sese Uygun" demeli
 `;
 
 download();
