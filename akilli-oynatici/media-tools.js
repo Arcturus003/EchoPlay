@@ -7,6 +7,7 @@ const os = require('node:os');
 const crypto = require('node:crypto');
 const { spawn } = require('node:child_process');
 const { getBinaryPath } = require('./stream-server');
+const { runPure } = require('./run-pure');
 
 const VIDEO_EXT = /\.(mp4|mkv|webm|m4v|mov|avi|ts|m2ts)$/i;
 
@@ -138,7 +139,10 @@ async function introByFingerprint(filePath) {
     if (!other) return [];
     const [a, b] = await Promise.all([fingerprint(filePath), fingerprint(other)]);
     if (!a || !b) return [];
-    const seg = longestCommon(a, b);
+    // ~20M popcounts: keep it off the main thread
+    const seg = await runPure(`const FP_ITEM = ${FP_ITEM};
+${popcount}
+${longestCommon}`, 'longestCommon', [a, b]);
     return seg ? [{ type: 'op', start: seg.start, end: seg.end, source: 'Ses parmak izi' }] : [];
 }
 
@@ -166,4 +170,27 @@ async function extractAss(filePath, subtitleIndex) {
     return { ass: r.out.toString('utf8'), fonts };
 }
 
-module.exports = { adjacentEpisode, listVideos, screenshot, thumbnails, skipTimes, aniSkip, introByFingerprint, longestCommon, extractAss, FP_ITEM };
+// ---- Cache housekeeping -------------------------------------------------------------
+// Keep only the newest `keep` entries (files or folders) in a cache directory
+function pruneCache(dir, keep) {
+    if (!fs.existsSync(dir)) return 0;
+    const entries = fs.readdirSync(dir).map(name => {
+        const p = path.join(dir, name);
+        return { p, t: fs.statSync(p).mtimeMs };
+    }).sort((a, b) => b.t - a.t);
+    for (const e of entries.slice(keep)) fs.rmSync(e.p, { recursive: true, force: true });
+    return Math.max(0, entries.length - keep);
+}
+
+// ---- Watch state (positions + history) as a JSON file: survives crashes, unlike localStorage
+function loadState(file) {
+    try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { return { positions: {}, history: [] }; }
+}
+
+function saveState(file, state) {
+    const tmp = file + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify(state));
+    fs.renameSync(tmp, file);   // atomic replace: a crash mid-write never leaves a half file
+}
+
+module.exports = { pruneCache, loadState, saveState, adjacentEpisode, listVideos, screenshot, thumbnails, skipTimes, aniSkip, introByFingerprint, longestCommon, extractAss, FP_ITEM };

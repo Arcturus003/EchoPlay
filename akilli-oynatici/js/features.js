@@ -97,6 +97,16 @@
     applySubStyle();
 
     // ------------------------------------------------------------------ Resume + history
+    // Desktop keeps this in userData/watch-state.json (survives crashes); web uses localStorage
+    let state = { positions: store.get('echoplay:positions', {}), history: store.get('echoplay:history', []) };
+    const stateReady = desktop && api.loadState
+        ? api.loadState().then(s => { state = { positions: s.positions || {}, history: s.history || [] }; }).catch(() => {})
+        : Promise.resolve();
+    function persistState() {
+        if (desktop && api.saveState) api.saveState(state);
+        else { store.set('echoplay:positions', state.positions); store.set('echoplay:history', state.history); }
+    }
+
     let resumedKey = null;
     let lastSave = 0;
     function savePosition(force) {
@@ -105,23 +115,23 @@
         if (!force && Date.now() - lastSave < 5000) return;
         lastSave = Date.now();
         const finished = video.currentTime > video.duration - 30;
-        const pos = store.get('echoplay:positions', {});
-        if (finished) delete pos[key]; else pos[key] = video.currentTime;
-        store.set('echoplay:positions', pos);
-        const hist = store.get('echoplay:history', []).filter(h => h.key !== key);
-        hist.unshift({ key, path: currentLocalVideoPath || '', title: currentMeta ? currentMeta.displayTitle : key, t: video.currentTime, dur: video.duration, done: finished, ts: Date.now() });
-        store.set('echoplay:history', hist.slice(0, 15));
+        if (finished) delete state.positions[key]; else state.positions[key] = video.currentTime;
+        state.history = state.history.filter(h => h.key !== key);
+        state.history.unshift({ key, path: currentLocalVideoPath || '', title: currentMeta ? currentMeta.displayTitle : key, t: video.currentTime, dur: video.duration, done: finished, ts: Date.now() });
+        state.history = state.history.slice(0, 15);
+        persistState();
     }
     video.addEventListener('timeupdate', () => savePosition(false));
     video.addEventListener('pause', () => savePosition(true));
     window.addEventListener('beforeunload', () => savePosition(true));
 
-    video.addEventListener('loadedmetadata', () => {
+    video.addEventListener('loadedmetadata', async () => {
         const key = mediaKey();
         if (!key || key === resumedKey) return;   // same file reloaded (audio switch, delay change)
         resumedKey = key;
         onNewMedia();
-        const t = store.get('echoplay:positions', {})[key];
+        await stateReady;
+        const t = state.positions[key];
         if (t > 15 && isFinite(video.duration) && t < video.duration - 30) {
             video.currentTime = t;
             fb(`<i class="ph-bold ph-clock-counter-clockwise"></i> Kaldığın yerden: ${fmt(t)}`);
@@ -138,7 +148,7 @@
             box.style.cssText = 'margin-top:28px;width:min(520px,90%);display:flex;flex-direction:column;gap:6px;font-family:Segoe UI,sans-serif;';
             splash.appendChild(box);
         }
-        const hist = store.get('echoplay:history', []).filter(h => h.path).slice(0, 6);
+        const hist = state.history.filter(h => h.path).slice(0, 6);
         box.innerHTML = hist.length ? '<div style="color:#aaa;font-size:13px;margin-bottom:4px;">Son izlenenler</div>' : '';
         hist.forEach(h => {
             const b = document.createElement('button');
@@ -148,7 +158,7 @@
             box.appendChild(b);
         });
     }
-    renderHistory();
+    stateReady.then(renderHistory);
 
     // ------------------------------------------------------------------ Next episode
     window.playAdjacentEpisode = async function (step) {

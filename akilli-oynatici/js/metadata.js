@@ -1,0 +1,146 @@
+/**
+ * MediaName - guesses series title, season and episode from a file name or URL.
+ * Pure function so it can be tested in Node (test/metadata.test.js).
+ * params: URL query values that override the guess (imdb, s/season, e/episode/b/bolum, title/dizi).
+ */
+(function (root) {
+    'use strict';
+
+    function parse(src, params, baseHref) {
+        params = params || {};
+        const urlParams = { get: (k) => (params[k] == null ? null : String(params[k])) };
+
+        let imdb = urlParams.get('imdb') || urlParams.get('imdb_id') || null;
+        let season = parseInt(urlParams.get('s') || urlParams.get('season') || "0");
+        let episode = parseInt(urlParams.get('e') || urlParams.get('episode') || urlParams.get('b') || urlParams.get('bolum') || "0");
+        let title = urlParams.get('title') || urlParams.get('dizi');
+
+        let pathname = "";
+        let filename = "";
+        try {
+            // Only real URLs/paths go through URL(): "Re:Zero ..." would otherwise parse as scheme "re:"
+            if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(src) && !/^(\/|\.\/|blob:)/i.test(src)) throw new Error('plain name');
+            const parsedUrl = new URL(src, baseHref || 'file:///');
+            pathname = decodeURIComponent(parsedUrl.pathname);
+            filename = pathname.split(/[\\/]/).pop();
+        } catch (e) {
+            pathname = src;
+            filename = src.split(/[\\/]/).pop();
+        }
+
+        // Kalıp 1: OpenAni / Zyapbot CDN (/animes/<slug>/<season>/<episode>-...)
+        const animeMatch = pathname.match(/\/animes\/([^\/]+)\/(\d+)\/(\d+)/i);
+        let extractedSlug = "";
+        if (animeMatch) {
+            extractedSlug = animeMatch[1];
+            if (!season) season = parseInt(animeMatch[2]);
+            if (!episode) episode = parseInt(animeMatch[3]);
+        }
+
+        // IMDb Tespiti
+        if (!imdb) {
+            const imdbMatch = (pathname + filename).match(/tt\d{7,8}/i);
+            if (imdbMatch) imdb = imdbMatch[0];
+        }
+
+        // --- Dosya adını normalize et ---
+        let stripped = filename
+            .replace(/\.(mp4|mkv|webm|m3u8|avi|ts|mov|wmv|flv)$/i, '')
+            .replace(/\[[^\]]*\]/g, ' ')    // [TempestFansub], [1080p], [ABCD1234]
+            .replace(/\([^)]*\)/g, ' ');    // (BD 1080p), (WEB)
+
+        // Alt çizgiyi boşluğa
+        stripped = stripped.replace(/_/g, ' ');
+
+        // "7. Bölüm", "2. Sezon" kalıplarını normalize et (noktayı kaldır)
+        stripped = stripped
+            .replace(/(\d+)\.\s*(?=(?:bölüm|bolum|sezon|season))/gi, '$1 ')
+            .replace(/\./g, ' ')    // Kalan tüm noktaları boşluğa
+            .replace(/\s{2,}/g, ' ').trim();
+
+        // --- SEZON TESPİTİ ---
+        if (!season) {
+            const sp = [
+                /\b(\d{1,2})(?:st|nd|rd|th)\s+(?:season|sezon)\b/i,   // 3rd Season
+                /\b(\d{1,2})\s+(?:season|sezon)\b/i,                   // 2 Sezon
+                /\b(?:season|sezon)\s+0*(\d{1,2})\b/i,                 // Season 2
+                /\b(?:part|cour|kisim|kısım)\s+0*(\d{1,2})\b/i,        // Part 2
+                /\bR(\d)\b/,                                            // R2
+                /\bS0*(\d{1,2})\b(?!\w)/i,                              // S2
+            ];
+            // SxxExx birleşik kontrolü
+            const sxex = stripped.match(/\bS0*(\d{1,2})\s*E0*(\d{1,4})(?:v\d)?\b/i);
+            if (sxex) {
+                season = parseInt(sxex[1]);
+            } else {
+                for (const p of sp) { const m = stripped.match(p); if (m) { season = parseInt(m[1]); break; } }
+            }
+        }
+        if (!season) season = 1;
+
+        // --- BÖLÜM TESPİTİ ---
+        if (!episode) {
+            // SxxExx birleşik kontrolü
+            const sxex = stripped.match(/\bS0*(\d{1,2})\s*E0*(\d{1,4})(?:v\d)?\b/i);
+            if (sxex) {
+                episode = parseInt(sxex[2]);
+            } else {
+                const ep = [
+                    /\b(?:ep|episode)\s+0*(\d{1,4})\b/i,                   // Episode 5
+                    /\b(\d{1,4})\s+(?:bölüm|bolum)\b/i,                    // 7 Bölüm
+                    /\b(?:bölüm|bolum)\s+0*(\d{1,4})\b/i,                  // Bölüm 7
+                    /\bE0*(\d{1,4})\b/i,                                    // E05
+                    /\s-\s0*(\d{1,4})(?:v\d)?(?:\s|$)/i,                    // - 07
+                    /\s(\d{1,4})\s*$/i,                                     // sondaki numara
+                ];
+                for (const p of ep) { const m = stripped.match(p); if (m) { episode = parseInt(m[1]); break; } }
+            }
+        }
+        if (!episode) episode = 1;
+
+        // --- BAŞLIK TEMİZLEME ---
+        if (!title) {
+            if (extractedSlug) {
+                title = extractedSlug
+                    .replace(/[-_]+/g, ' ')
+                    .replace(/\b\w/g, c => c.toUpperCase());
+            } else {
+                let clean = stripped
+                    // Kalite/Codec
+                    .replace(/\b(1080p|720p|480p|360p|2160p|4k|uhd|fhd|hd|sd|web[\s-]*dl|web[\s-]*rip|bdrip|dvdrip|bluray|blu\s*ray|x264|x265|hevc|h\s*264|h\s*265|avc|aac|flac|opus|10bit|8bit|hi10p|dual\s*audio|multi\s*sub|eng?\s*sub|tr\s*alt|türkçe\s*altyazılı?|hardcoded|softcoded|izle|online)\b/gi, ' ')
+                    // SxxExx
+                    .replace(/\bS0*\d{1,2}\s*E0*\d{1,4}(?:v\d)?\b/gi, ' ')
+                    // Season/Sezon
+                    .replace(/\b\d{1,2}(?:st|nd|rd|th)\s+(?:season|sezon)\b/gi, ' ')
+                    .replace(/\b\d{1,2}\s+(?:season|sezon)\b/gi, ' ')
+                    .replace(/\b(?:season|sezon)\s+0*\d{1,2}\b/gi, ' ')
+                    .replace(/\b(?:part|cour|kisim|kısım)\s+0*\d{1,2}\b/gi, ' ')
+                    // Episode/Bölüm
+                    .replace(/\b(?:ep|episode)\s+0*\d{1,4}(?:v\d)?\b/gi, ' ')
+                    .replace(/\bE0*\d{1,4}(?:v\d)?\b/gi, ' ')
+                    .replace(/\b\d{1,4}\s+(?:bölüm|bolum)\b/gi, ' ')
+                    .replace(/\b(?:bölüm|bolum)\s+0*\d{1,4}\b/gi, ' ')
+                    .replace(/\b(?:bölüm|bolum)\b/gi, ' ')
+                    .replace(/\b(?:second)\b/gi, ' ')
+                    // Fansub tire formatı: - 07
+                    .replace(/\s-\s0*\d{1,4}(?:v\d)?\b/gi, ' ')
+                    // Versiyon/R tag/S tag
+                    .replace(/\bv\d\b/gi, ' ')
+                    .replace(/\bR\d\b/g, ' ')
+                    .replace(/\bS0*\d{1,2}\b/gi, ' ')
+                    // Sondaki yalnız numara
+                    .replace(/\s\d{1,4}\s*$/gi, ' ')
+                    .replace(/\s{2,}/g, ' ')
+                    .trim();
+                title = clean.length >= 2 ? clean : "Video";
+            }
+        }
+
+        const displayTitle = `${title} - S${season < 10 ? '0' : ''}${season}B${episode < 10 ? '0' : ''}${episode}`;
+        return { imdb, season, episode, title, displayTitle };
+    }
+
+    const api = { parse };
+    if (typeof module !== 'undefined' && module.exports) module.exports = api;
+    else root.MediaName = api;
+})(typeof window !== 'undefined' ? window : globalThis);

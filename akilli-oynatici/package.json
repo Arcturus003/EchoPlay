@@ -4,12 +4,13 @@
   "description": "",
   "main": "main.js",
   "scripts": {
-    "test": "node test/subtitle-sources.test.js",
+    "test": "node test/metadata.test.js && node test/subtitle-sources.test.js",
     "start": "electron . --remote-debugging-port=9222",
     "build": "electron-builder --win",
     "vendor": "node scripts/vendor.js",
     "build:web": "node scripts/vendor.js --web",
-    "test:media": "node test/media-tools.test.js"
+    "test:media": "node test/media-tools.test.js",
+    "build:ext": "node scripts/vendor.js --ext"
   },
   "keywords": [],
   "author": "",
@@ -19,7 +20,6 @@
     "@phosphor-icons/web": "2.1.2",
     "electron": "^44.4.3",
     "electron-builder": "^26.15.3",
-    "electron-packager": "^17.1.2",
     "hls.js": "1.7.4",
     "jassub": "1.8.8"
   },

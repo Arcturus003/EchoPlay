@@ -26,11 +26,28 @@ Uygulamanın en güncel sürümünü yüklemek için:
 Eğer uygulamayı bilgisayarınıza kurmadan denemek veya telefonunuzdan erişmek isterseniz:
 👉 **[EchoPlay Web Sürümünü Aç](https://echoplay-mobile-vega.netlify.app)**
 
+### Tarayıcı Eklentisi
+Eklenti, masaüstü uygulamasıyla aynı oynatıcıyı kullanır. Klasörü Chrome'a yüklemeden önce oynatıcı dosyalarını üretin:
+```
+cd akilli-oynatici
+npm install
+npm run build:ext
+```
+Ardından `chrome://extensions` → "Paketlenmemiş öğe yükle" → `video-aggregator-extension` klasörü.
+
 ## ⌨️ Kısayollar
-- \Space\: Oynat / Duraklat (Basılı tutarsanız x2 hızında ileri sarar)
-- \F\: Tam Ekran
-- \Yön Tuşları\: İleri/Geri sarma (Sol/Sağ) ve Ses seviyesi (Aşağı/Yukarı)
-- \G / H\: Manuel Altyazı Senkronizasyonu (-0.5sn / +0.5sn)
+- `Space`: Oynat / Duraklat (Basılı tutarsanız x2 hızında ileri sarar)
+- `F`: Tam Ekran
+- `Yön Tuşları`: İleri/Geri sarma (Sol/Sağ) ve Ses seviyesi (Aşağı/Yukarı)
+- `G / H`: Manuel Altyazı Senkronizasyonu (-0.5sn / +0.5sn)
+- `S`: Ekran görüntüsü · `N` / `Shift+N`: Sonraki / önceki bölüm · `L`: A-B döngüsü
+- `J / K`: Ses gecikmesi (-0.1sn / +0.1sn) · `,` / `.`: Kare kare ilerleme · `Enter`: Opening/Ending atla
+
+## 🧪 Testler
+```
+cd akilli-oynatici
+npm test
+```
 
 ## 🛠️ Teknolojik Altyapı
 - **Electron.js** & **Node.js**

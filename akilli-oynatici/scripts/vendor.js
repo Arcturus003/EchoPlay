@@ -31,3 +31,14 @@ if (process.argv.includes('--web')) {
     for (const item of ['index.html', 'js', 'vendor']) fs.cpSync(path.join(root, item), path.join(web, item), { recursive: true });
     console.log('web-build/ updated');
 }
+
+// The browser extension plays videos with the same player (player.html = index.html)
+if (process.argv.includes('--ext')) {
+    const ext = path.join(root, '..', 'video-aggregator-extension');
+    for (const item of ['js', 'vendor']) {
+        fs.rmSync(path.join(ext, item), { recursive: true, force: true });
+        fs.cpSync(path.join(root, item), path.join(ext, item), { recursive: true });
+    }
+    fs.copyFileSync(path.join(root, 'index.html'), path.join(ext, 'player.html'));
+    console.log('video-aggregator-extension/ player updated');
+}

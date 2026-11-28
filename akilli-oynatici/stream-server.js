@@ -89,9 +89,10 @@ function probeMedia(filePath) {
                 }
 
                 const isSupportedVideo = SUPPORTED_VIDEO_CODECS.has(videoCodec);
-                const needsVideoTranscode = videoCodec === 'hevc' || videoCodec === 'h265' || (!isSupportedVideo && !!videoCodec);
                 const hasUnsupportedAudio = audioTracks.length > 0 && !audioTracks[0].isSupported;
-                const needsTransmux = hasUnsupportedAudio || needsVideoTranscode;
+                const needsTransmux = hasUnsupportedAudio || (!isSupportedVideo && !!videoCodec);
+                // The transmux stream is declared as H.264 to MSE, so any other video (VP9, AV1, HEVC) is re-encoded
+                const needsVideoTranscode = !!videoCodec && videoCodec !== 'h264';
 
                 resolve({
                     duration: parseFloat(data.format?.duration) || 0,
@@ -131,63 +132,6 @@ function extractSubtitle(filePath, subtitleIndex) {
             } else {
                 resolve(null);
             }
-        });
-        proc.on('error', () => resolve(null));
-    });
-}
-
-function detectSpeechOnset(filePath, startTime = 0, duration = 15) {
-    return new Promise((resolve) => {
-        if (!filePath) return resolve(null);
-        const proc = spawn(getBinaryPath('ffmpeg'), [
-            '-v', 'quiet',
-            '-ss', startTime.toString(),
-            '-t', duration.toString(),
-            '-i', filePath,
-            '-vn',
-            '-af', 'highpass=f=500,lowpass=f=2500',
-            '-ac', '1',
-            '-ar', '16000',
-            '-f', 's16le',
-            'pipe:1'
-        ]);
-
-        const chunks = [];
-        proc.stdout.on('data', chunk => chunks.push(chunk));
-        proc.on('close', (code) => {
-            if (code !== 0 || chunks.length === 0) return resolve(null);
-            const buf = Buffer.concat(chunks);
-            const samples = new Int16Array(buf.buffer, buf.byteOffset, Math.floor(buf.length / 2));
-            const winSize = 1600; // 100ms
-            const energies = [];
-            for (let i = 0; i < samples.length; i += winSize) {
-                let sum = 0;
-                const limit = Math.min(samples.length, i + winSize);
-                for (let j = i; j < limit; j++) sum += Math.abs(samples[j]);
-                energies.push(sum / (limit - i));
-            }
-
-            if (energies.length === 0) return resolve(null);
-
-            // Yerel enerji sıçramasını (konuşma burst'unu) tespit et
-            for (let k = 3; k < energies.length - 2; k++) {
-                const localBaseline = (energies[k - 3] + energies[k - 2] + energies[k - 1]) / 3;
-                if (energies[k] > localBaseline * 1.35 && energies[k + 1] > localBaseline * 1.35 && energies[k] > 700) {
-                    const onset = startTime + (k * winSize) / 16000;
-                    return resolve(onset);
-                }
-            }
-
-            // Fallback: mutlak tepe noktası
-            let maxE = 0;
-            let bestK = 0;
-            for (let k = 0; k < energies.length; k++) {
-                if (energies[k] > maxE) {
-                    maxE = energies[k];
-                    bestK = k;
-                }
-            }
-            resolve(startTime + (bestK * winSize) / 16000);
         });
         proc.on('error', () => resolve(null));
     });
@@ -345,7 +289,6 @@ module.exports = {
     stopServer,
     probeMedia,
     extractSubtitle,
-    detectSpeechOnset,
     getStreamUrl
 };
 
