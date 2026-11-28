@@ -587,6 +587,8 @@
             // Desktop: whole-file audio correlation instead of the first-burst guess
             if (window.electronAPI && typeof window.electronAPI.scoreSubtitle === 'function' && currentLocalVideoPath) {
                 const fit = await window.electronAPI.scoreSubtitle(currentLocalVideoPath, SubtitleEngine.generateVtt(parsedDialogues));
+                // The file is analysed as stored; the user's audio delay moves what is heard by that much
+                if (fit) fit.offset += window.echoAudioDelay || 0;
                 // Thresholds measured on Tears of Steel / Sintel with their official subtitles:
                 // right answers had margin >= 0.086, wrong ones <= 0.033; good subtitles often lead speech by ~0.4 s
                 const sign = (x) => (x > 0 ? '+' : '') + x.toFixed(1);

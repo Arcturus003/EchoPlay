@@ -5,7 +5,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
-const { spawn } = require('node:child_process');
+const { spawn, execFile } = require('node:child_process');
 const { getBinaryPath } = require('./stream-server');
 const { runPure } = require('./run-pure');
 
@@ -151,18 +151,34 @@ function modelDir() {
 // Speech activity mask, per 100 ms window: 1 where the voice band is louder than the file's
 // own adaptive threshold. RNNoise first strips music and effects: with plain band energy a
 // music-heavy film (Sintel) aligned 30+ s off; with RNNoise it lands within 0.4 s.
+// Raw PCM starts at the first audio sample, but the player's clock starts at the container start.
+// When the audio track starts later (or earlier), the mask must be shifted by that lead.
+function audioLead(filePath) {
+    return new Promise((resolve) => {
+        execFile(getBinaryPath('ffprobe'), ['-v', 'error', '-select_streams', 'a:0', '-show_entries', 'stream=start_time:format=start_time',
+            '-of', 'json', filePath], { timeout: 15000 }, (err, stdout) => {
+            try {
+                const d = JSON.parse(stdout);
+                const a = parseFloat(d.streams[0].start_time), f = parseFloat(d.format.start_time);
+                resolve(isFinite(a) && isFinite(f) ? a - f : 0);
+            } catch (e) { resolve(0); }
+        });
+    });
+}
+
 const maskCache = new Map();
 function speechMask(filePath) {
     if (maskCache.has(filePath)) return maskCache.get(filePath);
     const p = new Promise((resolve) => {
         const dir = modelDir();
         const filter = (dir ? 'aresample=48000,arnndn=m=sh.rnnn,' : '') + 'highpass=f=300,lowpass=f=3400';
-        const proc = spawn(getBinaryPath('ffmpeg'), ['-v', 'quiet', '-t', String(MASK_SECONDS), '-i', filePath, '-vn',
+        const lead = audioLead(filePath);
+        const proc = spawn(getBinaryPath('ffmpeg'), ['-v', 'quiet', '-t', String(MASK_SECONDS), '-i', filePath, '-map', '0:a:0',
             '-af', filter, '-ac', '1', '-ar', '8000', '-f', 's16le', 'pipe:1'], dir ? { cwd: dir } : undefined);
         const chunks = [];
         proc.stdout.on('data', c => chunks.push(c));
         proc.on('error', () => resolve(null));
-        proc.on('close', () => {
+        proc.on('close', async () => {
             const buf = Buffer.concat(chunks);
             const samples = new Int16Array(buf.buffer, buf.byteOffset, Math.floor(buf.length / 2));
             const w = 8000 * WIN;
@@ -176,7 +192,10 @@ function speechMask(filePath) {
             const sorted = [...energy].sort((a, b) => a - b);
             const med = sorted[Math.floor(sorted.length * 0.5)], p90 = sorted[Math.floor(sorted.length * 0.9)];
             const th = med + 0.4 * (p90 - med);
-            resolve(Uint8Array.from(energy, e => (e > th ? 1 : 0)));
+            const mask = Uint8Array.from(energy, e => (e > th ? 1 : 0));
+            const shift = Math.round((await lead) / WIN);
+            if (shift > 0) { const padded = new Uint8Array(mask.length + shift); padded.set(mask, shift); return resolve(padded); }
+            resolve(shift < 0 ? mask.slice(-shift) : mask);
         });
     });
     maskCache.set(filePath, p);

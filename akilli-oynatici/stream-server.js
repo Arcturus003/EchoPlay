@@ -137,6 +137,26 @@ function extractSubtitle(filePath, subtitleIndex) {
     });
 }
 
+// Container start times of the video track and the chosen audio track (they often differ)
+const startsCache = new Map();
+function streamStarts(filePath, audioIndex) {
+    const key = filePath + '|' + audioIndex;
+    if (!startsCache.has(key)) {
+        startsCache.set(key, new Promise((resolve) => {
+            execFile(getBinaryPath('ffprobe'), ['-v', 'error', '-show_entries', 'stream=codec_type,start_time', '-of', 'json', filePath],
+                { timeout: 15000 }, (err, stdout) => {
+                    try {
+                        const st = JSON.parse(stdout).streams;
+                        const v = st.find(x => x.codec_type === 'video');
+                        const a = st.filter(x => x.codec_type === 'audio')[audioIndex];
+                        resolve({ video: parseFloat(v && v.start_time) || 0, audio: parseFloat(a && a.start_time) || 0 });
+                    } catch (e) { resolve({ video: 0, audio: 0 }); }
+                });
+        }));
+    }
+    return startsCache.get(key);
+}
+
 // Time of the last video keyframe at or before `time`: where ffmpeg -ss starts in stream-copy mode
 function keyframeBefore(filePath, time) {
     return new Promise((resolve) => {
@@ -182,24 +202,28 @@ function startServer() {
                     return res.end('Eksik dosya yolu');
                 }
 
+                // The fragmented-mp4 muxer starts EVERY track at 0 on its own: it ignores -output_ts_offset and
+                // -itsoffset, and drops any gap between audio and video. So both tracks are cut from the same
+                // instant (the keyframe in copy mode), the player is told that instant (X-Media-Start ->
+                // SourceBuffer.timestampOffset), and any audio lead/lag is baked into the audio samples.
+                const seekTo = startTime > 0 && !transcodeVideo ? await keyframeBefore(filePath, startTime) : startTime;
+                const starts = await streamStarts(filePath, audioIndex);
+                const videoAt = Math.max(starts.video, seekTo), audioAt = Math.max(starts.audio, seekTo);
+                // seconds the audio must play after the picture: the file's own offset + the user's delay
+                const audioShift = (audioAt - videoAt) + audioDelay;
+                const mediaStart = videoAt;
+
                 const args = [];
-                if (startTime > 0) {
-                    args.push('-ss', startTime.toFixed(3));
-                }
+                if (seekTo > 0) args.push('-ss', seekTo.toFixed(3));
                 args.push('-i', filePath);
-                // Audio delay: read the audio from a second, time-shifted copy of the input
-                if (audioDelay) {
-                    if (startTime > 0) args.push('-ss', startTime.toFixed(3));
-                    args.push('-itsoffset', audioDelay.toFixed(3), '-i', filePath);
-                }
-                // The mp4 muxer starts every fragment at 0 (it ignores -output_ts_offset), so tell the player
-                // which source time "0" is; it sets SourceBuffer.timestampOffset from this header.
-                // Copy mode starts at the keyframe before the target; re-encoding starts exactly there.
-                const keyframe = startTime > 0 && !transcodeVideo ? await keyframeBefore(filePath, startTime) : startTime;
-                const mediaStart = audioDelay < 0 ? Math.min(keyframe, startTime + audioDelay) : keyframe;
                 args.push('-dn', '-sn', '-map_chapters', '-1');   // no chapter/data tracks in the MSE stream
                 args.push('-map', '0:v:0');
-                args.push('-map', `${audioDelay ? 1 : 0}:a:${audioIndex}`);
+                args.push('-map', `0:a:${audioIndex}`);
+                if (Math.abs(audioShift) >= 0.005) {
+                    args.push('-af', audioShift > 0
+                        ? `adelay=${Math.round(audioShift * 1000)}:all=1`
+                        : `atrim=start=${(-audioShift).toFixed(3)},asetpts=PTS-STARTPTS`);
+                }
 
                 if (transcodeVideo) {
                     args.push('-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '22', '-tune', 'zerolatency', '-pix_fmt', 'yuv420p');
