@@ -144,6 +144,27 @@
             .top-btn { width: 32px; height: 32px; font-size: 16px; }
         }
 
+        /* Phones: seek bar on its own row, drop buttons that gestures/hardware cover, menus as a bottom sheet */
+        @media (max-width: 600px) {
+            .controls { flex-wrap: wrap; padding: 24px 12px 10px; gap: 4px 6px; }
+            .progress-bar-container { order: -1; flex-basis: 100%; margin: 0 0 10px; }
+            #rewindBtn, #forwardBtn, #pipBtn, .volume-container { display: none !important; }
+            .time { min-width: 0; margin-right: auto; }
+            button.control-btn { font-size: 22px; min-width: 38px; min-height: 40px; }
+            .settings-menu {
+                position: fixed !important; left: 3vw !important; right: 3vw !important; bottom: 104px !important;
+                width: auto !important; max-width: none !important; max-height: 62vh; overflow-y: auto !important;
+            }
+            #splashScreen h2, #splashScreen p { font-size: 20px; padding: 0 20px; text-align: center; }
+            #splashScreen p { font-size: 14px; }
+            #skipSegmentBtn { bottom: 116px !important; right: 12px !important; }
+        }
+
+        /* Short screens (phone landscape): keep menus inside the viewport */
+        @media (max-height: 500px) {
+            .settings-menu { max-height: calc(100vh - 110px); overflow-y: auto !important; }
+        }
+
         @media (hover: none) and (pointer: coarse) {
             .volume-popup { display: none !important; }
             .progress-bar::after { opacity: 1; width: 12px; height: 12px; }
@@ -1554,6 +1575,9 @@
     }
 
     videoWrapper.addEventListener('mousemove', resetIdleTimer);
+    // Capture phase: remember whether controls were hidden before this touch reveals them
+    let wasIdleOnTouch = false;
+    videoWrapper.addEventListener('touchstart', () => { wasIdleOnTouch = videoWrapper.classList.contains('idle'); }, true);
     videoWrapper.addEventListener('touchstart', resetIdleTimer);
     videoWrapper.addEventListener('click', resetIdleTimer);
 
@@ -1599,7 +1623,8 @@
         } else {
             lastTapTime = now;
             tapTimeout = setTimeout(() => {
-                togglePlay();
+                // Tap on hidden controls only brings them back (as on mobile video apps)
+                if (!wasIdleOnTouch) togglePlay();
                 resetIdleTimer();
             }, 300);
         }
