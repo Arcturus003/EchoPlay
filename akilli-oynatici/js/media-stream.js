@@ -146,6 +146,10 @@
                 // Fragments always start at 0; place them at the source time the server reports
                 const mediaStart = parseFloat(res.headers.get('X-Media-Start'));
                 await waitIdle(sb);
+                if (gen !== state.generation) return;   // a newer seek owns the buffer now
+                // Anything appended while this request was in flight may have left a half-parsed
+                // segment, and timestampOffset can't be set mid-segment: reset the parser first
+                try { sb.abort(); } catch (e) {}
                 sb.timestampOffset = isFinite(mediaStart) ? mediaStart : start;
                 const reader = res.body.getReader();
                 for (;;) {

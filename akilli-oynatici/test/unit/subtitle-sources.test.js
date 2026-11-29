@@ -1,0 +1,109 @@
+// Subtitle search logic that needs no network: ranking, the audio alignment search, file hash,
+// format helpers and the download allowlist.
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const path = require('node:path');
+const { tmp } = require('../helpers');
+const s = require('../../subtitle-sources');
+
+test('ranking: file-hash match, then Turkish, then release name, then downloads', () => {
+    const file = 'Show.S01E02.1080p.WEB-DL.NTb.mkv';
+    const c = (o) => ({ source: 'x', lang: 'en', release: '', downloads: 0, hashMatch: false, url: 'u', ...o });
+    const ranked = s.rankCandidates([
+        c({ release: 'Show.S01E02.720p.HDTV.KILLERS', lang: 'tr', downloads: 50000 }),
+        c({ release: 'Show.S01E02.1080p.WEB-DL.NTb', lang: 'tr' }),
+        c({ release: 'something else', hashMatch: true }),
+        c({ release: 'Show.S01E02.1080p.WEB-DL.NTb', lang: 'en', downloads: 99999 }),
+    ], file);
+    assert.deepStrictEqual(ranked.map(r => [r.hashMatch, r.lang, r.release]), [
+        [true, 'en', 'something else'],
+        [false, 'tr', 'Show.S01E02.1080p.WEB-DL.NTb'],
+        [false, 'tr', 'Show.S01E02.720p.HDTV.KILLERS'],
+        [false, 'en', 'Show.S01E02.1080p.WEB-DL.NTb'],
+    ]);
+});
+
+test('ranking: the same release from two sources is listed once', () => {
+    const r = s.rankCandidates([
+        { source: 'OpenSubtitles', lang: 'tr', release: 'A.B.720p', downloads: 1, hashMatch: false },
+        { source: 'Addic7ed', lang: 'tr', release: 'a b 720p', downloads: 5, hashMatch: false },
+    ], 'a.mkv');
+    assert.strictEqual(r.length, 1);
+});
+
+// Synthetic "film": 10 min of speech bursts (seeded, so the test is repeatable). Cues are the
+// bursts as a subtitle would time them; the aligner must undo a known shift / frame-rate stretch.
+function film(seed = 7) {
+    let x = seed;
+    const rnd = () => ((x = (x * 1103515245 + 12345) % 2147483648) / 2147483648);
+    const mask = new Uint8Array(6000);   // 100 ms windows
+    const speech = [];
+    for (let t = 5; t < 590; t += 3 + rnd() * 8) {
+        const len = 1 + rnd() * 3;
+        speech.push([t, t + len]);
+        for (let i = Math.round(t * 10); i < Math.round((t + len) * 10); i++) mask[i] = 1;
+        t += len;
+    }
+    return { mask, speech };
+}
+
+test('alignment: finds a plain shift (subtitle 7 s early)', () => {
+    const { mask, speech } = film();
+    const r = s.alignScore(mask, speech.map(([a, b]) => [a - 7, b - 7]));
+    assert.strictEqual(r.scale, 1);
+    assert.ok(Math.abs(r.offset - 7) < 0.15, `offset ${r.offset}`);
+    assert.ok(r.margin >= 0.05, `margin ${r.margin}`);
+});
+
+test('alignment: finds a 25 vs 23.976 fps subtitle and stretches it', () => {
+    const { mask, speech } = film();
+    const k = 25 / 23.976;
+    const r = s.alignScore(mask, speech.map(([a, b]) => [a / k, b / k]));
+    assert.ok(Math.abs(r.scale - k) < 1e-9, `scale ${r.scale}`);
+    assert.ok(Math.abs(r.offset) < 0.15, `offset ${r.offset}`);
+});
+
+test('alignment: an already-correct subtitle stays at 0 and scores high at zero', () => {
+    const { mask, speech } = film();
+    const r = s.alignScore(mask, speech);
+    assert.ok(Math.abs(r.offset) < 0.15 && r.scale === 1);
+    assert.ok(r.atZero > 0.9, `atZero ${r.atZero}`);
+});
+
+test('alignment: a subtitle of another film is reported as unsure (low margin)', () => {
+    const { mask } = film(7);
+    const other = film(99).speech;
+    const r = s.alignScore(mask, other);
+    assert.ok(r.margin < 0.05, `margin ${r.margin}`);
+});
+
+test('OpenSubtitles hash: size + 64-bit sum of first and last 64 KiB', () => {
+    const dir = tmp('hash');
+    const small = path.join(dir, 'small.bin');
+    fs.writeFileSync(small, Buffer.alloc(1000));
+    assert.strictEqual(s.openSubtitlesHash(small), null);          // too small to hash
+
+    const f = path.join(dir, 'f.bin');
+    const buf = Buffer.alloc(200000);
+    buf.writeBigUInt64LE(0xFFFFFFFFFFFFFFFFn, 0);                    // forces a 64-bit wrap-around
+    buf.writeBigUInt64LE(5n, 200000 - 8);                           // inside the last 64 KiB
+    fs.writeFileSync(f, buf);
+    // size + (2^64 - 1) + 5, modulo 2^64
+    const want = ((200000n + 0xFFFFFFFFFFFFFFFFn + 5n) & 0xFFFFFFFFFFFFFFFFn).toString(16).padStart(16, '0');
+    assert.deepStrictEqual(s.openSubtitlesHash(f), { hash: want, size: 200000 });
+    fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('SRT to VTT and cue times', () => {
+    const vtt = s.toVtt('\uFEFF1\r\n00:01:02,500 --> 00:01:03,000\r\nHi\r\n');
+    assert.ok(vtt.startsWith('WEBVTT\n\n1\n00:01:02.500 --> 00:01:03.000'));
+    assert.deepStrictEqual(s.cueTimes(vtt), [[62.5, 63]]);
+    assert.strictEqual(s.toVtt('WEBVTT\n\nx'), 'WEBVTT\n\nx');
+});
+
+test('downloads only from the subtitle sources the app itself returned', async () => {
+    for (const url of ['https://evil.example/x.srt', 'https://strem.io.evil.example/x', 'http://opensubtitles-v3.strem.io/x', 'file:///C:/Windows/win.ini']) {
+        await assert.rejects(s.downloadCandidate(url, ''), /Bilinmeyen altyazı adresi/, url);
+    }
+});
