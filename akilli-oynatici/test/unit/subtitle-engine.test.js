@@ -1,0 +1,71 @@
+// Subtitle parsing as real-world SRT/VTT files need it: encodings, layout tags, overlaps, exact times.
+const test = require('node:test');
+const assert = require('node:assert');
+require('../../js/subtitle-engine.js');
+const S = globalThis.SubtitleEngine;
+
+const TR = 'Merhaba dünya, ğüşıöç İĞÜŞÖÇ';
+const SRT = `1\n00:00:01,000 --> 00:00:02,500\n${TR}\n`;
+const bytes = (arr) => new Uint8Array(arr).buffer;
+// Encodes the Turkish test line as Windows-1254 by hand (TextEncoder only writes UTF-8)
+const CP1254 = { 'ğ': 0xF0, 'ü': 0xFC, 'ş': 0xFE, 'ı': 0xFD, 'ö': 0xF6, 'ç': 0xE7, 'İ': 0xDD, 'Ğ': 0xD0, 'Ü': 0xDC, 'Ş': 0xDE, 'Ö': 0xD6, 'Ç': 0xC7 };
+const cp1254 = (s) => bytes([...s].map(c => CP1254[c] || c.charCodeAt(0)));
+const utf16 = (s, le) => bytes([...(le ? [0xFF, 0xFE] : [0xFE, 0xFF]), ...[...s].flatMap(c => { const n = c.charCodeAt(0); return le ? [n & 255, n >> 8] : [n >> 8, n & 255]; })]);
+
+test('decodes every encoding Turkish subtitles come in', () => {
+    const utf8 = new TextEncoder().encode(SRT);
+    for (const [name, buf] of [
+        ['UTF-8', utf8.buffer],
+        ['UTF-8 with BOM', bytes([0xEF, 0xBB, 0xBF, ...utf8])],
+        ['UTF-16 LE', utf16(SRT, true)],
+        ['UTF-16 BE', utf16(SRT, false)],
+        ['Windows-1254', cp1254(SRT)],
+    ]) {
+        const cues = S.parseVttCues(S.srtToVtt(S.decodeBuffer(buf).replace(/^﻿/, '')));
+        assert.strictEqual(cues.length, 1, name);
+        assert.strictEqual(cues[0].text, TR, name);
+    }
+});
+
+test('exact times from SRT, CRLF files and dot milliseconds', () => {
+    const cues = S.parseVttCues(S.srtToVtt('1\r\n01:02:03,456 --> 01:02:04,007\r\nA\r\n\r\n2\r\n00:00:05.100 --> 00:00:06.200\r\nB\r\n'));
+    assert.deepStrictEqual(cues.map(c => [c.startTime, c.endTime, c.text]), [[5.1, 6.2, 'B'], [3723.456, 3724.007, 'A']].sort((a, b) => a[0] - b[0]));
+});
+
+test('a dialogue line that is only a number stays; a cue index is dropped', () => {
+    // second cue has no blank line before it, so "2" is its index
+    const cues = S.parseVttCues(S.srtToVtt('1\n00:00:01,000 --> 00:00:02,000\nYear:\n1984\n2\n00:00:03,000 --> 00:00:04,000\nNext\n'));
+    assert.deepStrictEqual(cues.map(c => c.text), ['Year:\n1984', 'Next']);
+});
+
+test('keeps line breaks and i/b/u, drops font tags and ASS overrides, {\\an8} goes to the top', () => {
+    const [a, b] = S.parseVttCues(S.srtToVtt('1\n00:00:01,000 --> 00:00:02,000\n- Hi\n- <i>Hey</i> <font color="red">you</font>\n\n2\n00:00:05,000 --> 00:00:06,000\n{\\an8}{\\pos(10,10)}SIGN\n'));
+    assert.strictEqual(a.text, '- Hi\n- <i>Hey</i> you');
+    assert.strictEqual(a.line, undefined);
+    assert.strictEqual(b.text, 'SIGN');
+    assert.strictEqual(b.line, '10%');
+});
+
+test('WebVTT header, NOTE blocks, cue ids and settings are not dialogue', () => {
+    const cues = S.parseVttCues('WEBVTT\n\nNOTE written by hand\n\nintro\n00:00:01.000 --> 00:00:02.000 align:start line:0\nHello\n');
+    assert.deepStrictEqual(cues.map(c => [c.startTime, c.endTime, c.text]), [[1, 2, 'Hello']]);
+});
+
+test('overlapping lines stack upwards instead of covering each other', () => {
+    const cues = S.parseVttCues(S.srtToVtt('1\n00:00:01,000 --> 00:00:05,000\nA\n\n2\n00:00:02,000 --> 00:00:04,000\nB\n\n3\n00:00:03,000 --> 00:00:04,000\nC\n'));
+    assert.deepStrictEqual(cues.map(c => c.line), [undefined, '82%', '74%']);
+});
+
+test('generated VTT reads back with the same text and millisecond times', () => {
+    // 1.005 * 1000 is 1004.999... in floating point: must still be written as .005
+    const cues = [{ startTime: 1.005, endTime: 3600.001, text: 'Bir\nİki', line: '10%' }];
+    const vtt = S.generateVtt(cues);
+    assert.match(vtt, /00:00:01\.005 --> 01:00:00\.001 line:10%/);
+    const back = S.parseVttCues(vtt);
+    assert.deepStrictEqual(back.map(c => [c.startTime, c.endTime, c.text]), [[1.005, 3600.001, 'Bir\nİki']]);
+});
+
+test('manual sync moves every line and never below zero', () => {
+    const cues = S.adjustSync([{ startTime: 1, endTime: 2 }, { startTime: 10, endTime: 11 }], -1.5);
+    assert.deepStrictEqual(cues.map(c => [c.startTime, c.endTime]), [[0, 0.5], [8.5, 9.5]]);
+});

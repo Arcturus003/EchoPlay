@@ -168,7 +168,7 @@ const README = `EchoPlay test seti — Blender açık filmleri (Tears of Steel, 
 Yeniden üretmek için: cd akilli-oynatici && node scripts/test-media.js
 
 01_Tears of Steel (2012) 720p.mov   — orijinal dosya, 12 dk, H.264 + MP3
-  * Otomatik Ara: gerçek Türkçe altyazıyı bulmalı (OpenSubtitles, dosya hash'i birebir)
+  * Otomatik Ara: gerçek Türkçe altyazıyı bulmalı (OpenSubtitles; sese uyumu %60+, kaydırma gerekmez)
   * .en.srt: resmi, senkron İngilizce altyazı
   * .en.KAYMIS+3sn.srt: 3 sn geç kalan altyazı -> Akıllı Senkron "-3.0s" bulmalı
   * Uzun dosya: kaldığın yerden devam, ilerleme çubuğu önizlemesi, sarma
