@@ -15,149 +15,315 @@
     <script src="js/audio-sync.js"></script>
     <script src="js/media-stream.js"></script>
     <style>
-        html, body { 
-            margin: 0; padding: 0; width: 100%; height: 100%; 
-            background-color: #000; overflow: hidden; 
-            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+        :root {
+            --accent: #e91e63;
+            --accent-hover: #f4437c;
+            --accent-fill: #d81b60;            /* filled accent behind white text (4.9:1) */
+            --accent-fill-hover: #c2185b;
+            --accent-text: #ff5c93;            /* accent as text on dark surfaces (>= 4.5:1) */
+            --accent-soft: rgba(233, 30, 99, 0.16);
+            --ok: #00e676;
+            --bg: #0f0f13;
+            --surface: rgba(19, 19, 25, 0.97);
+            --surface-2: #1d1d25;
+            --surface-3: #282833;
+            --line: rgba(255, 255, 255, 0.09);
+            --line-strong: rgba(255, 255, 255, 0.18);
+            --text: #f3f3f6;
+            --text-2: #b9b9c4;
+            --text-3: #8c8c99;
+            --radius: 12px;
+            --radius-sm: 7px;
+            --shadow: 0 14px 36px rgba(0, 0, 0, 0.55), 0 2px 6px rgba(0, 0, 0, 0.4);
+            --ease: cubic-bezier(0.16, 1, 0.3, 1);
+            --font: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
+            color-scheme: dark;
+        }
+        html, body {
+            margin: 0; padding: 0; width: 100%; height: 100%;
+            background-color: #000; overflow: hidden; color: var(--text);
+            font-family: var(--font);
             user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent;
         }
-        
+        button, input, select { font: inherit; color: inherit; }
+        button { cursor: pointer; }
+        ::selection { background: var(--accent-fill); color: #fff; }
+        input { caret-color: var(--accent); }
+        :focus { outline: none; }
+        :focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+        * { scrollbar-width: thin; scrollbar-color: var(--surface-3) transparent; }
+
         .video-wrapper {
-            position: relative; width: 100%; height: 100%; 
+            position: relative; width: 100%; height: 100%;
             background: #000; display: flex;
             justify-content: center; align-items: center;
         }
         .video-wrapper.idle { cursor: none; }
+        .video-wrapper.drag-over::after {
+            content: ''; position: absolute; inset: 10px; z-index: 90; pointer-events: none;
+            border: 2px dashed var(--accent); border-radius: 16px; background: var(--accent-soft);
+        }
         video { width: 100%; height: 100%; object-fit: contain; display: block; }
 
         .big-play-btn {
             position: absolute; top: 50%; left: 50%;
-            transform: translate(-50%, -50%); background: rgba(233, 30, 99, 0.85); 
+            transform: translate(-50%, -50%); background: var(--accent);
             color: white; border: none; border-radius: 50%;
-            width: 80px; height: 80px; cursor: pointer;
+            width: 76px; height: 76px;
             display: flex; justify-content: center; align-items: center;
-            padding-left: 6px; transition: background 0.3s, transform 0.2s, opacity 0.3s;
-            z-index: 10; box-shadow: 0 0 25px rgba(233, 30, 99, 0.5);
+            padding-left: 5px; transition: background 0.2s, transform 0.3s var(--ease), opacity 0.3s;
+            z-index: 10; box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5);
         }
-        .big-play-btn i { font-size: 40px; }
-        .big-play-btn:hover { background: rgba(233, 30, 99, 1); transform: translate(-50%, -50%) scale(1.1); }
+        .big-play-btn i { font-size: 36px; }
+        .big-play-btn:hover { background: var(--accent-hover); transform: translate(-50%, -50%) scale(1.06); }
 
         .controls {
             position: absolute; bottom: 0; left: 0; right: 0;
-            background: linear-gradient(transparent, rgba(0,0,0,0.95) 90%);
-            padding: 40px 25px 20px 25px; display: flex;
-            align-items: center; gap: 15px; 
-            transition: opacity 0.3s ease-in-out, transform 0.3s ease-in-out; 
+            background: linear-gradient(rgba(0,0,0,0), rgba(0,0,0,0.55) 45%, rgba(0,0,0,0.9));
+            padding: 44px 22px 16px; display: flex;
+            align-items: center; gap: 6px;
+            transition: opacity 0.35s var(--ease), transform 0.35s var(--ease);
             z-index: 20; opacity: 1; transform: translateY(0);
         }
-        
+
         .top-bar {
             position: absolute; top: 0; left: 0; right: 0;
-            padding: 20px 25px; background: linear-gradient(rgba(0,0,0,0.8), transparent);
-            color: white; font-weight: 600; font-size: 17px;
-            transition: opacity 0.3s ease-in-out, transform 0.3s ease-in-out;
-            z-index: 20; pointer-events: none; 
+            padding: 18px 22px 40px; background: linear-gradient(rgba(0,0,0,0.75), rgba(0,0,0,0));
+            color: var(--text); font-weight: 600; font-size: 16px;
+            transition: opacity 0.35s var(--ease), transform 0.35s var(--ease);
+            z-index: 20; pointer-events: none;
             opacity: 1; transform: translateY(0);
-            display: flex; justify-content: space-between; align-items: flex-start;
+            display: flex; justify-content: space-between; align-items: center; gap: 16px;
         }
-        .top-bar span { pointer-events: auto; }
-        .top-actions { display: flex; gap: 10px; pointer-events: auto; }
+        .top-bar span {
+            pointer-events: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+            text-shadow: 0 1px 3px rgba(0,0,0,0.6);
+        }
+        .top-actions { display: flex; gap: 8px; pointer-events: auto; flex-shrink: 0; }
         .top-btn {
-            background: rgba(30, 30, 35, 0.6); border: 1px solid rgba(255,255,255,0.1); 
-            color: white; width: 38px; height: 38px; border-radius: 8px;
+            background: rgba(24, 24, 30, 0.55); border: 1px solid var(--line);
+            color: var(--text); width: 38px; height: 38px; border-radius: 10px;
             display: flex; justify-content: center; align-items: center;
-            font-size: 20px; cursor: pointer; transition: background 0.2s, transform 0.1s;
-            backdrop-filter: blur(5px);
+            font-size: 19px; transition: background 0.2s, border-color 0.2s;
+            backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
         }
-        .top-btn:hover { background: rgba(233, 30, 99, 0.9); transform: scale(1.05); }
+        .top-btn:hover { background: var(--accent); border-color: transparent; }
+        .top-btn:active { transform: scale(0.95); }
 
-        .video-wrapper.idle .controls { opacity: 0 !important; transform: translateY(20px); pointer-events: none; }
-        .video-wrapper.idle .top-bar { opacity: 0 !important; transform: translateY(-20px); pointer-events: none; }
+        .video-wrapper.idle .controls { opacity: 0 !important; transform: translateY(16px); pointer-events: none; }
+        .video-wrapper.idle .top-bar { opacity: 0 !important; transform: translateY(-16px); pointer-events: none; }
 
         button.control-btn {
             background: transparent; border: none; color: #fff;
-            cursor: pointer; font-size: 24px; transition: color 0.2s, transform 0.1s; 
+            font-size: 22px; transition: color 0.15s, background 0.15s;
             display: flex; align-items: center; justify-content: center;
-            min-width: 30px; padding: 0;
+            min-width: 38px; height: 38px; padding: 0; border-radius: 50%;
         }
-        button.control-btn:hover { color: #e91e63; transform: scale(1.1); }
-        
+        button.control-btn:hover { background: rgba(255, 255, 255, 0.1); }
+        button.control-btn:active { background: rgba(255, 255, 255, 0.18); }
+        #playPauseBtn { font-size: 26px; }
+
         .skip-btn { position: relative; }
         .skip-btn .skip-text {
-            position: absolute; font-size: 9px; font-weight: 900;
-            font-family: Arial, sans-serif; top: 50%; left: 50%;
-            transform: translate(-50%, -50%); pointer-events: none; letter-spacing: -0.5px;
+            position: absolute; font-size: 8.5px; font-weight: 700;
+            top: 50%; left: 50%; font-variant-numeric: tabular-nums;
+            transform: translate(-50%, -45%); pointer-events: none;
         }
-        .control-text-btn { font-size: 14px !important; font-weight: bold; }
+        .control-text-btn { font-size: 14px !important; font-weight: 600; }
 
         .progress-bar-container {
-            flex-grow: 1; height: 5px; background: rgba(255,255,255,0.2);
+            flex-grow: 1; height: 4px; background: rgba(255,255,255,0.22);
             cursor: pointer; position: relative; border-radius: 4px;
-            transition: height 0.2s; margin: 0 10px;
+            transition: height 0.15s var(--ease); margin: 0 12px;
         }
-        .progress-bar-container:hover { height: 8px; }
+        /* Taller invisible hit area, so the thin bar is easy to grab */
+        .progress-bar-container::before { content: ''; position: absolute; left: 0; right: 0; top: -10px; bottom: -10px; }
+        .progress-bar-container:hover { height: 6px; }
         .progress-bar {
-            height: 100%; background: #e91e63; width: 0%; border-radius: 4px; 
+            height: 100%; background: var(--accent); width: 0%; border-radius: 4px;
             pointer-events: none; position: relative;
         }
         .progress-bar::after {
-            content: ''; position: absolute; right: -6px; top: 50%;
-            transform: translateY(-50%); width: 14px; height: 14px;
-            background: #fff; border-radius: 50%; box-shadow: 0 0 5px rgba(0,0,0,0.5); 
-            opacity: 0; transition: opacity 0.2s;
+            content: ''; position: absolute; right: -7px; top: 50%;
+            transform: translateY(-50%) scale(0.4); width: 14px; height: 14px;
+            background: #fff; border-radius: 50%; box-shadow: 0 1px 4px rgba(0,0,0,0.5);
+            opacity: 0; transition: opacity 0.15s, transform 0.2s var(--ease);
         }
-        .progress-bar-container:hover .progress-bar::after { opacity: 1; }
-        .time { color: #ddd; font-size: 14px; font-family: monospace; user-select: none; min-width: 90px; text-align: center; }
+        .progress-bar-container:hover .progress-bar::after { opacity: 1; transform: translateY(-50%) scale(1); }
+        .time {
+            color: var(--text-2); font-size: 13px; font-variant-numeric: tabular-nums;
+            min-width: 92px; text-align: center; white-space: nowrap; margin-right: 6px;
+        }
 
         .volume-container { position: relative; display: flex; align-items: center; justify-content: center; }
         .volume-popup {
-            position: absolute; bottom: 40px; left: 50%; transform: translateX(-50%); 
-            background: rgba(20, 20, 20, 0.95); border: 1px solid #333; border-radius: 8px;
-            padding: 10px 5px; display: none; flex-direction: column; align-items: center; 
-            box-shadow: 0 -5px 15px rgba(0,0,0,0.7); z-index: 30; width: 35px;
+            position: absolute; bottom: 44px; left: 50%; transform: translateX(-50%);
+            background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
+            padding: 10px 6px 12px; display: none; flex-direction: column; align-items: center;
+            box-shadow: var(--shadow); z-index: 30; width: 38px;
         }
         .volume-popup::after { content: ''; position: absolute; top: 100%; left: 0; right: 0; height: 30px; background: transparent; }
         .volume-container:hover .volume-popup { display: flex; }
-        .volume-text { color: #fff; font-size: 12px; font-weight: bold; text-align: center; margin-bottom: 5px; width: 100%; }
+        .volume-text { color: var(--text); font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; text-align: center; margin-bottom: 6px; width: 100%; }
         .volume-slider-wrapper { height: 90px; width: 20px; display: flex; justify-content: center; align-items: center; }
-        .volume-slider { width: 80px; height: 4px; -webkit-appearance: none; background: rgba(255, 255, 255, 0.3); border-radius: 2px; outline: none; cursor: pointer; transform: rotate(-90deg); }
+        .volume-slider { width: 80px; height: 4px; -webkit-appearance: none; appearance: none; background: rgba(255, 255, 255, 0.25); border-radius: 2px; outline: none; cursor: pointer; transform: rotate(-90deg); }
         .volume-slider::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; }
-        .volume-slider::-webkit-slider-thumb { -webkit-appearance: none; width: 14px; height: 14px; border-radius: 50%; background: #e91e63; cursor: pointer; margin-top: -5px; box-shadow: 0 0 5px rgba(0,0,0,0.5); }
-        
+        .volume-slider::-webkit-slider-thumb { -webkit-appearance: none; width: 14px; height: 14px; border-radius: 50%; background: #fff; cursor: pointer; margin-top: -5px; box-shadow: 0 1px 4px rgba(0,0,0,0.5); }
+
+        /* Menus and panels */
         .settings-container { position: relative; display: flex; align-items: center; }
+        .settings-container[hidden] { display: none; }
         .settings-menu {
-            position: absolute; bottom: 45px; right: -10px;
-            background: rgba(20, 20, 20, 0.95); border: 1px solid #333;
-            border-radius: 8px; display: none; 
-            flex-direction: column; overflow: hidden; box-shadow: 0 -5px 15px rgba(0,0,0,0.7);
-            z-index: 50;
+            position: absolute; bottom: 48px; right: -10px;
+            background: var(--surface); border: 1px solid var(--line);
+            border-radius: var(--radius); display: none; color: var(--text);
+            flex-direction: column; overflow: hidden; box-shadow: var(--shadow); z-index: 50;
         }
-        .settings-menu.show { display: flex; }
-        .settings-header { padding: 8px 12px; font-size: 12px; font-weight: bold; color: #aaa; border-bottom: 1px solid #333; background: #111; text-align: center; }
-        .menu-btn { background: transparent; border: none; color: #ddd; padding: 10px 12px; text-align: left; font-size: 13px; cursor: pointer; width: 100%; transition: background 0.1s; display: flex; align-items: center; gap: 8px; }
-        .menu-btn:hover { background: #2a2a35; color: white; }
-        .menu-btn.active { color: #e91e63; font-weight: bold; }
+        .settings-menu.show { display: flex; animation: menu-in 0.22s var(--ease); }
+        @keyframes menu-in { from { opacity: 0; transform: translateY(6px); } }
+        .menu-btn {
+            background: transparent; border: none; color: var(--text-2); padding: 9px 12px; text-align: left;
+            font-size: 13px; width: 100%; border-radius: var(--radius-sm);
+            transition: background 0.12s, color 0.12s; display: flex; align-items: center; gap: 8px;
+        }
+        .menu-btn:hover { background: var(--surface-3); color: var(--text); }
+        .menu-btn.active { background: var(--accent-soft); color: var(--accent-text); font-weight: 600; }
+
+        #fansubMenu { width: 400px; max-width: 92vw; right: -30px; padding: 12px; gap: 10px; }
+        .panel-head { display: flex; align-items: center; justify-content: space-between; padding: 2px 4px; }
+        .panel-head > span:first-child { display: flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 600; }
+        .badge { font-size: 11px; font-weight: 600; padding: 3px 8px; border-radius: 20px; background: rgba(255,255,255,0.07); color: var(--ok); font-variant-numeric: tabular-nums; }
+        .panel-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+        .panel-cols:has(> [hidden]) { grid-template-columns: 1fr; }
+        .panel-col { background: rgba(0,0,0,0.28); border: 1px solid var(--line); border-radius: 10px; padding: 8px; min-width: 0; }
+        .panel-label { font-size: 12px; color: var(--text-3); margin: 2px 4px 6px; font-weight: 600; display: flex; align-items: center; gap: 5px; }
+        .track-list { display: flex; flex-direction: column; gap: 2px; max-height: 150px; overflow-y: auto; }
+        .track-list .menu-btn, #subtitleCandidatesList .menu-btn { font-size: 12.5px; padding: 7px 8px; }
+        #subtitleCandidatesList:not(:empty) { margin-top: 6px; }
+        .panel-foot { border-top: 1px solid var(--line); padding-top: 10px; display: flex; flex-direction: column; gap: 8px; }
+        .sync-btn { justify-content: center; background: var(--accent-soft); color: var(--accent-text); font-weight: 600; font-size: 12.5px; }
+        .sync-btn:hover { background: rgba(233, 30, 99, 0.26); color: #fff; }
+        .search-row { display: flex; gap: 6px; }
+        .text-input {
+            flex: 1; min-width: 0; padding: 7px 10px; border-radius: var(--radius-sm);
+            border: 1px solid var(--line-strong); background: var(--surface-2); color: var(--text); font-size: 12.5px;
+            user-select: text; -webkit-user-select: text; transition: border-color 0.15s;
+        }
+        .text-input::placeholder { color: var(--text-3); }
+        .text-input:focus { border-color: var(--accent); outline: none; }
+        .icon-btn { padding: 0 11px; border-radius: var(--radius-sm); border: none; background: var(--accent-fill); color: #fff; font-size: 13px; transition: background 0.15s; }
+        .icon-btn:hover { background: var(--accent-fill-hover); }
+        .ghost-btn { width: auto; flex: none; border: 1px solid var(--line-strong); font-size: 12.5px; padding: 6px 10px; color: var(--text); }
+
+        #settingsMenu { width: 320px; padding: 0; }
+        .menu-tabs { display: flex; padding: 4px 6px 0; border-bottom: 1px solid var(--line); }
+        .menu-tab {
+            background: none; border: 0; font: inherit;
+            flex: 1; text-align: center; padding: 11px 5px 10px; cursor: pointer; color: var(--text-3);
+            font-weight: 600; font-size: 13.5px; border-bottom: 2px solid transparent; margin-bottom: -1px;
+            transition: color 0.15s, border-color 0.15s;
+        }
+        .menu-tab:hover { color: var(--text); }
+        .menu-tab.active { color: var(--accent-text); border-bottom-color: var(--accent); }
+        .menu-body { padding: 8px; }
+        #toolsTabContent { max-height: 340px; overflow-x: hidden; overflow-y: auto; }
+        .tool-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 7px 4px; font-size: 12.5px; color: var(--text-2); }
+        .tool-row + .tool-row { border-top: 1px solid var(--line); }
+        .tool-row > span:first-child { min-width: 0; }
+        .seg { display: flex; gap: 2px; padding: 2px; background: var(--surface-2); border-radius: 8px; flex-shrink: 0; }
+        .seg .menu-btn { width: auto; font-size: 12px; padding: 4px 8px; border-radius: 6px; white-space: nowrap; }
+        .seg .menu-btn.active { background: var(--accent-fill); color: #fff; }
+
+        /* Start screen */
+        #splashScreen {
+            position: absolute; inset: 0; z-index: 10; background: var(--bg); box-sizing: border-box;
+            display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; padding: 24px;
+        }
+        .splash-icon { font-size: 76px; color: var(--accent); margin-bottom: 18px; }
+        #splashScreen h2 { color: var(--text); margin: 0; font-size: 24px; font-weight: 600; letter-spacing: -0.01em; text-wrap: balance; }
+        #splashScreen p { color: var(--text-3); margin: 8px 0 0; font-size: 14px; }
+        .splash-actions { display: flex; gap: 10px; margin-top: 28px; flex-wrap: wrap; justify-content: center; }
+        .btn {
+            display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 44px; padding: 0 22px;
+            border-radius: 10px; font-size: 15px; font-weight: 600; border: 1px solid transparent;
+            transition: background 0.15s, border-color 0.15s, transform 0.15s var(--ease);
+        }
+        .btn:active { transform: scale(0.97); }
+        .btn-primary { background: var(--accent-fill); color: #fff; }
+        .btn-primary:hover { background: var(--accent-fill-hover); }
+        .btn-secondary { background: var(--surface-2); color: var(--text); border-color: var(--line-strong); }
+        .btn-secondary:hover { background: var(--surface-3); }
+        .btn-sm { height: 36px; padding: 0 16px; font-size: 13.5px; border-radius: 8px; }
+        #historyList { margin-top: 36px; width: min(520px, 100%); display: flex; flex-direction: column; gap: 6px; }
+        .history-title { color: var(--text-3); font-size: 13px; font-weight: 600; text-align: left; margin: 0 2px 4px; }
+        .history-item {
+            display: flex; justify-content: space-between; gap: 12px; padding: 11px 14px; background: var(--surface-2);
+            color: var(--text); border: 1px solid var(--line); border-radius: 10px; font-size: 14px; text-align: left; transition: background 0.15s, border-color 0.15s;
+        }
+        .history-item:hover { background: var(--surface-3); border-color: var(--line-strong); }
+        .history-item span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .history-item span:last-child { color: var(--text-3); flex-shrink: 0; font-variant-numeric: tabular-nums; }
+
+        /* "Gizle": every subtitle renderer stays loaded but draws nothing */
+        .video-wrapper.subs-hidden video::cue { visibility: hidden; color: transparent; background: transparent; text-shadow: none; }
+        .video-wrapper.subs-hidden .JASSUB, .video-wrapper.subs-hidden .enhance-cues, .video-wrapper.subs-hidden #secondSubtitle { visibility: hidden; }
+        #subHideBtn[aria-pressed="true"] { color: var(--accent-text); }
+
+        /* Playlist */
+        #playlistMenu { width: 360px; top: 48px; bottom: auto; right: 0; }
+        @keyframes menu-down { from { opacity: 0; transform: translateY(-6px); } }
+        #playlistMenu.show { animation-name: menu-down; }
+        .playlist-items { max-height: min(420px, 60vh); overflow-y: auto; padding: 6px; display: flex; flex-direction: column; gap: 2px; }
+        .playlist-item {
+            display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; align-items: center; gap: 8px; width: 100%;
+            padding: 8px 10px; border: 0; border-radius: 8px; background: none; color: var(--text-2);
+            font: inherit; font-size: 13.5px; text-align: left; cursor: pointer;
+        }
+        .playlist-item:hover { background: var(--surface-2); color: var(--text); }
+        .playlist-item .num { color: var(--text-3); font-variant-numeric: tabular-nums; text-align: right; }
+        .playlist-item .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .playlist-item .state { color: var(--text-3); font-size: 12px; }
+        .playlist-item.current { background: var(--accent-soft); color: var(--text); }
+        .playlist-item.current .num { color: var(--accent-text); }
+
+        /* Subtitles drawn over the enhancement canvas (size, colour and background follow ::cue) */
+        .enhance-cues {
+            position: absolute; left: 50%; bottom: 8%; transform: translateX(-50%); max-width: 90%;
+            text-align: center; white-space: pre-line; pointer-events: none; line-height: 1.3;
+            text-shadow: 0 0 3px #000, 0 0 3px #000, 0 1px 2px #000;
+        }
+        .enhance-cues span { padding: 0 6px; border-radius: 3px; box-decoration-break: clone; -webkit-box-decoration-break: clone; }
+
+        #skipSegmentBtn {
+            display: none; position: absolute; right: 24px; bottom: 96px; z-index: 40; padding: 11px 18px;
+            background: var(--surface); color: var(--text); border: 1px solid var(--line-strong); border-radius: 10px;
+            font-size: 14.5px; font-weight: 600; box-shadow: var(--shadow); transition: background 0.15s;
+        }
+        #skipSegmentBtn:hover { background: var(--surface-3); }
 
         @media (max-width: 768px) {
-            .controls { padding: 20px 15px 15px 15px; gap: 8px; }
-            button.control-btn { font-size: 20px; }
-            .time { font-size: 12px; min-width: 75px; }
-            .top-btn { width: 32px; height: 32px; font-size: 16px; }
+            .controls { padding: 24px 12px 12px; gap: 2px; }
+            button.control-btn { font-size: 20px; min-width: 36px; height: 36px; }
+            .time { font-size: 12px; min-width: 78px; }
+            .top-bar { padding: 14px 14px 32px; font-size: 15px; }
+            .top-actions { gap: 6px; }
+            .top-btn { width: 34px; height: 34px; font-size: 17px; border-radius: 9px; }
         }
 
         /* Phones: seek bar on its own row, drop buttons that gestures/hardware cover, menus as a bottom sheet */
         @media (max-width: 600px) {
-            .controls { flex-wrap: wrap; padding: 24px 12px 10px; gap: 4px 6px; }
-            .progress-bar-container { order: -1; flex-basis: 100%; margin: 0 0 10px; }
+            .controls { flex-wrap: wrap; padding: 28px 10px 10px; gap: 4px 2px; }
+            .progress-bar-container { order: -1; flex-basis: 100%; margin: 0 6px 10px; }
             #rewindBtn, #forwardBtn, #pipBtn, .volume-container { display: none !important; }
-            .time { min-width: 0; margin-right: auto; }
-            button.control-btn { font-size: 22px; min-width: 38px; min-height: 40px; }
+            .time { min-width: 0; margin-right: auto; padding-left: 4px; }
+            button.control-btn { font-size: 22px; min-width: 42px; height: 42px; }
             .settings-menu {
                 position: fixed !important; left: 3vw !important; right: 3vw !important; bottom: 104px !important;
                 width: auto !important; max-width: none !important; max-height: 62vh; overflow-y: auto !important;
             }
-            #splashScreen h2, #splashScreen p { font-size: 20px; padding: 0 20px; text-align: center; }
-            #splashScreen p { font-size: 14px; }
+            #splashScreen h2 { font-size: 20px; }
+            .splash-icon { font-size: 64px; }
+            .splash-actions { flex-direction: column; align-items: stretch; width: min(280px, 100%); }
             #skipSegmentBtn { bottom: 116px !important; right: 12px !important; }
         }
 
@@ -168,16 +334,22 @@
 
         @media (hover: none) and (pointer: coarse) {
             .volume-popup { display: none !important; }
-            .progress-bar::after { opacity: 1; width: 12px; height: 12px; }
-            .progress-bar-container { height: 6px; }
+            .progress-bar::after { opacity: 1; width: 12px; height: 12px; transform: translateY(-50%) scale(1); }
+            .progress-bar-container { height: 5px; }
+            button.control-btn:hover { background: transparent; }
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+            *, *::before, *::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }
         }
 
         .tap-feedback {
             position: absolute; top: 50%; transform: translate(-50%, -50%);
-            background: rgba(0,0,0,0.6); color: white; padding: 15px 25px;
-            border-radius: 30px; font-size: 18px; font-weight: bold;
+            background: rgba(14, 14, 18, 0.8); color: var(--text); padding: 12px 20px;
+            border: 1px solid var(--line); border-radius: 999px; font-size: 16px; font-weight: 600;
             pointer-events: none; z-index: 50; opacity: 1; transition: opacity 0.5s;
-            display: flex; align-items: center; gap: 8px;
+            display: flex; align-items: center; gap: 8px; white-space: nowrap; overflow: hidden; max-width: calc(100vw - 48px);
+            box-shadow: 0 8px 24px rgba(0,0,0,0.4);
         }
 
         /* Anime Tarzı Altyazı Tasarımı (Fansub Stili) */
@@ -199,51 +371,49 @@
         <div class="top-actions">
             <input type="file" id="localVideoInput" accept="video/*" style="display: none;">
             <button class="top-btn" id="openLocalVideoBtn" title="Bilgisayardan Video Aç"><i class="ph-bold ph-folder-open"></i></button>
+            <input type="file" id="folderInput" webkitdirectory style="display: none;">
+            <button class="top-btn" id="openFolderBtn" title="Klasörü Liste Olarak Oynat"><i class="ph-bold ph-playlist"></i></button>
+            <!-- Oynatma listesi: klasördeki videolar (panel aşağı açılır) -->
+            <div class="settings-container" id="playlistContainer" hidden>
+                <button class="top-btn" id="playlistBtn" title="Oynatma Listesi" aria-haspopup="true"><i class="ph-bold ph-list-numbers"></i></button>
+                <div class="settings-menu" id="playlistMenu">
+                    <div class="panel-head">
+                        <span><i class="ph-bold ph-playlist"></i> Oynatma Listesi</span>
+                        <span id="playlistCount" class="badge"></span>
+                    </div>
+                    <div id="playlistItems" class="playlist-items"></div>
+                </div>
+            </div>
             <button class="top-btn" id="smartAudioSyncBtn" title="Akıllı Ses Senkronu (Sesi dinler ve altyazıyı ilk sese eşitler)"><i class="ph-bold ph-waveform"></i></button>
             <button class="top-btn" id="downloadBtn" title="Videoyu İndir"><i class="ph-bold ph-download-simple"></i></button>
-            <button class="top-btn" id="reportBtn" title="Sorun Bildir"><i class="ph-bold ph-warning"></i></button>
         </div>
     </div>
     
     <!-- BAŞLANGIÇ EKRANI (VLC TARZI) -->
-    <div id="splashScreen" style="position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: #0f0f13; display: flex; flex-direction: column; justify-content: center; align-items: center; z-index: 10;">
-        <i class="ph-duotone ph-film-strip" style="font-size: 80px; color: #e91e63; margin-bottom: 20px;"></i>
-        <h2 style="color: white; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; margin: 0; font-weight: 400;">Video Dosyasını Sürükleyip Bırakın</h2>
-        <p style="color: #888; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; margin-top: 10px;">veya Altyazı (.srt, .vtt) dosyasını ekleyin</p>
-        <button id="splashOpenBtn" style="margin-top: 25px; padding: 14px 30px; background: #e91e63; color: white; border: none; border-radius: 10px; font-size: 16px; font-weight: bold; cursor: pointer; display: flex; align-items: center; gap: 8px;"><i class="ph-bold ph-folder-open"></i> Dosya Seç</button>
+    <div id="splashScreen">
+        <i class="ph-duotone ph-film-strip splash-icon" aria-hidden="true"></i>
+        <h2>Video veya Klasörü Sürükleyip Bırakın</h2>
+        <p>veya Altyazı (.srt, .vtt) dosyasını ekleyin</p>
+        <div class="splash-actions">
+            <button id="splashOpenBtn" class="btn btn-primary"><i class="ph-bold ph-folder-open"></i> Dosya Seç</button>
+        <button id="splashFolderBtn" class="btn btn-secondary"><i class="ph-bold ph-playlist"></i> Klasör Seç</button>
+        </div>
     </div>
 
     <video id="myPlayer" playsinline preload="auto"></video>
     
     <button class="big-play-btn" id="bigPlayBtn" style="display: none;"><i class="ph-fill ph-play"></i></button>
 
-    <!-- Sorun Bildir Modalı -->
-    <div id="reportModal" style="display:none; position:absolute; top:50%; left:50%; transform:translate(-50%, -50%); background:rgba(20,20,20,0.98); border:1px solid #444; padding:20px; border-radius:12px; z-index:100; color:white; width:280px; box-shadow:0 10px 40px rgba(0,0,0,0.9);">
-        <h3 style="margin-top:0; font-size:18px;">Sorun Bildir</h3>
-        <p style="font-size:13px; color:#ccc; margin-bottom:15px;">Bu videoyla ilgili ne tür bir sorun yaşıyorsunuz?</p>
-        <select id="reportReason" style="width:100%; padding:10px; margin-bottom:20px; background:#111; color:white; border:1px solid #555; border-radius:6px; outline:none; font-family:inherit;">
-            <option value="Video Açılmıyor">Video Açılmıyor / Yüklenmiyor</option>
-            <option value="Ses Kayması">Ses Kayması / Ses Yok</option>
-            <option value="Altyazı Sorunu">Altyazı Hatalı / Senkron Bozuk</option>
-            <option value="Telif Hakkı">Telif Hakkı (Copyright)</option>
-            <option value="Diğer">Diğer</option>
-        </select>
-        <div style="display:flex; justify-content:flex-end; gap:10px;">
-            <button data-close-report style="padding:8px 15px; background:#333; color:white; border:none; border-radius:6px; cursor:pointer; font-weight:bold;">İptal</button>
-            <button id="sendReportBtn" style="padding:8px 15px; background:#e91e63; color:white; border:none; border-radius:6px; cursor:pointer; font-weight:bold;">Gönder</button>
-        </div>
-    </div>
-
     <div class="controls" id="controlsContainer">
         <button class="control-btn" id="playPauseBtn" title="Oynat/Duraklat"><i class="ph-fill ph-play"></i></button>
         
         <button class="control-btn skip-btn" id="rewindBtn" title="10 Saniye Geri">
             <i class="ph-bold ph-arrow-counter-clockwise"></i>
-            <span class="skip-text">10</span>
+            <span class="skip-text" aria-hidden="true">10</span>
         </button>
         <button class="control-btn skip-btn" id="forwardBtn" title="10 Saniye İleri">
             <i class="ph-bold ph-arrow-clockwise"></i>
-            <span class="skip-text">10</span>
+            <span class="skip-text" aria-hidden="true">10</span>
         </button>
         
         <div class="progress-bar-container" id="progressContainer">
@@ -251,56 +421,56 @@
         </div>
         <div class="time" id="timeDisplay">0:00 / 0:00</div>
         
-        <button class="control-btn" id="nextEpBtn" title="Sonraki Bölüm"><i class="ph-fill ph-skip-forward"></i></button>
+        <button class="control-btn" id="nextEpBtn" title="Sonraki Video (N)"><i class="ph-fill ph-skip-forward"></i></button>
 
         <!-- Birleşik Ses ve Altyazı Menüsü -->
         <div class="settings-container" id="fansubContainer">
             <button class="control-btn" id="fansubBtn" title="Ses ve Altyazı Seçenekleri">
                 <i class="ph-bold ph-sliders"></i>
             </button>
-            <div class="settings-menu" id="fansubMenu" style="width: 380px; max-width: 92vw; bottom: 45px; right: -30px; padding: 12px;">
-                <div class="settings-header" style="margin-bottom: 10px; display: flex; align-items: center; justify-content: space-between; border-radius: 4px;">
+            <div class="settings-menu" id="fansubMenu">
+                <div class="panel-head">
                     <span><i class="ph-bold ph-faders"></i> Ses ve Altyazı</span>
-                    <span id="activeAudioCodecBadge" style="font-size: 11px; padding: 2px 6px; border-radius: 4px; background: rgba(255,255,255,0.08); color: #00e676;">Varsayılan</span>
+                    <span id="activeAudioCodecBadge" class="badge">Varsayılan</span>
                 </div>
                 
-                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 10px;">
+                <div class="panel-cols">
                     <!-- Sol Sütun: Ses Parçaları -->
-                    <div style="background: rgba(0,0,0,0.25); border-radius: 6px; padding: 8px;">
-                        <div style="font-size: 11px; color: #888; margin-bottom: 6px; text-transform: uppercase; font-weight: 700; display: flex; align-items: center; gap: 4px;">
+                    <div class="panel-col" hidden>
+                        <div class="panel-label">
                             <i class="ph-bold ph-speaker-high"></i> Ses Dili
                         </div>
-                        <div id="audioTracksList" style="display: flex; flex-direction: column; gap: 4px; max-height: 150px; overflow-y: auto;">
-                            <button class="menu-btn active" style="font-size: 12px; padding: 6px 8px;">Varsayılan Ses</button>
-                        </div>
+                        <div id="audioTracksList" class="track-list"></div>
                     </div>
 
                     <!-- Sağ Sütun: Altyazı Parçaları -->
-                    <div style="background: rgba(0,0,0,0.25); border-radius: 6px; padding: 8px;">
-                        <div style="font-size: 11px; color: #888; margin-bottom: 6px; text-transform: uppercase; font-weight: 700; display: flex; align-items: center; gap: 4px;">
+                    <div class="panel-col">
+                        <div class="panel-label">
                             <i class="ph-bold ph-subtitles"></i> Altyazı
                         </div>
-                        <div id="subtitleTracksList" style="display: flex; flex-direction: column; gap: 4px; max-height: 150px; overflow-y: auto;">
-                            <button class="menu-btn active" id="subOffBtn" data-sub-mode="off" style="font-size: 12px; padding: 6px 8px;">
+                        <!-- Gizle: altyazı yüklü kalır (senkron, diyalog atlama çalışır), sadece ekranda görünmez -->
+                        <button class="menu-btn" id="subHideBtn" aria-pressed="false" title="Altyazıyı ekranda gizle (V)"><i class="ph-bold ph-eye"></i> Ekranda görünür</button>
+                        <div id="subtitleTracksList" class="track-list">
+                            <button class="menu-btn active" id="subOffBtn" data-sub-mode="off">
                                 <i class="ph-bold ph-eye-slash"></i> Kapalı
                             </button>
-                            <button class="menu-btn" id="subAutoBtn" data-sub-mode="auto" style="font-size: 12px; padding: 6px 8px;">
+                            <button class="menu-btn" id="subAutoBtn" data-sub-mode="auto">
                                 <i class="ph-bold ph-sparkle"></i> Otomatik Ara
                             </button>
                         </div>
-                        <div id="subtitleCandidatesList" style="display: flex; flex-direction: column; gap: 4px; max-height: 150px; overflow-y: auto; margin-top: 6px;"></div>
+                        <div id="subtitleCandidatesList" class="track-list"></div>
                     </div>
                 </div>
 
                 <!-- Alt Kısım: Hızlı Senkronizasyon & Yükleme -->
-                <div style="border-top: 1px solid rgba(255,255,255,0.08); padding-top: 8px; display: flex; flex-direction: column; gap: 6px;">
-                    <button class="menu-btn" id="quickSyncTrackBtn" style="font-size: 12px; padding: 6px 10px; background: rgba(233,30,99,0.15); color: #ff4081; justify-content: center; font-weight: 600; border-radius: 4px;">
+                <div class="panel-foot">
+                    <button class="menu-btn sync-btn" id="quickSyncTrackBtn">
                         <i class="ph-bold ph-sparkle"></i> Bu Parçayla Akıllı Senkronize Et (VAD)
                     </button>
-                    <div style="display: flex; gap: 6px;">
-                        <input type="text" id="manualSubSearchInput" placeholder="Anime/Dizi adı..." style="flex:1; min-width:0; padding: 6px 8px; border-radius: 4px; border: 1px solid #444; background: #222; color: #fff; font-size: 11px;">
-                        <button id="manualSubSearchBtn" style="padding: 6px 10px; border-radius: 4px; border: none; background: #e91e63; color: #fff; cursor: pointer; font-size: 11px;"><i class="ph-bold ph-magnifying-glass"></i></button>
-                        <button class="menu-btn" id="uploadSubBtn" style="color: #4caf50; font-size: 11px; padding: 6px 8px; border-radius: 4px; width: auto; flex: none;">
+                    <div class="search-row">
+                        <input type="text" id="manualSubSearchInput" class="text-input" placeholder="Anime/Dizi adı..." aria-label="Altyazı ara">
+                        <button id="manualSubSearchBtn" class="icon-btn" title="Altyazı Ara"><i class="ph-bold ph-magnifying-glass"></i></button>
+                        <button class="menu-btn ghost-btn" id="uploadSubBtn" title="Bilgisayardan Altyazı Yükle">
                             <i class="ph-bold ph-upload-simple"></i> Yükle
                         </button>
                         <input type="file" id="subFileInput" accept=".srt,.vtt,.ass,.ssa" style="display:none;">
@@ -324,22 +494,22 @@
         <!-- Diyalog & Ses Atlama Butonu -->
         <button class="control-btn" id="dialogSkipToggle" title="Akıllı Diyalog & Ses Atlama (Kapalı)" style="position: relative;">
             <i class="ph-bold ph-quotes"></i>
-            <span id="vadIndicator" style="display:none; width:7px; height:7px; background:#00e676; border-radius:50%; position:absolute; top:2px; right:2px; box-shadow:0 0 6px #00e676; transition: background 0.2s;"></span>
+            <span id="vadIndicator" style="display:none; width:7px; height:7px; background:#00e676; border-radius:50%; position:absolute; top:2px; right:2px; transition: background 0.2s;"></span>
         </button>
         <button class="control-btn" id="pipBtn" title="Resim İçinde Resim (PiP)"><i class="ph-bold ph-picture-in-picture"></i></button>
 
         <div class="settings-container">
             <button class="control-btn" id="settingsBtn" title="Ayarlar"><i class="ph-bold ph-gear-six"></i></button>
-            <div class="settings-menu" id="settingsMenu" style="width: 220px; padding: 0; overflow: hidden;">
-                <div style="display: flex; background: #1a1a1a; border-bottom: 1px solid #333;">
-                    <div id="tabQuality" style="flex: 1; text-align: center; padding: 12px 5px; cursor: pointer; color: #e91e63; font-weight: bold; border-bottom: 2px solid #e91e63; font-size: 14px; transition: 0.3s;">Kalite</div>
-                    <div id="tabSpeed" style="flex: 1; text-align: center; padding: 12px 5px; cursor: pointer; color: #aaa; font-weight: bold; border-bottom: 2px solid transparent; font-size: 14px; transition: 0.3s;">Hız</div>
+            <div class="settings-menu" id="settingsMenu">
+                <div class="menu-tabs">
+                    <button id="tabQuality" class="menu-tab" hidden>Kalite</button>
+                    <button id="tabSpeed" class="menu-tab active">Hız</button>
                 </div>
-                <div style="padding: 10px;">
-                    <div id="qualityTabContent">
+                <div class="menu-body">
+                    <div id="qualityTabContent" style="display: none;">
                         <div id="qualityList"></div>
                     </div>
-                    <div id="speedTabContent" style="display: none;">
+                    <div id="speedTabContent">
                         <button class="menu-btn" data-speed="0.5">0.5x</button>
                         <button class="menu-btn" data-speed="0.75">0.75x</button>
                         <button class="menu-btn active" data-speed="1">1x (Normal)</button>
@@ -357,6 +527,7 @@
 
 <script src="js/player-main.js"></script>
 
+<script src="js/enhance.js"></script>
 <script src="js/features.js"></script>
 </body>
 </html>

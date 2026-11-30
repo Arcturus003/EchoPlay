@@ -12,6 +12,8 @@
     let vocalFilter = null;
     let nightCompressor = null;
     let nightMode = false;
+    let boost = 1;          // volume above 100%, applied on top of the night-mode makeup gain
+    let limiter = null;
     let audioAnalyser = null;
     let isAudioEngineInitialized = false;
 
@@ -56,8 +58,17 @@
                 nightCompressor.release.value = 0.25;
 
                 // Bağlantılar
+                // Limiter after the gain: a boosted or night-mode signal stays below clipping
+                limiter = audioCtx.createDynamicsCompressor();
+                limiter.threshold.value = -1;
+                limiter.knee.value = 0;
+                limiter.ratio.value = 20;
+                limiter.attack.value = 0.002;
+                limiter.release.value = 0.1;
+
                 audioSourceNode.connect(speakerGainNode);
-                speakerGainNode.connect(audioCtx.destination);
+                speakerGainNode.connect(limiter);
+                limiter.connect(audioCtx.destination);
 
                 audioSourceNode.connect(vocalFilter);
                 vocalFilter.connect(audioAnalyser);
@@ -185,7 +196,15 @@
 
     // Muted wins over night-mode makeup gain
     function setMuted(muted) {
-        if (speakerGainNode) speakerGainNode.gain.value = muted ? 0 : (nightMode ? 2.2 : 1);
+        if (speakerGainNode) speakerGainNode.gain.value = muted ? 0 : (nightMode ? 2.2 : 1) * boost;
+    }
+
+    // 1..2: louder than the element's own 100%. Needs the Web Audio chain (false when it can't start)
+    function setBoost(videoElement, factor) {
+        if (factor > 1 && !init(videoElement)) return false;
+        boost = factor;
+        setMuted(false);
+        return true;
     }
 
     function setNightMode(videoElement, on) {
@@ -208,6 +227,7 @@
         init,
         getInstantAudioEnergy,
         setMuted,
+        setBoost,
         setNightMode,
         startVAD,
         stopVAD,

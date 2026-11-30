@@ -1,10 +1,10 @@
 {
   "name": "echoplay",
-  "version": "1.0.2",
+  "version": "1.0.4",
   "description": "",
   "main": "main.js",
   "scripts": {
-    "test": "npm run -s build:web && node --test --test-concurrency=1 \"test/unit/*.test.js\" \"test/server/*.test.js\" \"test/app/*.test.js\"",
+    "test": "node scripts/vendor.js --web --ext && node --test --test-concurrency=1 \"test/unit/*.test.js\" \"test/server/*.test.js\" \"test/app/*.test.js\"",
     "start": "electron . --remote-debugging-port=9222",
     "build": "electron-builder --win",
     "vendor": "node scripts/vendor.js",
@@ -86,7 +86,10 @@
         "role": "Viewer"
       }
     ],
-    "icon": "icon.png"
+    "icon": "icon.png",
+    "nsis": {
+      "artifactName": "${productName}-Setup-${version}.${ext}"
+    }
   },
   "dependencies": {
     "electron-updater": "^6.8.9"

@@ -65,6 +65,11 @@ test('subtitle alignment on a full film: Tears of Steel subtitle 3 s late is fou
     assert.ok(Math.abs(late.offset - good.offset + 3) <= 0.3, `good ${good.offset}, late ${late.offset}`);
 });
 
+test('subtitle of another film is not accepted, not even by the half-split check', async () => {
+    const r = await s.scoreSubtitle(media('02_Sintel (2010) 720p.mkv'), s.toVtt(fs.readFileSync(media('01_Tears of Steel (2012) 720p.en.srt'), 'utf8')));
+    assert.ok(r.margin < 0.05 && !r.agree, JSON.stringify(r));
+});
+
 test('subtitle alignment on a music-heavy film (Sintel, Turkish subtitle)', async () => {
     const r = await s.scoreSubtitle(media('02_Sintel (2010) 720p.mkv'), s.toVtt(fs.readFileSync(media('02_Sintel (2010) 720p.tr.srt'), 'utf8')));
     assert.ok(r.margin >= 0.05 && Math.abs(r.offset) <= TOLERANCE, JSON.stringify(r));

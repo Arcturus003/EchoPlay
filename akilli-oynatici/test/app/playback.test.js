@@ -5,7 +5,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const helpers = require('../helpers');
-const { media, tmp, ffmpeg } = helpers;
+const { media, tmp, ffmpeg, mkvmerge } = helpers;
 
 let dir;
 before(() => { dir = tmp('app-play'); });
@@ -35,7 +35,8 @@ for (const [file, mse] of files) {
 
 test('HLS: quality menu lists every level', async () => {
     const q = await withApp(media('09_HLS coklu kalite/master.m3u8'), `return [...document.querySelectorAll('#qualityList .menu-btn')].map(b => b.textContent)`);
-    assert.deepStrictEqual(q, ['Otomatik', '720p', '480p', '360p']);
+    assert.deepStrictEqual(q.slice(1), ['720p', '480p', '360p']);
+    assert.match(q[0], /^Otomatik/);
 });
 
 test('converted stream: seek far forward and back again keeps playing', async () => {
@@ -48,10 +49,38 @@ test('converted stream: seek far forward and back again keeps playing', async ()
 test('second audio track: switching keeps the position and playback', async () => {
     const s = await withApp(media('07_ToS klip - iki ses DTS + AAC.mkv'), `
         v.currentTime = 40; await W(1500);
+        const shown = !document.getElementById('audioTracksList').closest('.panel-col').hidden;
         await switchAudioTrack(currentMediaTracks.audioTracks[1], 1);
         await W(4000);
-        return { t: v.currentTime, err: v.error && v.error.message };`);
-    assert.ok(s.t > 41 && s.t < 50 && !s.err, JSON.stringify(s));
+        return { shown, t: v.currentTime, err: v.error && v.error.message };`);
+    assert.ok(s.shown && s.t > 41 && s.t < 50 && !s.err, JSON.stringify(s));
+});
+
+test('one audio track: no language picker is offered', async () => {
+    const hidden = await withApp(media('02_Sintel (2010) 720p.mkv'), `
+        await W(1500);
+        return document.getElementById('audioTracksList').closest('.panel-col').hidden;`);
+    assert.strictEqual(hidden, true);
+});
+
+test('MKV with zlib-compressed tracks (old mkvmerge) falls back to the ffmpeg stream', async () => {
+    // The probe sees plain H.264 + AAC, but Chromium can't read compressed tracks (Code Geass BD release)
+    const base = path.join(dir, 'zlib-base.mkv'), f = path.join(dir, 'zlib.mkv');
+    ffmpeg('-ss', '120', '-t', '30', '-i', media('01_Tears of Steel (2012) 720p.mov'), '-c:v', 'libx264', '-preset', 'ultrafast', '-c:a', 'aac', '-ac', '2', base);
+    mkvmerge('-o', f, '--compression', '0:zlib', '--compression', '1:zlib', base);
+    const s = await withApp(f, `await W(3000); return ${STATE}`);
+    assert.ok(s.mse && s.t > 2 && !s.err, JSON.stringify(s));
+});
+
+test('resume works for a file that falls back to the ffmpeg stream', async () => {
+    // The fallback reloads the video from 0 right after the resume seek; the saved position must survive it
+    const base = path.join(dir, 'zlib-long-base.mkv'), f = path.join(dir, 'zlib-long.mkv');
+    ffmpeg('-ss', '120', '-t', '100', '-i', media('01_Tears of Steel (2012) 720p.mov'), '-vf', 'scale=-2:360', '-c:v', 'libx264', '-preset', 'ultrafast', '-c:a', 'aac', '-ac', '2', base);
+    mkvmerge('-o', f, '--compression', '0:zlib', '--compression', '1:zlib', base);
+    const profile = path.join(dir, 'resume-profile');
+    await helpers.withApp(f, profile, 'v.currentTime = 50; await W(2500); v.pause(); await W(1000); return v.currentTime;');
+    const s = await helpers.withApp(f, profile, `await W(4000); return ${STATE}`);
+    assert.ok(s.mse && s.t > 49 && s.t < 60, JSON.stringify(s));
 });
 
 test('MPEG-TS whose timestamps start at 3601 s plays from 0', async () => {

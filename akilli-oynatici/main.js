@@ -101,6 +101,12 @@ if (!gotTheLock) {
   });
 
   ipcMain.handle('adjacent-episode', (_event, filePath, step) => mediaTools.adjacentEpisode(filePath, step));
+  // The videos next to an open file, for the playlist panel (same order as next/previous)
+  ipcMain.handle('list-folder', (_event, filePath) => {
+    if (typeof filePath !== 'string' || !fs.existsSync(filePath)) return [];
+    const dir = path.dirname(filePath);
+    return mediaTools.listVideos(dir).map(n => path.join(dir, n));
+  });
   ipcMain.handle('screenshot', (_event, filePath, time) => mediaTools.screenshot(filePath, time, app.getPath('pictures')));
   ipcMain.handle('thumbnails', (_event, filePath) => mediaTools.thumbnails(filePath, app.getPath('userData')));
   ipcMain.handle('skip-times', (_event, filePath, meta, duration) => mediaTools.skipTimes(filePath, meta, duration));
@@ -172,26 +178,31 @@ if (!gotTheLock) {
     });
 
     autoUpdater.on('update-available', (info) => {
-      dialog.showMessageBox({
+      dialog.showMessageBox(mainWindow, {
         type: 'info',
-        title: 'Update Available',
-        message: `A new version is available. Do you want to download it now?`,
-        buttons: ['Yes', 'No']
+        title: 'Güncelleme var',
+        message: `EchoPlay ${info.version} yayınlandı. Şimdi indirilsin mi?`,
+        detail: `Kurulu sürüm: ${app.getVersion()}`,
+        buttons: ['İndir', 'Sonra'],
+        cancelId: 1
       }).then((result) => {
         if (result.response === 0) {
           autoUpdater.downloadUpdate().catch(err => {
             console.error('Error downloading update:', err);
+            dialog.showMessageBox(mainWindow, { type: 'warning', title: 'Güncelleme indirilemedi', message: 'Güncelleme indirilemedi.', detail: String(err && err.message || err).slice(0, 300) });
           });
         }
       });
     });
 
     autoUpdater.on('update-downloaded', (info) => {
-      dialog.showMessageBox({
+      dialog.showMessageBox(mainWindow, {
         type: 'info',
-        title: 'Update Ready',
-        message: 'Update downloaded. Do you want to restart and install now?',
-        buttons: ['Restart', 'Later']
+        title: 'Güncelleme hazır',
+        message: `EchoPlay ${info.version} indirildi. Şimdi yeniden başlatılıp kurulsun mu?`,
+        detail: 'Sonra derseniz uygulamayı kapattığınızda kurulur.',
+        buttons: ['Yeniden başlat', 'Sonra'],
+        cancelId: 1
       }).then((result) => {
         if (result.response === 0) {
           autoUpdater.quitAndInstall();

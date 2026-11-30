@@ -4,54 +4,51 @@
   <meta charset="UTF-8">
   <title>Benim Oynatıcım</title>
   <style>
+    :root {
+      --bg: #15151c; --surface: #1d1d25; --surface-2: #282833; --line: rgba(255,255,255,0.08);
+      --text: #f3f3f6; --text-2: #b9b9c4; --text-3: #8c8c99;
+      --accent: #e91e63; --accent-fill: #d81b60; --accent-fill-hover: #c2185b; --accent-text: #ff5c93;
+    }
+    * { box-sizing: border-box; }
     body {
-      font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
-      width: 250px;
-      padding: 15px;
-      background-color: #1a1a24;
-      color: #fff;
-      margin: 0;
-      text-align: center;
+      font: 13px/1.45 'Segoe UI', system-ui, sans-serif;
+      width: 320px; margin: 0; padding: 16px; background: var(--bg); color: var(--text);
     }
-    h3 {
-      margin-top: 0;
-      font-size: 16px;
-      color: #e91e63;
+    h1 { margin: 0 0 4px; font-size: 15px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
+    h1 img { width: 20px; height: 20px; }
+    p { margin: 0 0 12px; color: var(--text-2); }
+    button { font: inherit; cursor: pointer; }
+    #findVideoBtn {
+      width: 100%; padding: 10px 14px; border: 0; border-radius: 8px;
+      background: var(--accent-fill); color: #fff; font-weight: 600; transition: background 0.15s;
     }
-    p {
-      font-size: 13px;
-      color: #ccc;
+    #findVideoBtn:hover { background: var(--accent-fill-hover); }
+    button:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
+    .kbd { color: var(--text-3); font-size: 12px; text-align: center; margin-top: 6px; }
+    #status { margin-top: 10px; padding: 8px 10px; border-radius: 8px; background: rgba(244,67,54,0.12); color: #ff8a80; font-size: 12px; }
+    #streamsHead { margin: 16px 0 6px; font-size: 12px; font-weight: 600; color: var(--text-3); text-transform: uppercase; letter-spacing: 0.04em; }
+    #streams { display: flex; flex-direction: column; gap: 4px; max-height: 260px; overflow-y: auto; }
+    .stream {
+      display: grid; grid-template-columns: auto 1fr; gap: 2px 8px; align-items: center; text-align: left;
+      padding: 7px 9px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--text);
     }
-    button {
-      background-color: #e91e63;
-      color: white;
-      border: none;
-      border-radius: 4px;
-      padding: 10px 15px;
-      font-size: 14px;
-      cursor: pointer;
-      width: 100%;
-      font-weight: bold;
-      transition: background 0.2s;
-      margin-top: 10px;
-    }
-    button:hover {
-      background-color: #d81557;
-    }
-    #status {
-      margin-top: 10px;
-      font-size: 12px;
-      color: #f44336;
-      display: none;
-    }
+    .stream:hover { background: var(--surface-2); }
+    .stream.best { border-color: var(--accent); }
+    .tag { grid-row: span 2; font-size: 12px; font-weight: 700; color: var(--accent-text); }
+    .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .meta { color: var(--text-3); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   </style>
 </head>
 <body>
-  <h3>Videoyu Yakala</h3>
-  <p>Sayfadaki videoyu tespit edip özel oynatıcıda açmak için butona tıklayın.</p>
+  <h1><img src="icon.png" alt=""> Benim Oynatıcım</h1>
+  <p>Sayfadaki videoyu bulup kendi oynatıcında açar.</p>
   <button id="findVideoBtn">Oynatıcımla Aç</button>
-  <div id="status">Video bulunamadı.</div>
-  
+  <div class="kbd">Doğrudan açmak için: Alt+Shift+V</div>
+  <div id="status" role="alert" hidden></div>
+  <div id="streamsHead" hidden>Bu sekmede yakalanan videolar</div>
+  <div id="streams" hidden></div>
+
+  <script src="shared.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>

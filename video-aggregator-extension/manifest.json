@@ -1,32 +1,32 @@
 {
   "manifest_version": 3,
   "name": "Benim Oynatıcım",
-  "version": "1.0",
+  "version": "1.2",
   "description": "Sayfadaki videoları kendi özel oynatıcımla açar.",
+  "icons": { "128": "icon.png" },
   "permissions": [
     "activeTab",
     "scripting",
     "webRequest",
     "declarativeNetRequest",
-    "storage"
+    "storage",
+    "contextMenus"
   ],
   "host_permissions": [
     "<all_urls>"
   ],
-  "declarative_net_request": {
-    "rule_resources": [
-      {
-        "id": "ruleset_1",
-        "enabled": true,
-        "path": "rules.json"
-      }
-    ]
-  },
   "background": {
     "service_worker": "background.js"
   },
   "action": {
     "default_popup": "popup.html",
-    "default_title": "Videoyu Oynatıcımla Aç"
+    "default_title": "Videoyu Oynatıcımla Aç",
+    "default_icon": { "128": "icon.png" }
+  },
+  "commands": {
+    "open-player": {
+      "suggested_key": { "default": "Alt+Shift+V" },
+      "description": "Sayfadaki videoyu doğrudan oynatıcımda aç"
+    }
   }
 }

@@ -20,6 +20,12 @@ function media(name) {
 
 const tmp = (prefix) => fs.mkdtempSync(path.join(os.tmpdir(), `echoplay-${prefix}-`));
 const ffmpeg = (...args) => execFileSync(ffmpegBin(), ['-v', 'error', '-y', ...args]);
+// MKVToolNix writes MKV variants ffmpeg can't (e.g. zlib-compressed tracks, as old fansub releases have)
+function mkvmerge(...args) {
+    const bin = ['C:/Program Files/MKVToolNix/mkvmerge.exe', '/usr/bin/mkvmerge', '/opt/homebrew/bin/mkvmerge'].find(p => fs.existsSync(p));
+    assert.ok(bin, 'mkvmerge missing: install MKVToolNix (winget install MoritzBunkus.MKVToolNix)');
+    execFileSync(bin, ['-q', ...args]);
+}
 const wait = (ms) => new Promise(r => setTimeout(r, ms));
 
 function ffmpegCount() {
@@ -81,7 +87,7 @@ async function moveToSecondScreen(inspectorUrl) {
 async function launch(args, profile) {
     const portFile = path.join(profile, 'DevToolsActivePort');
     fs.rmSync(portFile, { force: true });   // a reused profile still has the last run's port
-    const proc = spawn(require('electron'), ['--inspect=0', ...args.slice(0, 1), `--user-data-dir=${profile}`, '--remote-debugging-port=0', ...args.slice(1)], { stdio: ['ignore', 'ignore', 'pipe'] });
+    const proc = spawn(require('electron'), ['--inspect=0', ...args.slice(0, 1), `--user-data-dir=${profile}`, '--remote-debugging-port=0', ...args.slice(1)], { stdio: ['ignore', 'ignore', 'pipe'], env: { ...process.env, ECHOPLAY_NO_AUTO_SUBS: process.env.ECHOPLAY_NO_AUTO_SUBS || '1' } });
     let stderr = '', started = false;
     const moved = new Promise((resolve) => {
         proc.stderr.on('data', (c) => {
@@ -124,6 +130,8 @@ async function launch(args, profile) {
     for (let i = 0; i < 100 && !(await evaluate(`document.readyState === 'complete' && !!document.querySelector('video')`).catch(() => false)); i++) await wait(100);
     return {
         evaluate,
+        // What the window shows, as base64 PNG: native subtitle cues can't be read from the DOM
+        async screenshot() { return (await send('Page.captureScreenshot', { format: 'png' })).result.data; },
         async close() {
             ws.close();
             // Kill the whole tree and wait: the profile and the files must be free for the next launch
@@ -165,4 +173,4 @@ async function withApp(file, profile, body) {
     } finally { await app.close(); }
 }
 
-module.exports = { withApp, APP, TV, media, tmp, ffmpeg, wait, ffmpegCount, serve, launchApp, launchPage, PAGE };
+module.exports = { withApp, APP, TV, media, tmp, ffmpeg, mkvmerge, wait, ffmpegCount, serve, launchApp, launchPage, PAGE };

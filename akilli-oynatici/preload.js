@@ -3,6 +3,8 @@ const { pathToFileURL } = require('url');
 
 contextBridge.exposeInMainWorld('electronAPI', {
   isElectron: true,
+  // Tests turn off the subtitle search on open: it goes online and would race their own subtitles
+  noAutoSubs: process.env.ECHOPLAY_NO_AUTO_SUBS === '1',
   getPathForFile: (file) => {
     try {
       if (webUtils && typeof webUtils.getPathForFile === 'function') {
@@ -28,6 +30,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   probeMedia: (filePath) => ipcRenderer.invoke('probe-media', filePath),
   getTransmuxStreamUrl: (filePath, audioIndex, startTime, transcodeVideo, audioDelay) => ipcRenderer.invoke('get-transmux-url', filePath, audioIndex, startTime, transcodeVideo, audioDelay),
   adjacentEpisode: (filePath, step) => ipcRenderer.invoke('adjacent-episode', filePath, step),
+  listFolder: (filePath) => ipcRenderer.invoke('list-folder', filePath),
   screenshot: (filePath, time) => ipcRenderer.invoke('screenshot', filePath, time),
   thumbnails: (filePath) => ipcRenderer.invoke('thumbnails', filePath),
   skipTimes: (filePath, meta, duration) => ipcRenderer.invoke('skip-times', filePath, meta, duration),
