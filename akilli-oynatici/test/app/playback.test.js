@@ -83,6 +83,15 @@ test('resume works for a file that falls back to the ffmpeg stream', async () =>
     assert.ok(s.mse && s.t > 49 && s.t < 60, JSON.stringify(s));
 });
 
+test('audio-only file with AC3 (no picture) plays through the ffmpeg stream', async () => {
+    const f = path.join(dir, 'ac3-only.mkv');
+    ffmpeg('-t', '30', '-i', media('03_ToS klip - H264 + AC3 5.1 + 3 gomulu altyazi.mkv'), '-map', '0:a:0', '-c:a', 'copy', f);
+    const s = await withApp(f, `await W(2000); const a0 = v.webkitAudioDecodedByteCount; await W(1500);
+        return { ...${STATE}, audio: v.webkitAudioDecodedByteCount > a0,
+            warned: [...document.querySelectorAll('.tap-feedback')].some(x => /Görüntü akışı/.test(x.innerText)) }`);
+    assert.ok(s.mse && s.t > 2 && !s.err && s.audio && !s.warned, JSON.stringify(s));
+});
+
 test('MPEG-TS whose timestamps start at 3601 s plays from 0', async () => {
     const ts = path.join(dir, 'offset.ts');
     ffmpeg('-t', '30', '-i', media('03_ToS klip - H264 + AC3 5.1 + 3 gomulu altyazi.mkv'), '-map', '0:v:0', '-map', '0:a:0', '-c', 'copy', '-output_ts_offset', '3600', '-f', 'mpegts', ts);

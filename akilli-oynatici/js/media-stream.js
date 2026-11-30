@@ -124,7 +124,7 @@
     }
 
     // getUrl(startSeconds, audioIndex) -> Promise<string>
-    function loadTransmux(videoElement, { duration, audioIndex = 0, getUrl, onError }) {
+    function loadTransmux(videoElement, { duration, audioIndex = 0, audioOnly = false, getUrl, onError }) {
         stopTransmux();
         if (window.hlsInstance) { window.hlsInstance.destroy(); window.hlsInstance = null; }
 
@@ -200,7 +200,7 @@
 
         ms.addEventListener('sourceopen', () => {
             if (duration > 0) ms.duration = duration;
-            state.sb = ms.addSourceBuffer('video/mp4; codecs="avc1.640028, mp4a.40.2"');
+            state.sb = ms.addSourceBuffer(audioOnly ? 'audio/mp4; codecs="mp4a.40.2"' : 'video/mp4; codecs="avc1.640028, mp4a.40.2"');
             videoElement.addEventListener('seeking', state.onSeeking);
             videoElement.addEventListener('timeupdate', state.onTimeUpdate);
             feed(0);

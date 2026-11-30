@@ -58,6 +58,24 @@ test('on open, an embedded Turkish subtitle is turned on by itself', async () =>
     } finally { delete process.env.ECHOPLAY_NO_AUTO_SUBS; }
 });
 
+test('reopening a file keeps the subtitle shift the user set', async () => {
+    const f = path.join(dir, 'tr-shift.mkv');
+    ffmpeg('-t', '90', '-i', media('02_Sintel (2010) 720p.mkv'), '-i', media('02_Sintel (2010) 720p.tr.srt'), '-map', '0:v', '-map', '0:a', '-map', '1:s',
+        '-c:v', 'copy', '-c:a', 'copy', '-c:s', 'srt', '-metadata:s:s:0', 'language=tur', f);
+    process.env.ECHOPLAY_NO_AUTO_SUBS = '0';   // the embedded Turkish track loads by itself on open
+    try {
+        const first = await withApp(f, `${PAGE.waitFor('parsedDialogues.length > 0', 15000)}
+            const key = (code) => document.dispatchEvent(new KeyboardEvent('keydown', { code, bubbles: true }));
+            key('KeyG'); key('KeyG'); key('KeyG');   // 1.5 s earlier
+            v.pause(); await W(500);
+            return { offset: subtitleSyncOffset, start: parsedDialogues[0].startTime };`, 'shift');
+        const again = await withApp(f, `${PAGE.waitFor('parsedDialogues.length > 0 && subtitleSyncOffset !== 0', 15000)}
+            return { offset: subtitleSyncOffset, start: parsedDialogues[0].startTime };`, 'shift');
+        assert.deepStrictEqual(again, first);
+        assert.strictEqual(first.offset, -1.5);
+    } finally { delete process.env.ECHOPLAY_NO_AUTO_SUBS; }
+});
+
 test('embedded subtitle track: lines load and show on the video', async () => {
     const r = await withApp(media(CLIP), `
         await window.selectEmbeddedSubtitle(currentMediaTracks.subtitleTracks[0], null);
