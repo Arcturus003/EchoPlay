@@ -25,7 +25,7 @@ let activeFfmpegProcesses = new Set();
 // Per-run secret: without it any web page could ask this local server to read files
 const streamToken = crypto.randomBytes(16).toString('hex');
 
-const SUPPORTED_AUDIO_CODECS = new Set(['aac', 'mp3', 'opus', 'vorbis', 'flac', 'wav']);
+const SUPPORTED_AUDIO_CODECS = new Set(['aac', 'mp3', 'opus', 'vorbis', 'flac']);
 const SUPPORTED_VIDEO_CODECS = new Set(['h264', 'avc1', 'vp8', 'vp9', 'av1']);
 
 function probeMedia(filePath) {
@@ -235,7 +235,7 @@ function startServer() {
                 if (seekTo > 0) args.push('-ss', seekTo.toFixed(3));
                 args.push('-i', filePath);
                 args.push('-dn', '-sn', '-map_chapters', '-1');   // no chapter/data tracks in the MSE stream
-                args.push('-map', '0:v:0');
+                args.push('-map', '0:v:0?');   // ? : audio-only files (.mka, .ac3) have no picture
                 args.push('-map', `0:a:${audioIndex}`);
                 if (Math.abs(audioShift) >= 0.005) {
                     args.push('-af', audioShift > 0

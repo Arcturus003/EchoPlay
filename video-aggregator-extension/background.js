@@ -37,16 +37,33 @@ const TabManager = {
     }).catch(err => console.log('[TabManager] addVideoUrl hatası:', err));
   },
 
-  addRule(tabId, ruleId) {
+  // One rule per (site, video host) pair, numbered in order: a number derived from the site name could
+  // be shared by two sites, and one number per site let a second CDN host replace the first one's rule
+  setRefererRule(tabId, initiator, domain) {
     this.queue = this.queue.then(async () => {
-      const result = await chrome.storage.session.get('tabRuleIds');
-      const tabRules = result.tabRuleIds || {};
-      if (!tabRules[tabId]) tabRules[tabId] = [];
-      if (!tabRules[tabId].includes(ruleId)) {
-        tabRules[tabId].push(ruleId);
-        await chrome.storage.session.set({ tabRuleIds: tabRules });
-      }
-    }).catch(err => console.log('[TabManager] addRule hatası:', err));
+      const key = initiator + ' ' + domain;
+      const s = await chrome.storage.session.get(['refererRules', 'nextRuleId', 'tabRuleIds']);
+      const refererRules = s.refererRules || {}, tabRules = s.tabRuleIds || {};
+      let id = refererRules[key], nextRuleId = s.nextRuleId || 1000;
+      if (!id) { id = refererRules[key] = nextRuleId++; }
+      await chrome.declarativeNetRequest.updateDynamicRules({
+        removeRuleIds: [id],
+        addRules: [{
+          id,
+          priority: 2,
+          action: {
+            type: 'modifyHeaders',
+            requestHeaders: [
+              { header: 'Referer', operation: 'set', value: initiator + '/' },
+              { header: 'Origin', operation: 'set', value: initiator }
+            ]
+          },
+          condition: { requestDomains: [domain], initiatorDomains: [chrome.runtime.id], resourceTypes: ['xmlhttprequest', 'media'] }
+        }]
+      });
+      if (tabId !== -1 && !(tabRules[tabId] || []).includes(id)) (tabRules[tabId] = tabRules[tabId] || []).push(id);
+      await chrome.storage.session.set({ refererRules, nextRuleId, tabRuleIds: tabRules });
+    }).catch(err => console.log('[DNR] Referer kuralı hatası:', err));
   },
 
   clearTab(tabId) {
@@ -58,13 +75,14 @@ const TabManager = {
         await chrome.storage.session.set({ tabVideoUrls: tabVideos });
         await chrome.action.setBadgeText({ tabId, text: '' }).catch(() => {});   // tab may be gone
       }
-      const ruleResult = await chrome.storage.session.get('tabRuleIds');
-      const tabRules = ruleResult.tabRuleIds || {};
+      const ruleResult = await chrome.storage.session.get(['tabRuleIds', 'refererRules']);
+      const tabRules = ruleResult.tabRuleIds || {}, refererRules = ruleResult.refererRules || {};
       const rulesToRemove = tabRules[tabId] || [];
       if (rulesToRemove.length > 0) {
         await chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds: rulesToRemove });
         delete tabRules[tabId];
-        await chrome.storage.session.set({ tabRuleIds: tabRules });
+        for (const k of Object.keys(refererRules)) if (rulesToRemove.includes(refererRules[k])) delete refererRules[k];
+        await chrome.storage.session.set({ tabRuleIds: tabRules, refererRules });
       }
     }).catch(err => console.log('[TabManager] clearTab hatası:', err));
   }
@@ -97,31 +115,7 @@ chrome.webRequest.onHeadersReceived.addListener(
       if (tabId !== -1) TabManager.addVideoUrl(tabId, details.url, videoType, size);
 
       // Hosts that only serve their own site (Referer check): send the site's Referer from the player too
-      const initiator = details.initiator || urlObj.origin;
-      let hash = 0;
-      for (let i = 0; i < initiator.length; i++) { hash = (hash << 5) - hash + initiator.charCodeAt(i); hash |= 0; }
-      const ruleId = (Math.abs(hash) % 4000) + 1000;
-      chrome.declarativeNetRequest.updateDynamicRules({
-        removeRuleIds: [ruleId],
-        addRules: [{
-          id: ruleId,
-          priority: 2,
-          action: {
-            type: 'modifyHeaders',
-            requestHeaders: [
-              { header: 'Referer', operation: 'set', value: initiator + '/' },
-              { header: 'Origin', operation: 'set', value: initiator }
-            ]
-          },
-          condition: {
-            requestDomains: [rootDomain(urlObj.hostname)],
-            initiatorDomains: [chrome.runtime.id],
-            resourceTypes: ['xmlhttprequest', 'media']
-          }
-        }]
-      }).then(() => {
-        if (tabId !== -1) TabManager.addRule(tabId, ruleId);
-      }).catch(err => console.log('[DNR] updateDynamicRules hatası:', err));
+      TabManager.setRefererRule(tabId, details.initiator || urlObj.origin, rootDomain(urlObj.hostname));
     } catch (e) {}
   },
   { urls: ['<all_urls>'], types: ['xmlhttprequest', 'media', 'other'] },

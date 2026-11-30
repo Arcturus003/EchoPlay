@@ -167,10 +167,12 @@ async function extractAss(filePath, subtitleIndex) {
     const r = await run(['-v', 'error', '-i', filePath, '-map', `0:s:${subtitleIndex}`, '-c:s', 'copy', '-f', 'ass', 'pipe:1'], { stdout: true });
     if (r.code !== 0 || !r.out.length) return null;
     const fontDir = path.join(os.tmpdir(), 'echoplay-fonts', fileKey(filePath));
-    if (!fs.existsSync(fontDir)) {
+    // ".done" marks a finished dump: a folder left by an interrupted one is dumped again
+    if (!fs.existsSync(path.join(fontDir, '.done'))) {
         fs.mkdirSync(fontDir, { recursive: true });
         // Dumping attachments needs an output; ffmpeg exits non-zero but writes the files
-        await run(['-v', 'error', '-dump_attachment:t', '', '-i', filePath], { timeoutMs: 60000, cwd: fontDir }).catch(() => {});
+        await run(['-v', 'error', '-y', '-dump_attachment:t', '', '-i', filePath], { timeoutMs: 60000, cwd: fontDir }).catch(() => {});
+        fs.writeFileSync(path.join(fontDir, '.done'), '');
     }
     const fonts = fs.readdirSync(fontDir).filter(f => /\.(ttf|otf|ttc|woff2?)$/i.test(f)).map(f => path.join(fontDir, f));
     return { ass: r.out.toString('utf8'), fonts };

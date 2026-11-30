@@ -110,6 +110,27 @@
     // 📝 3. OTONOM ALTYAZI SİSTEMİ (PARSER & BACKEND ENTEGRASYONU)
     // =========================================================================
     let parsedDialogues = [];
+    let currentSubUrl = '';   // the search candidate the user picked, '' for any other subtitle
+
+    // Which subtitle is loaded, independent of its shift: to tell whether a saved shift applies to it
+    function subSignature() { return parsedDialogues.length ? parsedDialogues.length + '|' + parsedDialogues[0].text : ''; }
+
+    // Reopening a file: the search candidate picked for it last time (true if it loaded)...
+    async function loadSavedCandidate(url) {
+        const src = videoSrc;
+        const r = await window.electronAPI.downloadSubtitleCandidate(url, currentLocalVideoPath).catch(() => null);
+        if (!r || src !== videoSrc) return false;
+        applySubtitle(r.vtt, 'Kayıtlı altyazı');
+        currentSubtitleMode = 'auto';
+        currentSubUrl = url;
+        return true;
+    }
+    // ...and the shift set on it (G/H, smart sync), if the same subtitle is loaded again
+    function applySavedShift(saved) {
+        if (subSignature() !== saved.sig) return;
+        const d = saved.offset - subtitleSyncOffset;
+        if (Math.abs(d) >= 0.05) adjustSubtitleSync(d);
+    }
     let currentSubtitleMode = 'off'; // Başlangıçta kapalı (kullanıcı isterse açar)
 
     let subtitleSyncOffset = 0;
@@ -127,6 +148,7 @@
     function resetSubtitles() {
         parsedDialogues = [];
         subtitleSyncOffset = 0;
+        currentSubUrl = '';
         for (const t of video.textTracks) t.mode = 'disabled';
         // Remove, not just hide: a <track default> is switched back on when the next video loads
         const track = document.getElementById('subtitleTrack');
@@ -138,6 +160,7 @@
         if (!isSyncAdjustment) {
             parsedDialogues = SubtitleEngine.parseVttCues(vttText);
             subtitleSyncOffset = 0;
+            currentSubUrl = '';
         }
         SubtitleEngine.applyToVideo(parsedDialogues, video, label);
     }
@@ -256,6 +279,7 @@
                     const r = await window.electronAPI.downloadSubtitleCandidate(c.url, currentLocalVideoPath || '');
                     if (src !== videoSrc) return;
                     applySubtitle(r.vtt, `${c.source} (${c.lang.toUpperCase()})`);
+                    currentSubUrl = c.url;
                     currentSubtitleMode = 'auto';
                     list.querySelectorAll('.menu-btn').forEach(b => b.classList.remove('active'));
                     btn.classList.add('active');
@@ -285,15 +309,6 @@
                 for (let i = 0; i < video.textTracks.length; i++) video.textTracks[i].mode = 'hidden';
             }
             showFeedback('<i class="ph-bold ph-eye-slash"></i> Altyazı Gizlendi', window.innerWidth / 2);
-        } else if (mode === 'hardsub') {
-            // Gömülü mod: Ekrandaki altyazıyı gizle, ama ses & zamanlama atlamasını hazır tut
-            if (video.textTracks && video.textTracks.length > 0) {
-                for (let i = 0; i < video.textTracks.length; i++) video.textTracks[i].mode = 'hidden';
-            }
-            if (parsedDialogues.length === 0) {
-                autoFetchSubtitles(); // Arka plan zıplamaları için veriyi sessizce çek
-            }
-            showFeedback('<i class="ph-bold ph-waveform"></i> Gömülü Video Modu (Ses Analizli Atlama)', window.innerWidth / 2);
         } else if (mode === 'auto') {
             if (video.textTracks && video.textTracks.length > 0) {
                 // Diğer tüm dahili (.mkv) altyazıları gizle
@@ -810,7 +825,9 @@
     video.addEventListener('loadedmetadata', () => {
         if (codecCheckTimer) clearTimeout(codecCheckTimer);
         codecCheckTimer = setTimeout(() => {
-            const isAudioOnly = /\.(mp3|wav|ogg|m4a|aac|flac)$/i.test(currentMeta?.rawTitle || currentMeta?.displayTitle || videoSrc || '');
+            // Desktop knows from the probe; otherwise judge by the file name (a local file's src is a blob URL)
+            const isAudioOnly = (!!currentLocalVideoPath && currentMediaTracks.duration > 0 && !currentMediaTracks.videoCodec)
+                || /\.(mp3|wav|ogg|oga|m4a|aac|flac|opus|mka|ac3|dts)$/i.test(currentLocalVideoPath || videoSrc || '');
             // A local file played directly falls back to the ffmpeg stream on its own: no warning for that
             const fallbackPending = currentLocalVideoPath && !activeTransmux;
             if (video.videoWidth === 0 && video.videoHeight === 0 && videoSrc && !isAudioOnly && !fallbackPending) {
@@ -1425,6 +1442,7 @@
         activeTransmux = MediaStreamAdapter.loadTransmux(video, {
             duration: meta.duration,
             audioIndex,
+            audioOnly: !meta.videoCodec,
             getUrl: (start, audio) => window.electronAPI.getTransmuxStreamUrl(filePath, audio, start, meta.needsVideoTranscode, window.echoAudioDelay || 0),
             onError: () => showFeedback('<i class="ph-bold ph-warning"></i> Canlı çözümleme durdu', window.innerWidth / 2)
         });
@@ -1433,8 +1451,10 @@
 
     async function openLocalFile(url, filePath) {
         activeTransmux = null;
+        // Now, not after the probe: a file ffprobe can't read must not keep the previous file's path
+        currentLocalVideoPath = filePath;
         const meta = await window.electronAPI.probeMedia(filePath).catch(e => { console.warn('[EchoPlay] Probe hatası:', e); return null; });
-        if (meta) updateTrackMenus(meta, filePath);
+        updateTrackMenus(meta, filePath);   // null meta: no tracks, rather than the previous file's
         if (meta && meta.needsTransmux) {
             startTransmux(filePath, meta, 0);
             const msg = meta.needsVideoTranscode

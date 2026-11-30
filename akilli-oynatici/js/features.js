@@ -151,7 +151,7 @@
     // Desktop keeps this in userData/watch-state.json (survives crashes); web uses localStorage
     let state = { positions: store.get('echoplay:positions', {}), history: store.get('echoplay:history', []) };
     const stateReady = desktop && api.loadState
-        ? api.loadState().then(s => { state = { positions: s.positions || {}, history: s.history || [] }; }).catch(() => {})
+        ? api.loadState().then(s => { state = { positions: s.positions || {}, history: s.history || [], subs: s.subs || {} }; }).catch(() => {})
         : Promise.resolve();
     function persistState() {
         if (desktop && api.saveState) api.saveState(state);
@@ -159,17 +159,28 @@
     }
 
     let resumedKey = null;
+    // The file the video element holds now. Opening another file changes the path (and title) before the
+    // old video stops playing; saving under those would give the old position to the new file.
+    let loaded = null;   // { key, path, title }
     let lastSave = 0;
     function savePosition(force) {
-        const key = mediaKey();
+        const key = loaded && loaded.key;
         if (!key || !isFinite(video.duration) || video.duration < 60 || resumeWaiting(key)) return;
         if (!force && Date.now() - lastSave < 5000) return;
         lastSave = Date.now();
         const finished = video.currentTime > video.duration - 30;
         if (finished) delete state.positions[key]; else state.positions[key] = video.currentTime;
         state.history = state.history.filter(h => h.key !== key);
-        state.history.unshift({ key, path: currentLocalVideoPath || '', title: currentMeta ? currentMeta.displayTitle : key, t: video.currentTime, dur: video.duration, done: finished, ts: Date.now() });
+        state.history.unshift({ key, path: loaded.path, title: loaded.title, t: video.currentTime, dur: video.duration, done: finished, ts: Date.now() });
         state.history = state.history.slice(0, 15);
+        // The subtitle and its shift, so reopening the file doesn't undo the user's sync
+        if (parsedDialogues.length) {
+            state.subs = state.subs || {};
+            delete state.subs[key];   // re-insert: keys stay in last-saved order for the cap below
+            state.subs[key] = { sig: subSignature(), offset: subtitleSyncOffset, url: currentSubUrl };
+            const keys = Object.keys(state.subs);
+            for (const k of keys.slice(0, Math.max(0, keys.length - 200))) delete state.subs[k];
+        }
         persistState();
     }
     video.addEventListener('timeupdate', () => savePosition(false));
@@ -191,6 +202,7 @@
         }
         if (!key) return;
         resumedKey = key;
+        loaded = { key, path: currentLocalVideoPath || '', title: currentMeta ? currentMeta.displayTitle : key };
         resumePending = null;
         onNewMedia();
         refreshPlaylist();
@@ -399,17 +411,25 @@
         const path = currentLocalVideoPath;
         const meta = { title: currentMeta.title, season: currentMeta.season, episode: currentMeta.episode };
         api.skipTimes(path, meta, video.duration).then(s => { if (path === currentLocalVideoPath) skipSegments = s || []; }).catch(() => {});
-        api.thumbnails(path).then(t => { if (path === currentLocalVideoPath) thumbs = t; }).catch(() => {});
+        // Thumbnails read the whole file: start them after the stream and the subtitle check have their turn
+        setTimeout(() => {
+            if (path === currentLocalVideoPath) api.thumbnails(path).then(t => { if (path === currentLocalVideoPath) thumbs = t; }).catch(() => {});
+        }, 10000);
         if (settings.autoSubs && !api.noAutoSubs) setTimeout(() => autoSubtitle(path), 1500);
     }
 
     // On open: an embedded Turkish track if the file has one, else the online search. Nothing if the
     // user already loaded a subtitle or opened another file meanwhile.
-    function autoSubtitle(path) {
+    // A file opened before gets back the subtitle picked for it and the shift set on it.
+    async function autoSubtitle(path) {
         if (path !== currentLocalVideoPath || parsedDialogues.length) return;
-        const tr = (currentMediaTracks.subtitleTracks || []).find(t => /^(tur|tr)$/i.test(t.language || '') && !/pgs|dvd|dvb|xsub/i.test(t.codec || ''));
-        if (tr) window.selectEmbeddedSubtitle(tr, null);
-        else autoFetchSubtitles(null, { auto: true });
+        const saved = state.subs && state.subs[path];
+        if (!(saved && saved.url && await loadSavedCandidate(saved.url))) {
+            const tr = (currentMediaTracks.subtitleTracks || []).find(t => /^(tur|tr)$/i.test(t.language || '') && !/pgs|dvd|dvb|xsub/i.test(t.codec || ''));
+            if (tr) await window.selectEmbeddedSubtitle(tr, null);
+            else await autoFetchSubtitles(null, { auto: true });
+        }
+        if (saved && path === currentLocalVideoPath) applySavedShift(saved);
     }
 
     // ------------------------------------------------------------------ Screenshot

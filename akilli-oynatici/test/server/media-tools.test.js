@@ -47,3 +47,13 @@ test('ASS subtitle comes out whole, with its embedded font', async () => {
     assert.match(r.ass, /\[Events\][\s\S]*Dialogue:/);
     assert.ok(r.fonts.length >= 1 && r.fonts.every(f => /\.(ttf|otf|ttc|woff2?)$/i.test(f) && fs.statSync(f).size > 1000), JSON.stringify(r.fonts));
 });
+
+test('ASS fonts: a font folder left empty by an interrupted dump is filled on the next try', async () => {
+    const file = media('08_ToS klip - ASS altyazi + gomulu font.mkv');
+    const first = await mt.extractAss(file, 0);
+    const fontDir = path.dirname(first.fonts[0]);
+    fs.rmSync(fontDir, { recursive: true, force: true });
+    fs.mkdirSync(fontDir, { recursive: true });   // what an app closed mid-dump leaves behind
+    const again = await mt.extractAss(file, 0);
+    assert.ok(again.fonts.length >= 1, JSON.stringify(again.fonts));
+});

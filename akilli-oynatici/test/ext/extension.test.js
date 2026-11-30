@@ -1,0 +1,96 @@
+// The browser extension, loaded into a throwaway Chrome profile over DevTools (Chrome ignores
+// --load-extension since 137): frame-blocking headers are removed only for the player page, and
+// each (site, video host) pair gets its own Referer rule.
+const { test, before, after } = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const path = require('node:path');
+const http = require('node:http');
+const { spawn, execSync } = require('node:child_process');
+const { tmp } = require('../helpers');
+
+const CHROME = ['C:/Program Files/Google/Chrome/Application/chrome.exe', '/usr/bin/google-chrome', '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].find(p => fs.existsSync(p));
+const EXT = path.resolve(__dirname, '..', '..', '..', 'video-aggregator-extension');
+const W = (ms) => new Promise(r => setTimeout(r, ms));
+
+let dir, chrome, port, servers = [];
+const listen = (handler) => new Promise(r => { const s = http.createServer(handler).listen(0, '127.0.0.1', () => { servers.push(s); r(`http://127.0.0.1:${s.address().port}`); }); });
+
+async function connect(target) {
+    const ws = new WebSocket(target.webSocketDebuggerUrl);
+    await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; });
+    let id = 0; const pending = new Map();
+    ws.onmessage = (m) => { const d = JSON.parse(m.data); if (pending.has(d.id)) { pending.get(d.id)(d); pending.delete(d.id); } };
+    const send = (method, params) => new Promise(r => { pending.set(++id, r); ws.send(JSON.stringify({ id, method, params })); });
+    const ev = async (expression) => {
+        const d = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true, replMode: true });
+        if (d.result.exceptionDetails) throw new Error(d.result.exceptionDetails.exception?.description || 'evaluate failed');
+        return d.result.result.value;
+    };
+    return { send, ev, close: () => ws.close() };
+}
+const targets = () => fetch(`http://127.0.0.1:${port}/json/list`).then(r => r.json());
+// Text of every frame (frames from another origin are their own targets) whose URL starts with `url`
+async function frameTexts(url) {
+    const out = [];
+    for (const t of (await targets()).filter(t => t.type === 'iframe' && t.url.startsWith(url))) {
+        const c = await connect(t); out.push(await c.ev('document.body.innerText')); c.close();
+    }
+    return out;
+}
+
+let bg, extId;
+before(async () => {
+    assert.ok(CHROME, 'Chrome is needed for the extension tests');
+    dir = tmp('ext');
+    chrome = spawn(CHROME, [`--user-data-dir=${dir}`, '--enable-unsafe-extension-debugging', '--remote-debugging-port=0', '--remote-allow-origins=*',
+        '--no-first-run', '--no-default-browser-check', 'about:blank'], { stdio: 'ignore' });
+    for (let i = 0; i < 80 && !port; i++) { await W(250); try { port = fs.readFileSync(path.join(dir, 'DevToolsActivePort'), 'utf8').split('\n')[0]; } catch (e) {} }
+    const browser = await connect(await fetch(`http://127.0.0.1:${port}/json/version`).then(r => r.json()));
+    const r = await browser.send('Extensions.loadUnpacked', { path: EXT });
+    assert.ok(r.result, 'loadUnpacked: ' + JSON.stringify(r.error));
+    extId = r.result.id;
+    browser.close();
+    for (let i = 0; i < 40 && !bg; i++) {
+        await W(250);
+        const t = (await targets()).find(t => t.type === 'service_worker' && t.url.startsWith(`chrome-extension://${extId}/`));
+        if (t) bg = await connect(t);
+    }
+    assert.ok(bg, 'extension service worker');
+});
+after(async () => {
+    bg && bg.close();
+    servers.forEach(s => s.close());
+    if (chrome) { try { execSync(process.platform === 'win32' ? `taskkill /F /T /PID ${chrome.pid}` : `kill -9 ${chrome.pid}`, { stdio: 'ignore' }); } catch (e) {} }
+    await W(1000);
+    fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('frame-blocking headers are removed only for frames the player opens', async () => {
+    const rules = await bg.ev(`(await chrome.declarativeNetRequest.getSessionRules()).map(r => r.condition)`);
+    assert.deepStrictEqual(rules, [{ initiatorDomains: [extId], resourceTypes: ['sub_frame'] }]);
+
+    const deny = await listen((q, res) => { res.writeHead(200, { 'Content-Type': 'text/html', 'X-Frame-Options': 'DENY' }); res.end('DENY PAGE'); });
+    const site = await listen((q, res) => { res.writeHead(200, { 'Content-Type': 'text/html' }); res.end(`<iframe src="${deny}/"></iframe>`); });
+    const normal = await bg.ev(`(await chrome.tabs.create({ url: ${JSON.stringify(site + '/')} })).id`);
+    await W(2500);
+    const blocked = await frameTexts(deny);
+    await bg.ev(`await chrome.tabs.remove(${normal})`);
+    await bg.ev(`(await chrome.tabs.create({ url: chrome.runtime.getURL('player.html?src=' + encodeURIComponent(${JSON.stringify(deny + '/')}) + '&streamType=iframe') })).id`);
+    await W(3500);
+    const inPlayer = await frameTexts(deny);
+    assert.ok(!blocked.includes('DENY PAGE'), 'a normal page could frame it: ' + JSON.stringify(blocked));
+    assert.ok(inPlayer.includes('DENY PAGE'), 'the player could not frame it: ' + JSON.stringify(inPlayer));
+});
+
+test('each site and video host gets its own Referer rule', async () => {
+    // Two video hosts (different root domains) used by one page, like a site with two CDNs
+    await bg.ev(`TabManager.setRefererRule(1, 'https://site.example', 'cdn-one.test'); TabManager.setRefererRule(1, 'https://site.example', 'cdn-two.test');
+        TabManager.setRefererRule(2, 'https://other.example', 'cdn-one.test'); await TabManager.queue`);
+    const rules = await bg.ev(`(await chrome.declarativeNetRequest.getDynamicRules()).map(r => [r.id, r.condition.requestDomains[0], r.action.requestHeaders[0].value])`);
+    assert.strictEqual(rules.length, 3, JSON.stringify(rules));
+    assert.strictEqual(new Set(rules.map(r => r[0])).size, 3, JSON.stringify(rules));
+    await bg.ev(`TabManager.clearTab(1); await TabManager.queue`);
+    const left = await bg.ev(`(await chrome.declarativeNetRequest.getDynamicRules()).map(r => r.action.requestHeaders[0].value)`);
+    assert.deepStrictEqual(left, ['https://other.example/']);
+});
