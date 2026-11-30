@@ -1,109 +1,40 @@
+const statusDiv = document.getElementById('status');
+const list = document.getElementById('streams');
+const activeTab = chrome.tabs.query({ active: true, currentWindow: true }).then(([t]) => t);
+
+async function open(tab, url, type) {
+  await openPlayer(tab, url, type);
+  window.close();
+}
+
 document.getElementById('findVideoBtn').addEventListener('click', async () => {
-  const statusDiv = document.getElementById('status');
-  statusDiv.style.display = 'none';
-
-  // Aktif sekmeyi bul
-  let [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-
-  if (!tab) {
-    statusDiv.textContent = "Aktif sekme bulunamadı.";
-    statusDiv.style.display = 'block';
-    return;
-  }
-
-  // Önce arka planda (background.js) yakalanmış saf video URL'si var mı diye storage'dan al
-  const result = await chrome.storage.session.get('tabVideoUrls');
-  const tabVideos = result.tabVideoUrls || {};
-  const responseUrls = tabVideos[tab.id] || [];
-
-  let bestUrl = null;
-  let bestType = null;
-  
-  if (responseUrls.length > 0) {
-    const urls = [...responseUrls].reverse(); // [{url, type}, {url, type}]
-    
-    // Öncelik 1: Açıkça master veya index playlist olan HLS
-    for (let item of urls) {
-      if (item.type === 'hls' && (item.url.includes('master') || item.url.includes('index'))) {
-        bestUrl = item.url;
-        bestType = item.type;
-        break;
-      }
-    }
-    
-    // Öncelik 2: Herhangi bir HLS veya DASH
-    if (!bestUrl) {
-      for (let item of urls) {
-        if (item.type === 'hls' || item.type === 'dash') {
-          bestUrl = item.url;
-          bestType = item.type;
-          break;
-        }
-      }
-    }
-    
-    // Öncelik 3: MP4
-    if (!bestUrl) {
-      for (let item of urls) {
-        if (item.type === 'mp4') {
-          bestUrl = item.url;
-          bestType = item.type;
-          break;
-        }
-      }
-    }
-    
-    if (!bestUrl) {
-      bestUrl = urls[0].url;
-      bestType = urls[0].type;
-    }
-  }
-
-  if (bestUrl) {
-    // Arka planda saf videoyu başarıyla ağ (network) üzerinden yakaladık!
-    const playerUrl = chrome.runtime.getURL(`player.html?src=${encodeURIComponent(bestUrl)}&streamType=${bestType}&tabTitle=${encodeURIComponent(tab.title)}`);
-    chrome.tabs.create({ url: playerUrl });
-  } else {
-    // Eğer ağ üzerinden yakalanmış bir şey yoksa, HTML'in içine sızarak tarama yap (Eski Yöntem)
-    try {
-      const results = await chrome.scripting.executeScript({
-        target: { tabId: tab.id, allFrames: true },
-        files: ['content.js']
-      });
-
-      if (results && results.length > 0) {
-        let bestResult = null;
-        
-        for (const res of results) {
-          if (res.result && res.result.type === 'video' && res.result.url !== 'NOT_FOUND') {
-            bestResult = res.result;
-            break; 
-          }
-        }
-        
-        if (!bestResult) {
-          for (const res of results) {
-            if (res.result && res.result.type === 'iframe' && res.result.url !== 'NOT_FOUND') {
-              bestResult = res.result;
-              break;
-            }
-          }
-        }
-
-        if (!bestResult || bestResult.type === 'error' || bestResult.url === 'NOT_FOUND') {
-          statusDiv.textContent = "Sayfada desteklenen bir video bulunamadı. Lütfen videoyu 1-2 saniye oynatıp tekrar deneyin.";
-          statusDiv.style.display = 'block';
-        } else {
-          const playerUrl = chrome.runtime.getURL(`player.html?src=${encodeURIComponent(bestResult.url)}&streamType=${bestResult.type}&tabTitle=${encodeURIComponent(tab.title)}`);
-          chrome.tabs.create({ url: playerUrl });
-        }
-      } else {
-        statusDiv.textContent = "Sayfadan yanıt alınamadı.";
-        statusDiv.style.display = 'block';
-      }
-    } catch (error) {
-      statusDiv.textContent = "Hata (Muhtemelen kısıtlı sayfa): " + error.message;
-      statusDiv.style.display = 'block';
-    }
-  }
+  statusDiv.hidden = true;
+  const tab = await activeTab;
+  const r = tab ? await findVideo(tab) : { error: 'Aktif sekme bulunamadı.' };
+  if (r.error) { statusDiv.textContent = r.error; statusDiv.hidden = false; return; }
+  open(tab, r.url, r.type);
 });
+
+const sizeLabel = (b) => (b >= 1e9 ? (b / 1e9).toFixed(1) + ' GB' : b >= 1e6 ? Math.round(b / 1e6) + ' MB' : '');
+
+// Every stream seen on the tab, newest first, so the user can pick another than the automatic choice
+(async () => {
+  const tab = await activeTab;
+  if (!tab) return;
+  const seen = await capturedStreams(tab.id);
+  const best = pickStream(seen);
+  const streams = seen.slice().reverse().slice(0, 12);
+  for (const s of streams) {
+    const u = new URL(s.url);
+    const b = document.createElement('button');
+    b.className = 'stream' + (best && s.url === best.url ? ' best' : '');
+    b.title = s.url;
+    b.innerHTML = '<span class="tag"></span><span class="name"></span><span class="meta"></span>';
+    b.querySelector('.tag').textContent = s.type.toUpperCase();
+    b.querySelector('.name').textContent = decodeURIComponent(u.pathname.split('/').filter(Boolean).pop() || u.hostname);
+    b.querySelector('.meta').textContent = [u.hostname, sizeLabel(s.size || 0)].filter(Boolean).join(' · ');
+    b.addEventListener('click', () => open(tab, s.url, s.type));
+    list.appendChild(b);
+  }
+  list.hidden = document.getElementById('streamsHead').hidden = !streams.length;
+})();

@@ -1,26 +1,46 @@
-// Arka planda sekmelerde yüklenen video dosyalarını takip eder
+// Records the video streams each tab loads, and lets the player fetch them like the site does.
+importScripts('shared.js');
 
+// Remove frame blocking only for frames the player page opens. A static rule had no initiator
+// condition and stripped X-Frame-Options/CSP on every site, leaving all of them frameable.
+chrome.declarativeNetRequest.updateSessionRules({
+  removeRuleIds: [1],
+  addRules: [{
+    id: 1,
+    priority: 1,
+    action: {
+      type: 'modifyHeaders',
+      responseHeaders: [
+        { header: 'X-Frame-Options', operation: 'remove' },
+        { header: 'Content-Security-Policy', operation: 'remove' }
+      ]
+    },
+    condition: { initiatorDomains: [chrome.runtime.id], resourceTypes: ['sub_frame'] }
+  }]
+}).catch(err => console.log('[DNR] frame rule:', err));
 
 const TabManager = {
   queue: Promise.resolve(),
-  
-  addVideoUrl(tabId, url, type) {
+
+  addVideoUrl(tabId, url, type, size) {
     this.queue = this.queue.then(async () => {
       const result = await chrome.storage.session.get('tabVideoUrls');
-      let tabVideos = result.tabVideoUrls || {};
-      if (!tabVideos[tabId]) tabVideos[tabId] = [];
-      const exists = tabVideos[tabId].find(v => v.url === url);
-      if (!exists) {
-        tabVideos[tabId].push({ url, type });
-        await chrome.storage.session.set({ tabVideoUrls: tabVideos });
-      }
+      const tabVideos = result.tabVideoUrls || {};
+      const list = tabVideos[tabId] = tabVideos[tabId] || [];
+      const old = list.find(v => v.url === url);
+      if (old) { if (size > (old.size || 0)) old.size = size; else return; }
+      else list.push({ url, type, size });
+      await chrome.storage.session.set({ tabVideoUrls: tabVideos });
+      // Show on the toolbar icon that this tab has something to open
+      await chrome.action.setBadgeBackgroundColor({ tabId, color: '#d81b60' });
+      await chrome.action.setBadgeText({ tabId, text: String(list.length) });
     }).catch(err => console.log('[TabManager] addVideoUrl hatası:', err));
   },
 
   addRule(tabId, ruleId) {
     this.queue = this.queue.then(async () => {
       const result = await chrome.storage.session.get('tabRuleIds');
-      let tabRules = result.tabRuleIds || {};
+      const tabRules = result.tabRuleIds || {};
       if (!tabRules[tabId]) tabRules[tabId] = [];
       if (!tabRules[tabId].includes(ruleId)) {
         tabRules[tabId].push(ruleId);
@@ -31,24 +51,18 @@ const TabManager = {
 
   clearTab(tabId) {
     this.queue = this.queue.then(async () => {
-      // 1. Videoları oturum hafızasından sil
       const vidResult = await chrome.storage.session.get('tabVideoUrls');
-      let tabVideos = vidResult.tabVideoUrls || {};
+      const tabVideos = vidResult.tabVideoUrls || {};
       if (tabVideos[tabId]) {
         delete tabVideos[tabId];
         await chrome.storage.session.set({ tabVideoUrls: tabVideos });
+        await chrome.action.setBadgeText({ tabId, text: '' }).catch(() => {});   // tab may be gone
       }
-
-      // 2. Dinamik DNR kurallarını motor üzerinden kaldır, başarılı olursa hafızadan düş
       const ruleResult = await chrome.storage.session.get('tabRuleIds');
-      let tabRules = ruleResult.tabRuleIds || {};
+      const tabRules = ruleResult.tabRuleIds || {};
       const rulesToRemove = tabRules[tabId] || [];
       if (rulesToRemove.length > 0) {
-        if (chrome.declarativeNetRequest) {
-          await chrome.declarativeNetRequest.updateDynamicRules({
-            removeRuleIds: rulesToRemove
-          });
-        }
+        await chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds: rulesToRemove });
         delete tabRules[tabId];
         await chrome.storage.session.set({ tabRuleIds: tabRules });
       }
@@ -56,121 +70,100 @@ const TabManager = {
   }
 };
 
-const StorageManager = TabManager;
-const RuleManager = TabManager;
-
 chrome.webRequest.onHeadersReceived.addListener(
   (details) => {
     try {
-      // The player's own requests (initiator chrome-extension://...) must not record videos or add a
-      // second Referer rule for the same domain: it would compete with the site's real Referer
+      // The player's own requests must not record videos or add a second Referer rule for the same domain
       if (details.initiator && details.initiator.startsWith('chrome-extension://')) return;
       const tabId = details.tabId;
-
       const urlObj = new URL(details.url);
-      const targetStr = (urlObj.pathname + urlObj.search).toLowerCase();
+      const target = (urlObj.pathname + urlObj.search).toLowerCase();
+      const header = (name) => (details.responseHeaders || []).find(h => h.name.toLowerCase() === name)?.value || '';
 
+      // DASH (.mpd) is not recorded: the player can't play it, and the page itself is a better fallback
       let videoType = null;
-      
-      // 1. Önce URL'den basit kontrol yap (.m3u8, .mp4, .mpd)
-      if (/\.m3u8(?:[?&#]|$)/.test(targetStr)) {
-        videoType = 'hls';
-      } else if (/\.mpd(?:[?&#]|$)/.test(targetStr)) {
-        videoType = 'dash';
-      } else if (/\.mp4(?:[?&#]|$)/.test(targetStr)) {
-        videoType = 'mp4';
+      if (/\.m3u8(?:[?&#]|$)/.test(target)) videoType = 'hls';
+      else if (/\.mp4(?:[?&#]|$)/.test(target)) videoType = 'mp4';
+      else {
+        const ct = header('content-type').toLowerCase();
+        if (ct.includes('mpegurl')) videoType = 'hls';
+        // Skip HLS chunks disguised as images
+        else if ((ct.includes('video/mp4') || ct.includes('video/webm')) && !/\.(gif|jpe?g|png|webp)(?:[?&#]|$)/.test(target)) videoType = 'mp4';
       }
+      if (!videoType) return;
 
-      const hasImageExt = /\.(gif|jpg|jpeg|png)(?:[?&#]|$)/.test(targetStr);
+      // Full size: Content-Range "bytes 0-1/12345" on range requests, else Content-Length
+      const size = parseInt(header('content-range').split('/')[1], 10) || parseInt(header('content-length'), 10) || 0;
+      if (tabId !== -1) TabManager.addVideoUrl(tabId, details.url, videoType, size);
 
-      // 2. Eğer URL gizlenmişse, Sunucu Yanıtı (Header) üzerinden Content-Type'ı kontrol et
-      if (!videoType && details.responseHeaders) {
-        for (let header of details.responseHeaders) {
-          if (header.name.toLowerCase() === 'content-type') {
-            const val = header.value.toLowerCase();
-            // .ts chunk'larını (video/mp2t) veya resim gibi görünen parçaları yoksay!
-            if (val.includes('application/vnd.apple.mpegurl') || val.includes('application/x-mpegurl')) {
-              videoType = 'hls';
-            } else if (val.includes('application/dash+xml')) {
-              videoType = 'dash';
-            } else if (val.includes('video/mp4') || val.includes('video/webm')) {
-              // Eğer bu bir MP4 ise ama resim uzantısı varsa (fake .png chunk) yoksay
-              if (!hasImageExt) {
-                videoType = 'mp4';
-              }
-            }
-            break;
+      // Hosts that only serve their own site (Referer check): send the site's Referer from the player too
+      const initiator = details.initiator || urlObj.origin;
+      let hash = 0;
+      for (let i = 0; i < initiator.length; i++) { hash = (hash << 5) - hash + initiator.charCodeAt(i); hash |= 0; }
+      const ruleId = (Math.abs(hash) % 4000) + 1000;
+      chrome.declarativeNetRequest.updateDynamicRules({
+        removeRuleIds: [ruleId],
+        addRules: [{
+          id: ruleId,
+          priority: 2,
+          action: {
+            type: 'modifyHeaders',
+            requestHeaders: [
+              { header: 'Referer', operation: 'set', value: initiator + '/' },
+              { header: 'Origin', operation: 'set', value: initiator }
+            ]
+          },
+          condition: {
+            requestDomains: [rootDomain(urlObj.hostname)],
+            initiatorDomains: [chrome.runtime.id],
+            resourceTypes: ['xmlhttprequest', 'media']
           }
-        }
-      }
-
-      // 3. Bulduysak kaydet
-      if (videoType) {
-        if (tabId !== -1) {
-          StorageManager.addVideoUrl(tabId, details.url, videoType);
-        }
-        
-        // KORSAN KORUMASINI AŞMAK İÇİN DİNAMİK REFERER KURALI
-        // Eğer sunucu videoyu sadece kendi sitesinden gelen isteklere veriyorsa (Referer kontrolü),
-        // eklentinin (hls.js) yapacağı isteklere orijinal sitenin Referer'ını (veya URL'in kendisini) ekle.
-        if (chrome.declarativeNetRequest) {
-          const initiator = details.initiator || new URL(details.url).origin;
-          
-          let hash = 0;
-          for (let i = 0; i < initiator.length; i++) {
-            hash = (hash << 5) - hash + initiator.charCodeAt(i);
-            hash |= 0;
-          }
-          const ruleId = (Math.abs(hash) % 4000) + 1000;
-          
-          const hostname = new URL(details.url).hostname;
-          let rootDomain = hostname;
-          // Eğer IP adresi değilse ve alt alan adı varsa, kök alan adını (root domain) al
-          if (!/^(\d{1,3}\.){3}\d{1,3}$/.test(hostname)) {
-            const parts = hostname.split('.');
-            if (parts.length > 2) {
-              rootDomain = parts.slice(-2).join('.');
-            }
-          }
-
-          chrome.declarativeNetRequest.updateDynamicRules({
-            removeRuleIds: [ruleId],
-            addRules: [{
-              id: ruleId,
-              priority: 2,
-              action: {
-                type: "modifyHeaders",
-                requestHeaders: [
-                  { header: "Referer", operation: "set", value: initiator },
-                  { header: "Origin", operation: "set", value: initiator }
-                ]
-              },
-              condition: {
-                requestDomains: [rootDomain],
-                initiatorDomains: [chrome.runtime.id],
-                resourceTypes: ["xmlhttprequest", "media"]
-              }
-            }]
-          }).then(() => {
-            if (tabId !== -1) TabManager.addRule(tabId, ruleId);
-          }).catch(err => console.log('[DNR] updateDynamicRules hatası:', err));
-        }
-      }
-    } catch(e) {}
+        }]
+      }).then(() => {
+        if (tabId !== -1) TabManager.addRule(tabId, ruleId);
+      }).catch(err => console.log('[DNR] updateDynamicRules hatası:', err));
+    } catch (e) {}
   },
-  { urls: ["<all_urls>"] },
-  ["responseHeaders"]
+  { urls: ['<all_urls>'], types: ['xmlhttprequest', 'media', 'other'] },
+  ['responseHeaders']
 );
 
-// Tab kapandığında hafızayı ve dinamik ağ kurallarını temizle
-chrome.tabs.onRemoved.addListener((tabId) => {
-  TabManager.clearTab(tabId);
+// Open the tab's video straight away (shortcut, page context menu); flash "!" on the icon if there is none
+async function openFromTab(tab) {
+  const r = await findVideo(tab);
+  if (!r.error) return openPlayer(tab, r.url, r.type);
+  await chrome.action.setBadgeText({ tabId: tab.id, text: '!' });
+  setTimeout(async () => {
+    const n = (await capturedStreams(tab.id)).length;
+    chrome.action.setBadgeText({ tabId: tab.id, text: n ? String(n) : '' }).catch(() => {});
+  }, 3000);
+}
+
+// Alt+Shift+V
+chrome.commands.onCommand.addListener((command, tab) => { if (command === 'open-player' && tab) openFromTab(tab); });
+
+// Right click: a video, a link to a video file, or anywhere on the page
+const MEDIA_LINK = ['*://*/*.mp4*', '*://*/*.m3u8*', '*://*/*.webm*', '*://*/*.mkv*', '*://*/*.mov*'];
+chrome.runtime.onInstalled.addListener(() => {
+  chrome.contextMenus.removeAll(() => {
+    chrome.contextMenus.create({ id: 'video', title: 'Bu videoyu Benim Oynatıcım ile aç', contexts: ['video'] });
+    chrome.contextMenus.create({ id: 'link', title: 'Bağlantıyı Benim Oynatıcım ile aç', contexts: ['link'], targetUrlPatterns: MEDIA_LINK });
+    chrome.contextMenus.create({ id: 'page', title: 'Sayfadaki videoyu Benim Oynatıcım ile aç', contexts: ['page', 'frame'] });
+  });
 });
 
-// Tab yeni bir sayfaya gittiğinde (örn: sonraki bölüm) eski videoları ve kuralları temizle
-chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
-  if (changeInfo.status === 'loading' || changeInfo.url) {
-    TabManager.clearTab(tabId);
-  }
+function onMenu(info, tab) {
+  const url = info.menuItemId === 'video' ? info.srcUrl : info.menuItemId === 'link' ? info.linkUrl : '';
+  // A blob: video (MSE) can't be opened elsewhere: fall back to what the tab loaded
+  if (!url || url.startsWith('blob:')) return openFromTab(tab);
+  return openPlayer(tab, url, /\.m3u8(?:[?#]|$)/i.test(new URL(url).pathname) ? 'hls' : 'video');
+}
+chrome.contextMenus.onClicked.addListener(onMenu);
+
+chrome.tabs.onRemoved.addListener((tabId) => TabManager.clearTab(tabId));
+
+// A new page in the tab (e.g. next episode): forget the old one's videos and rules
+chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
+  if (changeInfo.status === 'loading' || changeInfo.url) TabManager.clearTab(tabId);
 });
 

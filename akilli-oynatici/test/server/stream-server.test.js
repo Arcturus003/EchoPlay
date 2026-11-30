@@ -103,3 +103,11 @@ test('web version reads MKV track names from the file header', () => {
     const t = globalThis.SubtitleEngine.parseMatroskaTracks(buf);
     assert.deepStrictEqual([t.audio.length, t.subtitle.length], [1, 3]);
 });
+
+test('chapters come out in order, on the player timeline, with their names', async () => {
+    const { chapters } = await ss.probeMedia(media('02_Sintel (2010) 720p.mkv'));
+    assert.ok(chapters.length > 2, JSON.stringify(chapters));
+    assert.deepStrictEqual([chapters[0].start, chapters[1].start, chapters[0].title], [0, 103.125, 'Chapter 01']);
+    assert.ok(chapters.every((c, i) => c.end > c.start && (!i || c.start >= chapters[i - 1].start)));
+    assert.deepStrictEqual((await ss.probeMedia(media(CLIP))).chapters, []);
+});

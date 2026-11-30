@@ -5,7 +5,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const helpers = require('../helpers');
-const { media, tmp, PAGE } = helpers;
+const { media, tmp, PAGE, ffmpeg } = helpers;
 require('../../js/subtitle-engine.js');
 
 const CLIP = '03_ToS klip - H264 + AC3 5.1 + 3 gomulu altyazi.mkv';
@@ -29,6 +29,33 @@ test('uploaded Windows-1254 subtitle shows Turkish letters correctly', async () 
         return parsedDialogues.slice(0, 5).map(c => c.text);`);
     assert.deepStrictEqual(got, want);
     assert.ok(got.join(' ').match(/[ğışİ]/), 'no Turkish letters in the first lines');
+});
+
+for (const [kind, file] of [['text', CLIP], ['ASS', '08_ToS klip - ASS altyazi + gomulu font.mkv']]) {
+    test(`opening another video drops the previous video's subtitle (${kind})`, async () => {
+        const next = media(path.join(SERIES, 'EchoTest S01E01.mp4'));
+        const r = await withApp(media(file), `
+            await window.selectEmbeddedSubtitle(currentMediaTracks.subtitleTracks[0], null);
+            ${PAGE.waitFor('parsedDialogues.length > 0')}
+            const t0 = document.getElementById('videoTitle').textContent;
+            window.electronAPI.openPath(${JSON.stringify(next)});
+            ${PAGE.waitFor("document.getElementById('videoTitle').textContent !== t0 && v.currentTime > 1.5", 20000)}
+            await W(500);
+            return { lines: parsedDialogues.length, ass: EchoAss.active || !!document.querySelector('.JASSUB canvas'),
+                showing: [...v.textTracks].filter(t => t.mode === 'showing' && t.cues && t.cues.length).length };`);
+        assert.deepStrictEqual(r, { lines: 0, ass: false, showing: 0 });
+    });
+}
+
+test('on open, an embedded Turkish subtitle is turned on by itself', async () => {
+    const f = path.join(dir, 'tr-embedded.mkv');
+    ffmpeg('-t', '60', '-i', media('02_Sintel (2010) 720p.mkv'), '-i', media('02_Sintel (2010) 720p.tr.srt'), '-map', '0:v', '-map', '0:a', '-map', '1:s',
+        '-c:v', 'copy', '-c:a', 'copy', '-c:s', 'srt', '-metadata:s:s:0', 'language=tur', f);
+    process.env.ECHOPLAY_NO_AUTO_SUBS = '0';   // this test is about the search on open
+    try {
+        const r = await withApp(f, `${PAGE.waitFor('parsedDialogues.length > 0', 15000)} return { lines: parsedDialogues.length, first: parsedDialogues[0] && parsedDialogues[0].text };`);
+        assert.ok(r.lines > 5, JSON.stringify(r));
+    } finally { delete process.env.ECHOPLAY_NO_AUTO_SUBS; }
 });
 
 test('embedded subtitle track: lines load and show on the video', async () => {
@@ -88,6 +115,21 @@ test('next episode starts by itself when an episode ends', async () => {
     assert.match(title, /B02/);
 });
 
+test('playlist panel lists the folder, marks the open episode and plays the one clicked', async () => {
+    const r = await withApp(media(path.join(SERIES, 'EchoTest S01E02.mp4')), `
+        ${PAGE.waitFor("!document.getElementById('playlistContainer').hidden")}
+        document.getElementById('playlistBtn').click();
+        const menu = document.getElementById('playlistMenu');
+        const out = { open: menu.classList.contains('show'), count: document.getElementById('playlistCount').textContent,
+            items: [...document.querySelectorAll('#playlistItems .playlist-item')].map(b => b.querySelector('.name').textContent + (b.classList.contains('current') ? '*' : '')) };
+        document.querySelectorAll('#playlistItems .playlist-item')[2].click();
+        ${PAGE.waitFor("/S01E03/.test(currentLocalVideoPath) && v.currentTime > 0.5", 20000)}
+        out.closed = !menu.classList.contains('show');
+        out.now = document.getElementById('playlistCount').textContent;
+        return out;`);
+    assert.deepStrictEqual(r, { open: true, count: '2 / 3', items: ['EchoTest S01E01', 'EchoTest S01E02*', 'EchoTest S01E03'], closed: true, now: '3 / 3' });
+});
+
 test('intro skip button appears inside the opening and jumps past it', async () => {
     const r = await withApp(media(path.join(SERIES, 'EchoTest S01E02.mp4')), `
         v.currentTime = 40;
@@ -99,4 +141,108 @@ test('intro skip button appears inside the opening and jumps past it', async () 
         return { label, t: v.currentTime };`);
     assert.match(r.label, /Opening/);
     assert.ok(r.t > 60 && r.t < 75, JSON.stringify(r));   // E02: 30 s cold open, then the 35 s opening
+});
+
+test('auto skip jumps past the opening once; seeking back into it plays it', async () => {
+    const s = await withApp(media(path.join(SERIES, 'EchoTest S01E02.mp4')), `
+        document.getElementById('tabTools').click();
+        document.querySelector('[data-act="autoskip"]').click();
+        v.currentTime = 40;
+        ${PAGE.waitFor('v.currentTime > 60', 40000)}
+        const skipped = v.currentTime, msg = ${PAGE.feedback};
+        v.currentTime = 45; await W(3000);
+        return { skipped, msg, again: v.currentTime };`);
+    assert.ok(s.skipped > 60 && s.skipped < 75 && /Opening atlandı/.test(s.msg), JSON.stringify(s));
+    assert.ok(s.again > 46 && s.again < 55, JSON.stringify(s));
+});
+
+test('a title fixed by the manual search is used for the series next time', async () => {
+    // the wait lets localStorage reach the disk before the test kills the app
+    await withApp(media(path.join(SERIES, 'EchoTest S01E01.mp4')), `rememberTitle({ ...currentMeta, title: 'Gerçek Dizi Adı' }); await W(3000); return currentMeta.title;`, 'alias');
+    const t = await withApp(media(path.join(SERIES, 'EchoTest S01E02.mp4')), `return { title: currentMeta.title, file: currentMeta.fileTitle };`, 'alias');
+    assert.deepStrictEqual(t, { title: 'Gerçek Dizi Adı', file: 'EchoTest' });
+});
+
+for (const [kind, file] of [['direct', '01_Tears of Steel (2012) 720p.mov'], ['converted stream', CLIP]]) {
+    test(`picture enhancement draws the video (${kind}) and keeps subtitles visible`, async () => {
+        const srt = '1\n00:00:00,000 --> 02:00:00,000\nAltyazı <i>görünür</i>\n';
+        const r = await withApp(media(file), `
+            ${PAGE.uploadSub(srt)}
+            ${PAGE.waitFor('parsedDialogues.length > 0')}
+            document.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyE', bubbles: true }));
+            await W(3000);
+            const c = document.querySelector('.enhance-canvas'), cues = document.querySelector('.enhance-cues');
+            const out = { active: VideoEnhancer.active, canvas: !!c && c.width > 0, cue: cues && cues.innerText.trim(), msg: ${PAGE.feedback},
+                nativeHidden: [...v.textTracks].every(t => t.mode !== 'showing') };
+            document.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyZ', bubbles: true }));
+            out.zoom = getComputedStyle(v).objectFit;
+            v.volume = 1; v.muted = false;
+            document.dispatchEvent(new KeyboardEvent('keydown', { code: 'ArrowUp', bubbles: true }));
+            out.boost = ${PAGE.feedback};
+            return out;`);
+        assert.ok(r.active && r.canvas && !/kullanılamıyor|WebGL/.test(r.msg), JSON.stringify(r));
+        assert.strictEqual(r.cue, 'Altyazı görünür');
+        assert.ok(r.nativeHidden, JSON.stringify(r));
+        assert.strictEqual(r.zoom, 'cover');
+        assert.match(r.boost, /%110/);
+    });
+}
+
+test('picture enhancement keeps the picture the right way up', async () => {
+    // Red top half, blue bottom half
+    const f = path.join(dir, 'updown.mp4');
+    ffmpeg('-f', 'lavfi', '-i', 'color=red:s=320x120', '-f', 'lavfi', '-i', 'color=blue:s=320x120', '-filter_complex', '[0][1]vstack', '-t', '10', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', f);
+    const r = await withApp(f, `
+        document.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyE', bubbles: true }));
+        await W(1500);
+        const c = document.querySelector('.enhance-canvas'), x = document.createElement('canvas').getContext('2d');
+        x.canvas.width = c.width; x.canvas.height = c.height; x.drawImage(c, 0, 0);
+        const px = (fy) => [...x.getImageData(c.width >> 1, Math.round(c.height * fy), 1, 1).data.slice(0, 3)];
+        // the picture sits letterboxed in the middle: sample a quarter into it from each side
+        const box = c.height / 2 - c.width * 240 / 320 / 2;
+        return { top: px((box + c.width * 240 / 320 * 0.25) / c.height), bottom: px((box + c.width * 240 / 320 * 0.75) / c.height) };`);
+    assert.ok(r.top[0] > 200 && r.top[2] < 60 && r.bottom[2] > 200 && r.bottom[0] < 60, JSON.stringify(r));
+});
+
+test('chapters: marks on the seek bar, PageDown/PageUp jump, media keys name the film', async () => {
+    const r = await withApp(media('02_Sintel (2010) 720p.mkv'), `
+        const key = (code) => document.dispatchEvent(new KeyboardEvent('keydown', { code, bubbles: true }));
+        ${PAGE.waitFor('navigator.mediaSession.metadata')}
+        const marks = document.querySelectorAll('#progressContainer div[style*="left:"]').length;
+        // The chapter name shows on the key press and fades while the converted stream seeks: read it first
+        key('PageDown'); ${PAGE.waitFor(`/Chapter/.test(${PAGE.feedback})`, 3000)}
+        const msg = ${PAGE.feedback};
+        ${PAGE.waitFor('!v.seeking && v.currentTime > 100')}
+        const next = v.currentTime;
+        key('PageUp');   // right at the chapter start: goes to the chapter before
+        ${PAGE.waitFor('!v.seeking && v.currentTime < 50')}
+        return { marks, next, msg, back: v.currentTime, title: navigator.mediaSession.metadata.title };`);
+    assert.ok(r.marks >= 2, JSON.stringify(r));
+    assert.ok(r.next >= 103 && r.next < 106 && /Chapter 02/.test(r.msg), JSON.stringify(r));
+    assert.ok(r.back < 5, JSON.stringify(r));
+    assert.match(r.title, /Sintel/);
+});
+
+test('second subtitle stays on screen at the top when the main subtitle changes', async () => {
+    const srt = '1\n00:00:00,000 --> 02:00:00,000\nİkinci <i>satır</i>\n';
+    const r = await withApp(media(CLIP), `
+        const box = document.getElementById('secondSubtitle');
+        const dt = new DataTransfer(); dt.items.add(new File([${JSON.stringify(srt)}], 'en.srt'));
+        const fi = document.getElementById('sub2FileInput'); fi.files = dt.files; fi.dispatchEvent(new Event('change'));
+        ${PAGE.waitFor("box.innerText.includes('satır')")}
+        ${PAGE.uploadSub('1\n00:00:00,000 --> 02:00:00,000\nAna\n')}
+        ${PAGE.waitFor("[...v.textTracks].some(t => t.mode === 'showing' && t.cues && t.cues.length)")}
+        await W(600);
+        const b = box.getBoundingClientRect(), vr = v.getBoundingClientRect();
+        return { html: box.innerHTML, top: b.top - vr.top < vr.height * 0.2 };`);
+    assert.deepStrictEqual(r, { html: 'İkinci <i>satır</i>', top: true });
+});
+
+test('second subtitle from an embedded track', async () => {
+    const n = await withApp(media(CLIP), `
+        document.getElementById('tabTools').click();
+        document.querySelector('[data-act="sub2emb1"]').click();
+        ${PAGE.waitFor("/İkinci altyazı/.test(" + PAGE.feedback + ")")}
+        return ${PAGE.feedback};`);
+    assert.match(n, /İkinci altyazı: .*\((\d{2,}) Diyalog\)/);
 });

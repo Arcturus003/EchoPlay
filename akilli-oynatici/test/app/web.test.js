@@ -47,12 +47,23 @@ test('video from a site with CORS plays with the sound features available', asyn
     assert.deepStrictEqual([r.t > 1, r.cors, r.audioEngine], [true, 'anonymous', true], JSON.stringify(r));
 });
 
-test('HLS stream plays and lists its qualities', async () => {
+test('HLS stream plays and lists its qualities; a plain video after it hides the tab', async () => {
     const r = await onPage(`video=${encodeURIComponent(hls.url + '/master.m3u8')}`, `
         ${PAGE.waitFor('v.currentTime > 1 || v.error')}
-        return { t: v.currentTime, q: [...document.querySelectorAll('#qualityList .menu-btn')].map(b => b.textContent) };`);
+        const tab = document.getElementById('tabQuality');
+        const q = () => [...document.querySelectorAll('#qualityList .menu-btn')].map(b => b.textContent);
+        const hlsState = { t: v.currentTime, shown: !tab.hidden, q: q() };
+        const blob = await (await fetch('${withCors.url}/clip.mp4')).blob();
+        const e = new Event('drop', { bubbles: true, cancelable: true });
+        Object.defineProperty(e, 'dataTransfer', { value: { files: [new File([blob], 'clip.mp4', { type: 'video/mp4' })], items: [] } });
+        document.body.dispatchEvent(e);
+        await W(300);
+        return { ...hlsState, after: { shown: !tab.hidden, q: q() } };`);
     assert.ok(r.t > 1, JSON.stringify(r));
-    assert.deepStrictEqual(r.q, ['Otomatik', '720p', '480p', '360p']);
+    assert.ok(r.shown, JSON.stringify(r));
+    assert.match(r.q[0], /^Otomatik · \d+p$/);   // says which level auto is playing
+    assert.deepStrictEqual(r.q.slice(1), ['720p', '480p', '360p']);
+    assert.deepStrictEqual(r.after, { shown: false, q: [] });
 });
 
 test('phone width: settings open as a bottom sheet inside the screen, desktop-only buttons hidden', async () => {
@@ -67,4 +78,60 @@ test('phone width: settings open as a bottom sheet inside the screen, desktop-on
     assert.ok(r.left >= 0 && r.right <= r.width && r.bottom <= r.height, JSON.stringify(r));
     assert.strictEqual(r.rewind, 'none');
     assert.strictEqual(r.scrollX, false, 'page scrolls sideways');
+});
+
+test('folder as a playlist: starts at the first video in name order, next button and the end move on', async () => {
+    const names = ['bolum 10.mp4', 'notlar.txt', 'bolum 2.mp4', 'bolum 1.mp4'];
+    const r = await onPage('', `
+        const files = await Promise.all(${JSON.stringify(names)}.map(async n =>
+            new File([n.endsWith('.mp4') ? await (await fetch('${withCors.url}/clip.mp4')).blob() : 'x'], n, { type: n.endsWith('.mp4') ? 'video/mp4' : 'text/plain' })));
+        const title = () => document.getElementById('videoTitle').textContent;
+        const want = (n) => detectVideoMetadata(n).displayTitle;
+        const dt = new DataTransfer(); files.forEach(f => dt.items.add(f));
+        const fi = document.getElementById('folderInput'); fi.files = dt.files; fi.dispatchEvent(new Event('change'));
+        ${PAGE.waitFor('v.currentTime > 0.5')}
+        const first = title() === want('bolum 1.mp4');
+        // The playlist panel lists the folder; clicking an item plays it
+        document.getElementById('playlistBtn').click();
+        const items = () => [...document.querySelectorAll('#playlistItems .playlist-item')].map(b => b.querySelector('.name').textContent + (b.classList.contains('current') ? '*' : ''));
+        const panel = { shown: getComputedStyle(document.getElementById('playlistContainer')).display !== 'none', items: items(), count: document.getElementById('playlistCount').textContent };
+        document.querySelectorAll('#playlistItems .playlist-item')[2].click();
+        ${PAGE.waitFor("title() === want('bolum 10.mp4') && v.currentTime > 0.5")}
+        panel.picked = title() === want('bolum 10.mp4');
+        document.querySelectorAll('#playlistItems .playlist-item')[0].click();
+        ${PAGE.waitFor("title() === want('bolum 1.mp4') && v.currentTime > 0.5")}
+        document.getElementById('nextEpBtn').click();
+        ${PAGE.waitFor("title() === want('bolum 2.mp4') && v.currentTime > 0.5")}
+        const second = title() === want('bolum 2.mp4');
+        v.currentTime = v.duration - 1;   // ends, then the next one starts by itself after 5 s
+        ${PAGE.waitFor("title() === want('bolum 10.mp4')", 12000)}
+        const third = title() === want('bolum 10.mp4');
+        document.getElementById('nextEpBtn').click();
+        await W(300);
+        return { first, second, third, last: ${PAGE.feedback}, panel };`);
+    assert.deepStrictEqual(r.panel, { shown: true, items: ['bolum 1*', 'bolum 2', 'bolum 10'], count: '1 / 3', picked: true });
+    assert.deepStrictEqual({ ...r, panel: undefined }, { first: true, second: true, third: true, last: 'Son videodasın', panel: undefined });
+});
+
+test('dropping a folder plays it as a playlist, subfolders and other files left out', async () => {
+    const r = await onPage('', `
+        const blob = await (await fetch('${withCors.url}/clip.mp4')).blob();
+        const file = (n) => ({ isFile: true, isDirectory: false, file: (ok) => ok(new File([blob], n, { type: 'video/mp4' })) });
+        // readEntries hands out batches until an empty one, like the real API
+        const batches = [[file('b 10.mp4'), { isFile: false, isDirectory: true }], [file('b 2.mp4'), { isFile: true, file: (ok) => ok(new File(['x'], 'a.txt')) }], []];
+        const dir = { isDirectory: true, createReader: () => ({ readEntries: (ok) => ok(batches.shift()) }) };
+        const e = new Event('drop', { bubbles: true, cancelable: true });
+        Object.defineProperty(e, 'dataTransfer', { value: { files: [], items: [{ webkitGetAsEntry: () => dir }] } });
+        document.body.dispatchEvent(e);
+        const title = () => document.getElementById('videoTitle').textContent;
+        const want = (n) => detectVideoMetadata(n).displayTitle;
+        ${PAGE.waitFor("title() === want('b 2.mp4') && v.currentTime > 0.5")}
+        const first = title() === want('b 2.mp4');
+        document.getElementById('nextEpBtn').click();
+        ${PAGE.waitFor("title() === want('b 10.mp4') && v.currentTime > 0.5")}
+        const second = title() === want('b 10.mp4');
+        document.getElementById('nextEpBtn').click();
+        await W(300);
+        return { first, second, last: ${PAGE.feedback} };`);
+    assert.deepStrictEqual(r, { first: true, second: true, last: 'Son videodasın' });
 });

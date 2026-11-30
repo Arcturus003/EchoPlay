@@ -239,11 +239,26 @@ function alignScore(mask, cues, maxShift = 1200) {
     return { ...best, atZero: base.atZero };
 }
 
+// The shift found for a subtitle can be trusted: a clear lead, or both halves agreeing on it
+const sureFit = (a) => !!a && (a.margin >= 0.05 || a.agree === true);
+
 async function scoreSubtitle(filePath, vtt) {
     const mask = filePath ? await speechMask(filePath) : null;
+    if (!mask) return null;
     // ~7M comparisons per candidate: keep it off the main thread
-    return mask ? runPure(`const WIN = ${WIN};
-${alignScore}`, 'alignScore', [mask, cueTimes(vtt)]) : null;
+    const align = (cues) => runPure(`const WIN = ${WIN};
+${alignScore}`, 'alignScore', [mask, cues]);
+    const cues = cueTimes(vtt);
+    const fit = await align(cues);
+    // Constant music and dense dialogue (anime) flatten the curve, so the lead can stay small on a right
+    // answer. Then fit each half alone: a right subtitle finds the same shift twice, a wrong one doesn't.
+    // Measured: Dr. Stone E07 margin 0.042, halves 6.2/6.1 s; wrong episode/film halves 17-140 s apart.
+    if (fit && fit.margin < 0.05 && fit.margin >= 0.02) {
+        const h = Math.floor(cues.length / 2);
+        const [a, b] = await Promise.all([align(cues.slice(0, h)), align(cues.slice(h))]);
+        fit.agree = !!(a && b && Math.abs(a.offset - fit.offset) <= 0.5 && Math.abs(b.offset - fit.offset) <= 0.5);
+    }
+    return fit;
 }
 
 function cachePath(userDataDir, filePath, meta) {
@@ -294,8 +309,13 @@ async function findSubtitles({ filePath, meta, userDataDir, force = false }) {
     const usable = top.filter(c => c.vtt);
     if (!usable.length) return { best: null, candidates: [], reason: 'Altyazı dosyaları indirilemedi', errors };
 
-    // Hash match wins; otherwise the one that already fits the audio best without shifting
-    usable.sort((a, b) => (b.hashMatch - a.hashMatch) || ((b.audio ? b.audio.atZero : 0) - (a.audio ? a.audio.atZero : 0)) || (b.rank - a.rank));
+    // Hash match wins; then how well each fits the audio: after its shift when that shift is certain
+    // (the player applies it), else as it is. A subtitle made for another cut of the episode (TV vs BD)
+    // fits the first minutes unshifted but drifts later: it is never certain, so it no longer beats one
+    // that is off by a constant second (Code Geass E03: [gg] TV sub 0.42 unshifted, drifts 2 s after
+    // minute 16; a BD-timed sub fits everywhere after -1.0 s).
+    const fit = (c) => (!c.audio ? 0 : sureFit(c.audio) ? c.audio.score : c.audio.atZero);
+    usable.sort((a, b) => (b.hashMatch - a.hashMatch) || (fit(b) - fit(a)) || (b.rank - a.rank));
     const best = usable[0];
     const strip = ({ vtt, ...c }) => c;
     const result = { best: { ...strip(best), vtt: best.vtt, lang: best.lang }, candidates: cands.slice(0, 8).map(strip), reason: null, errors };

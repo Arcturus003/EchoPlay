@@ -9,26 +9,16 @@
     }
   }
 
-  // 2. Doğrudan <video> etiketi var mı diye bak
-  const videos = document.querySelectorAll('video');
-  for (let i = 0; i < videos.length; i++) {
-    const video = videos[i];
-    const src = video.currentSrc || video.src;
-    if (src) {
-      if (src.startsWith('blob:')) {
-        return { type: 'iframe', url: window.location.href };
-      }
-      return { type: 'video', url: src }; 
-    }
-    const sources = video.querySelectorAll('source');
-    for (let j = 0; j < sources.length; j++) {
-      if (sources[j].src) {
-        if (sources[j].src.startsWith('blob:')) {
-          return { type: 'iframe', url: window.location.href };
-        }
-        return { type: 'video', url: sources[j].src };
-      }
-    }
+  // 2. <video> etiketleri: reklam/önizleme değil, ekrandaki en büyüğü (eşitse oynayanı) al
+  const area = (v) => { const r = v.getBoundingClientRect(); return r.width * r.height; };
+  const videos = [...document.querySelectorAll('video')]
+    .map(v => ({ v, src: v.currentSrc || v.src || (v.querySelector('source[src]') || {}).src || '' }))
+    .filter(x => x.src && area(x.v) >= 200 * 100)
+    .sort((a, b) => area(b.v) - area(a.v) || a.v.paused - b.v.paused);
+  if (videos.length) {
+    const src = videos[0].src;
+    // A blob: stream (MSE) can't be opened elsewhere: show the page's own player instead
+    return src.startsWith('blob:') ? { type: 'iframe', url: window.location.href } : { type: 'video', url: src };
   }
 
   // 3. İframeleri tara: Genellikle anime sitelerinde video oynatıcı en büyük iframe'dir.

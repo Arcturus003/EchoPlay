@@ -37,6 +37,7 @@ function probeMedia(filePath) {
             '-print_format', 'json',
             '-show_streams',
             '-show_format',
+            '-show_chapters',
             filePath
         ], { maxBuffer: 10 * 1024 * 1024 }, (err, stdout) => {
             if (err || !stdout) {
@@ -93,6 +94,13 @@ function probeMedia(filePath) {
                 const needsTransmux = hasUnsupportedAudio || (!isSupportedVideo && !!videoCodec);
                 // The transmux stream is declared as H.264 to MSE, so any other video (VP9, AV1, HEVC) is re-encoded
                 const needsVideoTranscode = !!videoCodec && videoCodec !== 'h264';
+                // Chapter times on the player's timeline, which starts at 0 (see streamStarts)
+                const base = parseFloat(data.format?.start_time) || 0;
+                const chapters = (data.chapters || []).map(c => ({
+                    start: Math.max(0, parseFloat(c.start_time) - base),
+                    end: Math.max(0, parseFloat(c.end_time) - base),
+                    title: c.tags?.title || ''
+                })).filter(c => isFinite(c.start)).sort((a, b) => a.start - b.start);
 
                 resolve({
                     duration: parseFloat(data.format?.duration) || 0,
@@ -102,7 +110,8 @@ function probeMedia(filePath) {
                     hasUnsupportedAudio,
                     needsTransmux,
                     audioTracks,
-                    subtitleTracks
+                    subtitleTracks,
+                    chapters
                 });
             } catch (parseErr) {
                 console.error('[StreamServer] probe json parse hatası:', parseErr);

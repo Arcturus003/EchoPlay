@@ -31,8 +31,22 @@
     // One_Punch_Man_2.Sezon_12.Bölüm_720p.mp4      -> One Punch Man S02B12
     // bleach_366.mp4                                -> bleach S01B366
     // Parsing lives in js/metadata.js (tested in test/metadata.test.js)
+    // Names the user corrected with the manual search ("Doktor Taş" -> "Dr Stone"), keyed by the
+    // name guessed from the file, so subtitles and skip times find the right show next time too
+    const titleAliases = {
+        key: (t) => String(t || '').toLocaleLowerCase('tr').replace(/\s+/g, ' ').trim(),
+        all() { try { return JSON.parse(localStorage.getItem('echoplay:titleAliases')) || {}; } catch (e) { return {}; } },
+        set(from, to) {
+            const a = this.all();
+            if (this.key(from) === this.key(to)) delete a[this.key(from)]; else a[this.key(from)] = to;
+            try { localStorage.setItem('echoplay:titleAliases', JSON.stringify(a)); } catch (e) {}
+        }
+    };
     function detectVideoMetadata(src) {
-        return MediaName.parse(src, Object.fromEntries(new URLSearchParams(window.location.search)), window.location.href);
+        const m = MediaName.parse(src, Object.fromEntries(new URLSearchParams(window.location.search)), window.location.href);
+        m.fileTitle = m.title;
+        m.title = titleAliases.all()[titleAliases.key(m.title)] || m.title;
+        return m;
     }
 
     // =========================================================================
@@ -50,7 +64,8 @@
     }
 
     // Embed-only hosts can't be played as a raw stream: YouTube opens on its own site, others in an iframe
-    const isIframeEmbed = urlParams.get('type') === 'iframe' || /youtube\.com|youtu\.be|dood|filemoon|vimeo/i.test(videoSrc);
+    // The extension sends streamType=iframe for pages whose video is a blob (MSE) stream
+    const isIframeEmbed = urlParams.get('type') === 'iframe' || urlParams.get('streamType') === 'iframe' || /youtube\.com|youtu\.be|dood|filemoon|vimeo/i.test(videoSrc);
     if (isIframeEmbed) {
         if (/youtube\.com|youtu\.be/i.test(videoSrc)) {
             const watchUrl = videoSrc.includes('/embed/') ? videoSrc.split('?')[0].replace('/embed/', '/watch?v=') : videoSrc;
@@ -108,6 +123,17 @@
         showFeedback(`<i class="ph-bold ph-clock"></i> Senkron: ${sign}${subtitleSyncOffset.toFixed(1)}s`, window.innerWidth / 2);
     }
 
+    // A new video starts without the last one's subtitle (features.js also stops the ASS renderer here)
+    function resetSubtitles() {
+        parsedDialogues = [];
+        subtitleSyncOffset = 0;
+        for (const t of video.textTracks) t.mode = 'disabled';
+        // Remove, not just hide: a <track default> is switched back on when the next video loads
+        const track = document.getElementById('subtitleTrack');
+        if (track) track.remove();
+        renderSubtitleCandidates([]);
+    }
+
     function applySubtitle(vttText, label = "Türkçe", isSyncAdjustment = false) {
         if (!isSyncAdjustment) {
             parsedDialogues = SubtitleEngine.parseVttCues(vttText);
@@ -117,26 +143,46 @@
     }
 
     // Oynatıcı Başladığında Otomatik Altyazı Sorgula (Arka Planda Otonom Çeker)
-    async function autoFetchSubtitles(customMeta = null) {
+    // A manual search that found a fitting subtitle names the show right: use that name for this file's series from now on
+    function rememberTitle(customMeta) {
+        if (!customMeta || !currentMeta.fileTitle) return;
+        titleAliases.set(currentMeta.fileTitle, customMeta.title);
+        currentMeta.title = customMeta.title;
+    }
+
+    // opts.auto: started on open, not by the user; then a subtitle the user loaded meanwhile wins
+    async function autoFetchSubtitles(customMeta = null, opts = {}) {
         try {
             // customMeta varsa (manuel aramadan geliyorsa) onu kullan, yoksa otomatik çıkarılanı (currentMeta) kullan.
             const meta = customMeta || currentMeta;
-            
+            const src = videoSrc;
+
             showFeedback(`<i class="ph-bold ph-spinner-gap"></i> Altyazı Aranıyor...`, window.innerWidth / 2);
             
             // Desktop: multi-source search in the main process (OpenSubtitles V3 + Addic7ed, ranked by hash/release/audio)
             if (window.electronAPI && typeof window.electronAPI.findSubtitles === 'function') {
                 const plainMeta = { title: meta.title, season: meta.season, episode: meta.episode, imdb: meta.imdb };
                 const result = await window.electronAPI.findSubtitles(currentLocalVideoPath || '', plainMeta, !!customMeta);
+                if (src !== videoSrc) return;   // another video was opened meanwhile
+                if (opts.auto && parsedDialogues.length) return;
                 renderSubtitleCandidates(result.candidates || []);
                 if (!result.best) {
                     showFeedback(`<div style="font-size:16px; line-height:1.4;"><i class="ph-bold ph-warning" style="color:#e91e63;"></i><br>${escapeHtml(result.reason || 'Altyazı bulunamadı')}<br><span style="font-size:12px; opacity:0.8;">(Menüden orijinal adıyla aramayı deneyin)</span></div>`, window.innerWidth / 2);
                     if (result.errors && result.errors.length) console.warn('[AutoSub]', result.errors);
                     return;
                 }
+                // A title can resolve to another show ("Doktor Taş" -> Doctor Who). A subtitle of another
+                // video fits no shift of the audio (margin < 0.02; right ones measured >= 0.04): don't apply it.
+                const a = result.best.audio;
+                if (a && a.margin < 0.02 && !result.best.hashMatch) {
+                    showFeedback(`<div style="font-size:16px; line-height:1.4;"><i class="ph-bold ph-warning" style="color:#e91e63;"></i><br>Bulunan altyazı bu videonun sesine uymuyor<br><span style="font-size:12px; opacity:0.8;">${escapeHtml(result.best.release || '')}<br>(Menüden orijinal adıyla aramayı deneyin)</span></div>`, window.innerWidth / 2);
+                    return;
+                }
                 applySubtitle(result.best.vtt, `${result.best.source} (${result.best.lang.toUpperCase()})`);
-                const fit = result.best.audio ? ` · Sese uyum %${Math.round(result.best.audio.atZero * 100)}` : '';
-                showFeedback(`<i class="ph-bold ph-subtitles"></i> ${escapeHtml(result.best.source)} ${result.best.lang.toUpperCase()} (${parsedDialogues.length} Diyalog)${fit}${result.cached ? ' · önbellek' : ''}`, window.innerWidth / 2);
+                rememberTitle(customMeta);
+                const shift = applyMeasuredShift(a);
+                const fit = a ? ` · Sese uyum %${Math.round((shift ? a.score : a.atZero) * 100)}` : '';
+                showFeedback(`<i class="ph-bold ph-subtitles"></i> ${escapeHtml(result.best.source)} ${result.best.lang.toUpperCase()} (${parsedDialogues.length} Diyalog)${fit}${shift ? ` · ${shift > 0 ? '+' : ''}${shift.toFixed(1)}s senkronlandı` : ''}${result.cached ? ' · önbellek' : ''}`, window.innerWidth / 2);
                 return;
             }
 
@@ -161,7 +207,9 @@
                 return;
             }
             const text = await (await fetch(pick.url)).text();
+            if (src !== videoSrc) return;
             applySubtitle(text.startsWith('WEBVTT') ? text : SubtitleEngine.srtToVtt(text), pick.lang === 'tur' ? 'Türkçe' : 'English');
+            rememberTitle(customMeta);
             showFeedback(`<i class="ph-bold ph-subtitles"></i> Altyazı İndirildi (${parsedDialogues.length} Diyalog)`, window.innerWidth / 2);
         } catch (e) {
             console.log("Otonom altyazı çekme bilgisi:", e);
@@ -174,29 +222,50 @@
         return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
     }
 
+    // How a downloaded subtitle fits the audio (measured by the search): sure, unsure, or not this video
+    const sureFit = (a) => !!a && (a.margin >= 0.05 || a.agree === true);
+    const noFit = (a) => !!a && a.margin < 0.02;
+
+    // The search already measured the shift against the audio: apply it when it is certain
+    function applyMeasuredShift(a) {
+        const shift = sureFit(a) && Math.abs(a.offset) >= 0.5 && a.scale === 1 ? a.offset + (window.echoAudioDelay || 0) : 0;
+        if (shift) {
+            SubtitleEngine.adjustSync(parsedDialogues, shift);
+            subtitleSyncOffset = shift;
+            applySubtitle(null, 'Senkronlu Altyazı', true);
+        }
+        return shift;
+    }
+
     function renderSubtitleCandidates(cands) {
         const list = document.getElementById('subtitleCandidatesList');
         if (!list) return;
         list.innerHTML = '';
-        cands.forEach((c) => {
+        // Ones that don't fit this video's audio (another season or episode, mislabelled) go last
+        [...cands].sort((x, y) => noFit(x.audio) - noFit(y.audio)).forEach((c) => {
             const btn = document.createElement('button');
             btn.className = 'menu-btn';
-            btn.style.fontSize = '12px';
-            btn.style.padding = '6px 8px';
-            btn.title = c.release;
-            const tag = c.hashMatch ? ' ✓dosya' : '';
+            btn.title = c.release + (noFit(c.audio) ? ' — bu bölümün sesine uymuyor' : sureFit(c.audio) ? ' — sese uyuyor' : '');
+            const tag = (c.hashMatch ? ' ✓dosya' : '') + (sureFit(c.audio) ? ' ✓ses' : noFit(c.audio) ? ' ✗ses' : '');
             btn.innerHTML = `<i class="ph-bold ph-download-simple"></i> ${escapeHtml(c.source)} ${c.lang.toUpperCase()}${tag} · ${escapeHtml((c.release || '').slice(0, 28))}`;
             btn.onclick = async (e) => {
                 e.stopPropagation();
                 showFeedback('<i class="ph-bold ph-spinner-gap"></i> Altyazı indiriliyor...', window.innerWidth / 2);
                 try {
+                    const src = videoSrc;
                     const r = await window.electronAPI.downloadSubtitleCandidate(c.url, currentLocalVideoPath || '');
+                    if (src !== videoSrc) return;
                     applySubtitle(r.vtt, `${c.source} (${c.lang.toUpperCase()})`);
                     currentSubtitleMode = 'auto';
                     list.querySelectorAll('.menu-btn').forEach(b => b.classList.remove('active'));
                     btn.classList.add('active');
-                    const fit = r.audio ? ` · Sese uyum %${Math.round(r.audio.atZero * 100)}` : '';
-                    showFeedback(`<i class="ph-bold ph-subtitles"></i> ${escapeHtml(c.source)} (${parsedDialogues.length} Diyalog)${fit}`, window.innerWidth / 2);
+                    if (noFit(r.audio)) {
+                        showFeedback('<i class="ph-bold ph-warning"></i> Bu altyazı bu bölümün sesine uymuyor (başka sezon ya da bölüm olabilir)', window.innerWidth / 2);
+                        return;
+                    }
+                    const shift = applyMeasuredShift(r.audio);
+                    const fit = r.audio ? ` · Sese uyum %${Math.round((shift ? r.audio.score : r.audio.atZero) * 100)}` : '';
+                    showFeedback(`<i class="ph-bold ph-subtitles"></i> ${escapeHtml(c.source)} (${parsedDialogues.length} Diyalog)${fit}${shift ? ` · ${shift > 0 ? '+' : ''}${shift.toFixed(1)}s senkronlandı` : ''}`, window.innerWidth / 2);
                 } catch (err) {
                     showFeedback(`<i class="ph-bold ph-warning"></i> İndirilemedi: ${escapeHtml(err.message)}`, window.innerWidth / 2);
                 }
@@ -235,11 +304,9 @@
                 const customTrack = document.getElementById('subtitleTrack');
                 if (customTrack && customTrack.track) customTrack.track.mode = 'showing';
             }
-            if (parsedDialogues.length === 0) {
-                autoFetchSubtitles();
-            } else {
-                showFeedback('<i class="ph-bold ph-sparkle"></i> Otomatik Altyazı Açık', window.innerWidth / 2);
-            }
+            // Always search: a loaded embedded track (e.g. a foreign-language one) must not stop it.
+            // Repeats are cheap: desktop results are cached per file.
+            autoFetchSubtitles();
         }
     }
 
@@ -343,32 +410,31 @@
             }
         }
 
-        // Ses Parçalarını Doldur
+        // Ses Parçalarını Doldur: with one track there is nothing to pick, so the column is hidden
+        const audioTracks = (meta && meta.audioTracks) || [];
         audioList.innerHTML = '';
-        if (meta && meta.audioTracks && meta.audioTracks.length > 0) {
-            meta.audioTracks.forEach((track, idx) => {
-                const btn = document.createElement('button');
-                btn.className = `menu-btn ${idx === activeAudioTrackIndex ? 'active' : ''}`;
-                btn.style.fontSize = '12px';
-                btn.style.padding = '6px 8px';
-                const tag = track.isSupported ? '' : ' <span style="font-size:11px; color:#ff9800;">(Canlı)</span>';
-                btn.innerHTML = `<i class="ph-bold ph-speaker-high"></i> ${escapeHtml(track.title || ('Ses ' + (idx + 1)))}${tag}`;
-                btn.onclick = (e) => {
-                    e.stopPropagation();
-                    switchAudioTrack(track, idx);
-                };
-                audioList.appendChild(btn);
-            });
-        } else {
-            audioList.innerHTML = '<button class="menu-btn active" style="font-size: 12px; padding: 6px 8px;"><i class="ph-bold ph-speaker-high"></i> Varsayılan Ses</button>';
-        }
+        audioList.closest('.panel-col').hidden = audioTracks.length < 2;
+        audioTracks.forEach((track, idx) => {
+            const btn = document.createElement('button');
+            btn.className = `menu-btn ${idx === activeAudioTrackIndex ? 'active' : ''}`;
+            const title = track.title || ('Ses ' + (idx + 1));
+            const lang = track.language && track.language !== 'und' ? track.language.toUpperCase() : '';
+            const label = lang && !title.toUpperCase().includes(lang) ? `${title} (${lang})` : title;
+            const tag = track.isSupported ? '' : ' <span style="font-size:11px; color:#ff9800;">(Canlı)</span>';
+            btn.innerHTML = `<i class="ph-bold ph-speaker-high"></i> ${escapeHtml(label)}${tag}`;
+            btn.onclick = (e) => {
+                e.stopPropagation();
+                switchAudioTrack(track, idx);
+            };
+            audioList.appendChild(btn);
+        });
 
         // Gömülü Altyazı Parçalarını Doldur
         subList.innerHTML = `
-            <button class="menu-btn ${currentSubtitleMode === 'off' ? 'active' : ''}" id="subOffBtn" data-sub-mode="off" style="font-size: 12px; padding: 6px 8px;">
+            <button class="menu-btn ${currentSubtitleMode === 'off' ? 'active' : ''}" id="subOffBtn" data-sub-mode="off">
                 <i class="ph-bold ph-eye-slash"></i> Kapalı
             </button>
-            <button class="menu-btn ${currentSubtitleMode === 'auto' ? 'active' : ''}" id="subAutoBtn" data-sub-mode="auto" style="font-size: 12px; padding: 6px 8px;">
+            <button class="menu-btn ${currentSubtitleMode === 'auto' ? 'active' : ''}" id="subAutoBtn" data-sub-mode="auto">
                 <i class="ph-bold ph-sparkle"></i> Otomatik Ara
             </button>
         `;
@@ -377,8 +443,6 @@
             meta.subtitleTracks.forEach((sub) => {
                 const subBtn = document.createElement('button');
                 subBtn.className = 'menu-btn';
-                subBtn.style.fontSize = '12px';
-                subBtn.style.padding = '6px 8px';
                 subBtn.innerHTML = `<i class="ph-bold ph-subtitles"></i> ${escapeHtml(sub.title || 'Gömülü Altyazı')}`;
                 subBtn.onclick = (e) => {
                     e.stopPropagation();
@@ -412,13 +476,18 @@
                     if (wasPaused) video.pause();
                 }, { once: true });
             }
+        } else if (video.audioTracks) {
+            // Web: the browser switches tracks itself where it supports it (tracks are only listed then)
+            for (let i = 0; i < video.audioTracks.length; i++) video.audioTracks[i].enabled = i === track.audioIndex;
         }
     }
 
     async function selectEmbeddedSubtitle(sub, btnElement) {
         if (window.electronAPI && typeof window.electronAPI.extractEmbeddedSubtitle === 'function' && currentLocalVideoPath) {
             showFeedback(`<i class="ph-bold ph-download-simple"></i> Altyazı ayıklanıyor: ${escapeHtml(sub.title)}`, window.innerWidth / 2);
-            const vttText = await window.electronAPI.extractEmbeddedSubtitle(currentLocalVideoPath, sub.subtitleIndex);
+            const path = currentLocalVideoPath;
+            const vttText = await window.electronAPI.extractEmbeddedSubtitle(path, sub.subtitleIndex);
+            if (path !== currentLocalVideoPath) return;   // another video was opened meanwhile
             if (vttText) {
                 const cues = SubtitleEngine.parseVttCues(vttText);
                 parsedDialogues = cues;
@@ -489,8 +558,11 @@
                 const sign = (x) => (x > 0 ? '+' : '') + x.toFixed(1);
                 if (!fit) {
                     showFeedback(`<i class="ph-bold ph-warning"></i> Ses analiz edilemedi`, window.innerWidth / 2);
-                } else if (fit.margin < 0.05) {
-                    showFeedback(`<i class="ph-bold ph-question"></i> Emin değilim, değiştirmedim (G/H ile elle ayarlayın)`, window.innerWidth / 2);
+                } else if (fit.margin < 0.05 && !fit.agree) {
+                    // agree === false: each half fits a different shift, i.e. a subtitle made for another cut
+                    showFeedback(fit.agree === false
+                        ? `<i class="ph-bold ph-question"></i> Altyazı bu sürümle kısım kısım kayıyor, tek kaydırma yetmez. Menüden başka bir altyazı deneyin.`
+                        : `<i class="ph-bold ph-question"></i> Emin değilim, değiştirmedim (G/H ile elle ayarlayın)`, window.innerWidth / 2);
                 } else if (fit.scale !== 1 && !(window.EchoAss && EchoAss.active)) {
                     // Frame-rate mismatch (e.g. 25 fps subtitle on a 23.976 fps video): stretch, then shift
                     for (const c of parsedDialogues) { c.startTime *= fit.scale; c.endTime *= fit.scale; }
@@ -739,7 +811,9 @@
         if (codecCheckTimer) clearTimeout(codecCheckTimer);
         codecCheckTimer = setTimeout(() => {
             const isAudioOnly = /\.(mp3|wav|ogg|m4a|aac|flac)$/i.test(currentMeta?.rawTitle || currentMeta?.displayTitle || videoSrc || '');
-            if (video.videoWidth === 0 && video.videoHeight === 0 && videoSrc && !isAudioOnly) {
+            // A local file played directly falls back to the ffmpeg stream on its own: no warning for that
+            const fallbackPending = currentLocalVideoPath && !activeTransmux;
+            if (video.videoWidth === 0 && video.videoHeight === 0 && videoSrc && !isAudioOnly && !fallbackPending) {
                 showFeedback('<i class="ph-bold ph-warning-circle"></i> Görüntü akışı çözülemedi (Desteklenmeyen codec)', window.innerWidth / 2);
             }
         }, 800);
@@ -872,6 +946,8 @@
     function closeAllMenus() {
         settingsMenu.classList.remove('show');
         fansubMenu.classList.remove('show');
+        const pl = document.getElementById('playlistMenu');
+        if (pl) pl.classList.remove('show');
     }
     
     settingsBtn.addEventListener('click', (e) => {
@@ -902,20 +978,16 @@
 
     tabQuality.addEventListener('click', (e) => {
         e.stopPropagation();
-        tabQuality.style.color = '#e91e63';
-        tabQuality.style.borderBottom = '2px solid #e91e63';
-        tabSpeed.style.color = '#aaa';
-        tabSpeed.style.borderBottom = '2px solid transparent';
+        tabQuality.classList.add('active');
+        tabSpeed.classList.remove('active');
         qualityTabContent.style.display = 'block';
         speedTabContent.style.display = 'none';
     });
 
     tabSpeed.addEventListener('click', (e) => {
         e.stopPropagation();
-        tabSpeed.style.color = '#e91e63';
-        tabSpeed.style.borderBottom = '2px solid #e91e63';
-        tabQuality.style.color = '#aaa';
-        tabQuality.style.borderBottom = '2px solid transparent';
+        tabSpeed.classList.add('active');
+        tabQuality.classList.remove('active');
         speedTabContent.style.display = 'block';
         qualityTabContent.style.display = 'none';
     });
@@ -1012,7 +1084,7 @@
     const nextEpBtn = document.getElementById('nextEpBtn');
     nextEpBtn.addEventListener('click', (e) => {
         e.stopPropagation();
-        if (window.electronAPI && currentLocalVideoPath && window.playAdjacentEpisode) {
+        if (window.hasAdjacent && hasAdjacent()) {
             playAdjacentEpisode(1);
             return;
         }
@@ -1107,26 +1179,12 @@
         showFeedback('<i class="ph-bold ph-download-simple"></i> İndirme Başlatıldı', window.innerWidth / 2);
     });
 
-    const reportModal = document.getElementById('reportModal');
-    document.getElementById('reportBtn').addEventListener('click', (e) => {
-        e.stopPropagation();
-        resetIdleTimer();
-        reportModal.style.display = 'block';
-    });
-
-    document.getElementById('sendReportBtn').addEventListener('click', (e) => {
-        e.stopPropagation();
-        const reason = document.getElementById('reportReason').value;
-        alert(`Teşekkürler! "${reason}" bildiriminiz alındı.`);
-        reportModal.style.display = 'none';
-        showFeedback('<i class="ph-bold ph-check-circle"></i> Bildirim İletildi', window.innerWidth / 2);
-    });
-    reportModal.addEventListener('click', (e) => e.stopPropagation());
 
     // Klavye Kısayolları
     let isSpaceHolding = false;
     let spaceHoldTimer = null;
     let originalPlaybackRate = 1.0;
+    let volumeBoost = 1;   // ↑ past 100%
 
     document.addEventListener('keydown', (e) => {
         if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
@@ -1141,6 +1199,18 @@
                 break;
             case 'ArrowUp':
                 e.preventDefault(); 
+                // Past 100%: amplify through Web Audio, up to 200%
+                if (!video.muted && video.volume >= 1) {
+                    const next = Math.min(2, Math.round((volumeBoost + 0.1) * 10) / 10);
+                    if (!SpeechSyncEngine.setBoost(video, next)) {
+                        showFeedback('<i class="ph-bold ph-warning"></i> Bu videoda %100 üstü kullanılamıyor', window.innerWidth / 2);
+                        break;
+                    }
+                    volumeBoost = next;
+                    showFeedback(`<i class="ph-fill ph-speaker-high"></i> %${Math.round(volumeBoost * 100)}`, window.innerWidth / 2);
+                    resetIdleTimer();
+                    break;
+                }
                 let volUp = video.muted ? 0 : video.volume;
                 volUp = Math.min(1, volUp + 0.05);
                 video.volume = volUp;
@@ -1152,6 +1222,13 @@
                 break;
             case 'ArrowDown':
                 e.preventDefault(); 
+                if (volumeBoost > 1) {
+                    volumeBoost = Math.max(1, Math.round((volumeBoost - 0.1) * 10) / 10);
+                    SpeechSyncEngine.setBoost(video, volumeBoost);
+                    showFeedback(`<i class="ph-fill ph-speaker-high"></i> %${Math.round(volumeBoost * 100)}`, window.innerWidth / 2);
+                    resetIdleTimer();
+                    break;
+                }
                 let volDown = video.muted ? 0 : video.volume;
                 volDown = Math.max(0, volDown - 0.05);
                 video.volume = volDown;
@@ -1247,7 +1324,7 @@
         window.addEventListener(eventType, (e) => {
             e.preventDefault();
             e.stopPropagation();
-            videoWrapper.style.boxShadow = 'inset 0 0 50px rgba(233, 30, 99, 0.5)';
+            videoWrapper.classList.add('drag-over');
         });
     });
 
@@ -1255,14 +1332,14 @@
         window.addEventListener(eventType, (e) => {
             e.preventDefault();
             e.stopPropagation();
-            videoWrapper.style.boxShadow = 'none';
+            videoWrapper.classList.remove('drag-over');
         });
     });
 
     window.addEventListener("drop", (e) => {
         e.preventDefault();
         e.stopPropagation();
-        videoWrapper.style.boxShadow = "none";
+        videoWrapper.classList.remove('drag-over');
         const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
         if (!file) return;
 
@@ -1302,18 +1379,7 @@
         currentMeta = detectVideoMetadata(file.name);
         document.getElementById("videoTitle").textContent = currentMeta.displayTitle;
         
-        parsedDialogues = [];
-        if (video.textTracks && video.textTracks.length > 0) {
-            for (let i = 0; i < video.textTracks.length; i++) {
-                video.textTracks[i].mode = "hidden";
-            }
-        }
-        
-        const customTrack = document.getElementById("subtitleTrack");
-        if (customTrack) {
-            customTrack.src = "";
-            if(customTrack.track) customTrack.track.mode = "hidden";
-        }
+        resetSubtitles();
 
         showFeedback('<i class="ph-bold ph-folder-open"></i> Yüklendi: ' + escapeHtml(currentMeta.displayTitle), window.innerWidth / 2);
         
@@ -1323,7 +1389,8 @@
                 const parsed = SubtitleEngine.parseMatroskaTracks(buf);
                 if (parsed && (parsed.audio.length || parsed.subtitle.length)) {
                     updateTrackMenus({
-                        audioTracks: parsed.audio.map((a, i) => ({ title: a.name, codec: a.codec, isSupported: true, audioIndex: i })),
+                        // Without electron or video.audioTracks (off in Chrome) a track can't be switched: don't offer it
+                        audioTracks: !video.audioTracks ? [] : parsed.audio.map((a, i) => ({ title: a.name, codec: a.codec, isSupported: true, audioIndex: i })),
                         subtitleTracks: parsed.subtitle.map((s, i) => ({ title: s.name, codec: s.codec, subtitleIndex: i })),
                         hasUnsupportedAudio: false,
                         needsTransmux: false
@@ -1347,23 +1414,14 @@
             document.getElementById('videoTitle').textContent = currentMeta.displayTitle;
             
             openLocalFile(fileUrl, filePath);
-
-            parsedDialogues = [];
-            if (video.textTracks && video.textTracks.length > 0) {
-                for (let i = 0; i < video.textTracks.length; i++) video.textTracks[i].mode = 'hidden';
-            }
-            const customTrack = document.getElementById('subtitleTrack');
-            if (customTrack) {
-                customTrack.src = '';
-                if(customTrack.track) customTrack.track.mode = 'hidden';
-            }
-
+            resetSubtitles();
         });
     }
 
     // Desktop: probe first, then either play the file directly or through the ffmpeg transmux stream
     let activeTransmux = null;
     function startTransmux(filePath, meta, audioIndex) {
+        setQualityLevels([]);
         activeTransmux = MediaStreamAdapter.loadTransmux(video, {
             duration: meta.duration,
             audioIndex,
@@ -1386,36 +1444,64 @@
             return;
         }
         loadMediaSource(url, filePath);
+        // Codecs the probe calls playable can still fail in Chromium's own demuxer (e.g. AAC in some
+        // MKVs: "Failed to send audio packet for decoding"). ffmpeg reads anything: fall back to its stream.
+        if (meta && meta.duration > 0) {
+            video.addEventListener('error', () => {
+                if (currentLocalVideoPath !== filePath || activeTransmux || !video.error || video.error.code < 3) return;
+                console.warn('[EchoPlay] Doğrudan oynatılamadı, ffmpeg akışına geçiliyor:', video.error.message);
+                // Re-encode the picture too unless only the audio failed (ffmpeg always re-encodes audio)
+                meta.needsVideoTranscode = meta.needsVideoTranscode || !/audio/i.test(video.error.message || '');
+                startTransmux(filePath, meta, 0);
+                showFeedback('<i class="ph-bold ph-lightning"></i> Video Canlı Çözümleniyor...', window.innerWidth / 2);
+            }, { once: true });
+        }
     }
 
     // YARDIMCI FONKSİYON: HLS ve Normal Video Ayrımı
     function loadMediaSource(url, localFilePath = '') {
         activeTransmux = null;
+        setQualityLevels([]);
         MediaStreamAdapter.load(video, url, localFilePath, {
             onFeedback: (html) => showFeedback(html, window.innerWidth / 2),
             onManifestParsed: (levels) => onHlsManifest(null, { levels })
         });
     }
     
-    function onHlsManifest(event, data) {
-        const levels = data.levels;
-        const qualityList = document.getElementById('qualityList');
-        if (qualityList) {
-            qualityList.innerHTML = '';
-            let autoBtn = document.createElement('button');
-            autoBtn.className = 'menu-btn active';
-            autoBtn.textContent = 'Otomatik';
-            autoBtn.onclick = () => { window.hlsInstance.currentLevel = -1; updateQualityMenu(autoBtn); };
-            qualityList.appendChild(autoBtn);
-            levels.slice().reverse().forEach((level, index) => {
-                const originalIndex = levels.length - 1 - index;
-                let btn = document.createElement('button');
-                btn.className = 'menu-btn';
-                btn.textContent = level.height + 'p';
-                btn.onclick = () => { window.hlsInstance.currentLevel = originalIndex; updateQualityMenu(btn); };
-                qualityList.appendChild(btn);
-            });
+    // Kalite only picks between the renditions an HLS source offers; it can't add detail.
+    // Every other source has one rendition, so the tab is hidden and the list emptied on each load.
+    function setQualityLevels(levels) {
+        const list = document.getElementById('qualityList');
+        list.innerHTML = '';
+        tabQuality.hidden = levels.length < 2;
+        if (tabQuality.hidden) {
+            if (tabQuality.classList.contains('active')) tabSpeed.click();
+            return;
         }
+        const hls = window.hlsInstance;
+        const label = (l) => {
+            const kbps = Math.round(l.bitrate / 1000) + ' kbps';
+            if (!l.height) return kbps;
+            return levels.filter(x => x.height === l.height).length > 1 ? `${l.height}p · ${kbps}` : `${l.height}p`;
+        };
+        const add = (text, level, active) => {
+            const b = document.createElement('button');
+            b.className = 'menu-btn' + (active ? ' active' : '');
+            b.textContent = text;
+            b.onclick = () => { hls.currentLevel = level; updateQualityMenu(b); };
+            list.appendChild(b);
+            return b;
+        };
+        const auto = add('Otomatik', -1, true);
+        levels.map((l, i) => i)
+            .sort((a, b) => (levels[b].height || 0) - (levels[a].height || 0) || levels[b].bitrate - levels[a].bitrate)
+            .forEach(i => add(label(levels[i]), i));
+        // Show what Otomatik is playing right now
+        hls.on(Hls.Events.LEVEL_SWITCHED, (e, d) => { auto.textContent = `Otomatik · ${label(levels[d.level])}`; });
+    }
+
+    function onHlsManifest(event, data) {
+        setQualityLevels(data.levels);
         video.play().catch(e => console.log('HLS Oynatma hatası:', e));
     }
 
@@ -1428,5 +1514,4 @@
         if (sub) { setSubtitleMode(sub.dataset.subMode, sub); return; }
         const speed = e.target.closest('[data-speed]');
         if (speed) { changeSpeed(parseFloat(speed.dataset.speed), speed); return; }
-        if (e.target.closest('[data-close-report]')) document.getElementById('reportModal').style.display = 'none';
     }, true);
