@@ -176,7 +176,7 @@ test('auto skip jumps past the opening once; seeking back into it plays it', asy
 
 test('a title fixed by the manual search is used for the series next time', async () => {
     // the wait lets localStorage reach the disk before the test kills the app
-    await withApp(media(path.join(SERIES, 'EchoTest S01E01.mp4')), `rememberTitle({ ...currentMeta, title: 'Gerçek Dizi Adı' }); await W(3000); return currentMeta.title;`, 'alias');
+    await withApp(media(path.join(SERIES, 'EchoTest S01E01.mp4')), `rememberTitle({ ...currentMeta, title: 'Gerçek Dizi Adı' }); await W(5000); return currentMeta.title;`, 'alias');
     const t = await withApp(media(path.join(SERIES, 'EchoTest S01E02.mp4')), `return { title: currentMeta.title, file: currentMeta.fileTitle };`, 'alias');
     assert.deepStrictEqual(t, { title: 'Gerçek Dizi Adı', file: 'EchoTest' });
 });
@@ -263,4 +263,94 @@ test('second subtitle from an embedded track', async () => {
         ${PAGE.waitFor("/İkinci altyazı/.test(" + PAGE.feedback + ")")}
         return ${PAGE.feedback};`);
     assert.match(n, /İkinci altyazı: .*\((\d{2,}) Diyalog\)/);
+});
+
+test('a subtitle turned off stays off when it is shifted (G/H)', async () => {
+    const srt = '1\n00:00:00,000 --> 02:00:00,000\nKapali kalmali\n';
+    const r = await withApp(media(CLIP), `
+        ${PAGE.uploadSub(srt)} ${PAGE.waitFor("[...v.textTracks].some(t => t.mode === 'showing')")}
+        document.getElementById('subOffBtn').click(); await W(300);
+        document.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyG', bubbles: true })); await W(1000);
+        return [...v.textTracks].filter(t => t.mode === 'showing').length;`);
+    assert.strictEqual(r, 0);
+});
+
+test('subtitle position "Üst" (U) moves the cues to the top and back', async () => {
+    const srt = '1\n00:00:00,000 --> 02:00:00,000\nUstte\n';
+    const r = await withApp(media(CLIP), `
+        ${PAGE.uploadSub(srt)} ${PAGE.waitFor("[...v.textTracks].some(t => t.mode === 'showing' && t.cues && t.cues.length)")}
+        const cue = () => [...v.textTracks].find(t => t.mode === 'showing').cues[0];
+        const key = () => document.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyU', bubbles: true }));
+        key(); const top = cue().line; key(); return { top, back: cue().line };`);
+    assert.deepStrictEqual(r, { top: 4, back: 'auto' });
+});
+
+test('mini player: P shrinks the window to the video ratio, Esc brings the old size back', async () => {
+    const r = await withApp(media(CLIP), `
+        const before = [innerWidth, innerHeight];
+        document.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyP', bubbles: true })); await W(800);
+        const mini = { on: document.body.classList.contains('mini'), w: innerWidth, h: innerHeight,
+            next: getComputedStyle(document.getElementById('nextEpBtn')).display, pip: getComputedStyle(document.getElementById('pipBtn')).display };
+        document.dispatchEvent(new KeyboardEvent('keydown', { code: 'Escape', bubbles: true })); await W(800);
+        return { before, mini, after: [innerWidth, innerHeight], off: !document.body.classList.contains('mini') };`);
+    // CLIP is 1280x534; the window content is 480 wide (±2 for display scaling)
+    assert.ok(r.mini.on && Math.abs(r.mini.w - 480) <= 2 && Math.abs(r.mini.h - 480 / (1280 / 534)) <= 3, JSON.stringify(r));
+    assert.ok(r.mini.next === 'none' && r.mini.pip !== 'none', JSON.stringify(r));
+    assert.ok(r.off && r.after[0] === r.before[0] && r.after[1] === r.before[1], JSON.stringify(r));
+});
+
+test('a chapter named "Opening" in the file gets the skip button', async () => {
+    const meta = path.join(dir, 'chapters.txt'), f = path.join(dir, 'chaptered.mkv');
+    fs.writeFileSync(meta, ';FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=5000\ntitle=Cold open\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=5000\nEND=20000\ntitle=Opening\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=20000\nEND=60000\ntitle=Part A\n');
+    ffmpeg('-t', '60', '-i', media(CLIP), '-i', meta, '-map_metadata', '1', '-map_chapters', '1', '-map', '0:v', '-map', '0:a', '-c', 'copy', f);
+    const r = await withApp(f, `
+        v.currentTime = 7; const btn = document.getElementById('skipSegmentBtn');
+        ${PAGE.waitFor("btn.style.display === 'block'", 10000)}
+        const label = btn.innerText; btn.click(); await W(800);
+        return { label, t: v.currentTime };`);
+    assert.match(r.label, /Opening'i Atla.*Bölüm/s);
+    assert.ok(r.t >= 19.5 && r.t < 23, JSON.stringify(r));
+});
+
+test('speed and volume are kept for the next video and after a restart', async () => {
+    const a = media(path.join(SERIES, 'EchoTest S01E01.mp4')), b = media(path.join(SERIES, 'EchoTest S01E02.mp4'));
+    const first = await withApp(a, `
+        document.querySelector('#speedTabContent [data-speed="1.5"]').click();
+        const s = document.getElementById('volumeSlider'); s.value = 0.4; s.dispatchEvent(new Event('input'));
+        window.electronAPI.openPath(${JSON.stringify(b)});
+        ${PAGE.waitFor("/S01E02/.test(currentLocalVideoPath) && v.currentTime > 1", 20000)}
+        await W(2000);   // let localStorage reach the disk
+        return { rate: v.playbackRate, vol: +v.volume.toFixed(2) };`, 'keep-settings');
+    const again = await withApp(a, `return { rate: v.playbackRate, vol: +v.volume.toFixed(2), slider: document.getElementById('volumeSlider').value,
+        active: document.querySelector('#speedTabContent .menu-btn.active').dataset.speed };`, 'keep-settings');
+    assert.deepStrictEqual(first, { rate: 1.5, vol: 0.4 });
+    assert.deepStrictEqual(again, { rate: 1.5, vol: 0.4, slider: '0.4', active: '1.5' });
+});
+
+test('embedded audio and subtitle picked by hand are chosen again in the next file', async () => {
+    // Two "episodes" with the same tracks: 07 (DTS eng + AAC tur), 03 (subtitles eng/ger/fre)
+    const ep1 = path.join(dir, 'Seri - 01.mkv'), ep2 = path.join(dir, 'Seri - 02.mkv');
+    for (const f of [ep1, ep2]) ffmpeg('-t', '40', '-i', media('07_ToS klip - iki ses DTS + AAC.mkv'), '-i', media(CLIP), '-map', '0:v', '-map', '0:a', '-map', '1:s', '-c', 'copy', f);
+    process.env.ECHOPLAY_NO_AUTO_SUBS = '0';   // the subtitle choice is applied with the subtitle check on open
+    try {
+        await withApp(ep1, `
+            document.querySelectorAll('#audioTracksList .menu-btn')[1].click(); await W(1500);
+            [...document.querySelectorAll('#subtitleTracksList .menu-btn')].find(b => /Deutsch/.test(b.textContent)).click();
+            ${PAGE.waitFor('parsedDialogues.length > 0')} await W(2000);   // let localStorage reach the disk
+            return 0;`, 'tracks');
+        const r = await withApp(ep2, `${PAGE.waitFor('parsedDialogues.length > 0 && activeAudioTrackIndex === 1', 15000)}
+            return { audio: currentMediaTracks.audioTracks[activeAudioTrackIndex].language,
+                sub: [...v.textTracks].filter(t => t.mode === 'showing').map(t => t.label)[0] };`, 'tracks');
+        assert.deepStrictEqual(r, { audio: 'tur', sub: 'Deutsch' });
+    } finally { delete process.env.ECHOPLAY_NO_AUTO_SUBS; }
+});
+
+test('skip length from the settings moves the arrow keys and the skip buttons', async () => {
+    const r = await withApp(media(CLIP), `
+        document.getElementById('tabTools').click(); document.querySelector('[data-act="skip30"]').click();
+        v.pause(); v.currentTime = 10; await W(500);
+        document.dispatchEvent(new KeyboardEvent('keydown', { code: 'ArrowRight', bubbles: true })); await W(800);
+        const after = v.currentTime;
+        return { jumped: Math.round(after - 10), label: document.querySelector('#forwardBtn .skip-text').textContent };`);
+    assert.deepStrictEqual(r, { jumped: 30, label: '30' });
 });

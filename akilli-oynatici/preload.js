@@ -15,7 +15,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
     }
     return file ? (file.path || '') : '';
   },
-  togglePiP: () => ipcRenderer.send('toggle-pip'),
+  // Mini player on/off (true = on); resolves to the new state. onPiPChanged reports every change.
+  setPiP: (on, aspect) => ipcRenderer.invoke('set-pip', on, aspect),
+  onPiPChanged: (callback) => ipcRenderer.on('pip-changed', (_event, on) => callback(on)),
   onOpenExternalFile: (callback) => {
     ipcRenderer.on('open-external-file', (_event, filePath) => callback(filePath));
   },

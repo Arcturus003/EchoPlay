@@ -1,7 +1,7 @@
 // File name -> title / season / episode, as used for the title bar and the subtitle search.
 const test = require('node:test');
 const assert = require('node:assert');
-const { parse } = require('../../js/metadata.js');
+const { parse, burnedInSubs } = require('../../js/metadata.js');
 
 const cases = {
     'anime fansub releases': [
@@ -60,4 +60,41 @@ test('IMDb id in the name is picked up', () => {
 test('title bar text: SxxByy for episodes, the plain title for films', () => {
     assert.strictEqual(parse('Breaking.Bad.S01E05.mkv').displayTitle, 'Breaking Bad - S01B05');
     assert.strictEqual(parse('Inception.2010.1080p.mkv').displayTitle, 'Inception');
+});
+
+test('burned-in subtitles: fansub release without a subtitle stream', () => {
+    assert.strictEqual(burnedInSubs('C:\\Downloads\\[Ashikaga Fansub]  Doktor Taş - 06.mp4', 0), true);
+    assert.strictEqual(burnedInSubs('C:\\Downloads\\[Blood Moon Dragon] Code Geass - 01 (BD).mkv', 1), false);   // subtitle stream
+    assert.strictEqual(burnedInSubs('C:\\Fansub Arsivi\\Sintel.mkv', 0), false);   // only the folder says fansub
+    assert.strictEqual(burnedInSubs('Sintel (2010) 720p.mkv', 0), false);
+});
+
+test('chapter titles mark intro/ending/recap/preview to skip', () => {
+    const { chapterSkips } = require('../../js/metadata.js');
+    const ch = [
+        { start: 0, end: 0, title: 'Recap' },
+        { start: 40, end: 0, title: 'Opening' },
+        { start: 130, end: 0, title: 'Part A' },
+        { start: 700, end: 0, title: 'Introduction to the case' },   // a story chapter, not the intro song
+        { start: 1300, end: 1390, title: 'Ending' },
+        { start: 1390, end: 0, title: 'Preview' }
+    ];
+    assert.deepStrictEqual(chapterSkips(ch, 1420).map(s => [s.type, s.start, s.end]),
+        [['recap', 0, 40], ['op', 40, 130], ['ed', 1300, 1390], ['preview', 1390, 1420]]);
+    assert.deepStrictEqual(chapterSkips([{ start: 0, end: 0, title: 'Chapter 1' }], 100), []);
+});
+
+test('remembered audio/subtitle choice picks the matching track in the next file', () => {
+    const { pickTrack } = require('../../js/metadata.js');
+    const tracks = [
+        { title: 'Ses 1 (JPN)', language: 'jpn' },
+        { title: 'Türkçe Dublaj', language: 'tur' },
+        { title: 'Signs & Songs', language: 'eng' },
+        { title: 'Full Subs', language: 'eng' }
+    ];
+    assert.strictEqual(pickTrack(tracks, { language: 'eng', title: 'Full Subs' }), tracks[3]);   // language + title
+    assert.strictEqual(pickTrack(tracks, { language: 'eng', title: 'Dialogue' }), tracks[2]);    // language only
+    assert.strictEqual(pickTrack(tracks, { language: 'und', title: 'Türkçe Dublaj' }), tracks[1]); // untagged: by title
+    assert.strictEqual(pickTrack(tracks, { language: 'fre', title: 'Français' }), null);
+    assert.strictEqual(pickTrack(tracks, null), null);
 });

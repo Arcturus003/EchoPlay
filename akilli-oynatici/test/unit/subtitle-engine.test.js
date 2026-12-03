@@ -69,3 +69,17 @@ test('manual sync moves every line and never below zero', () => {
     const cues = S.adjustSync([{ startTime: 1, endTime: 2 }, { startTime: 10, endTime: 11 }], -1.5);
     assert.deepStrictEqual(cues.map(c => [c.startTime, c.endTime]), [[0, 0.5], [8.5, 9.5]]);
 });
+
+test('YouTube json3 captions become one cue per line, each ending when the next starts', () => {
+    const vtt = S.youtubeJson3ToVtt({ events: [
+        { tStartMs: 0, dDurationMs: 99000 },                                     // window setup, no text
+        { tStartMs: 1000, dDurationMs: 4000, segs: [{ utf8: '>> Ben' }, { utf8: ' de', tOffsetMs: 200 }] },
+        { tStartMs: 2500, aAppend: 1, segs: [{ utf8: '\n' }] },                 // line break of the rolling window
+        { tStartMs: 3000, dDurationMs: 1000, segs: [{ utf8: 'a < b & c' }] },
+        { tStartMs: 9000, dDurationMs: 500, segs: [{ utf8: ' \n' }] },          // empty line
+    ] });
+    const cues = S.parseVttCues(vtt);
+    assert.deepStrictEqual(cues.map(c => [c.startTime, c.endTime]), [[1, 3], [3, 4]]);
+    assert.strictEqual(cues[0].text, '>> Ben de');
+    assert.match(vtt, /a &lt; b &amp; c/);
+});

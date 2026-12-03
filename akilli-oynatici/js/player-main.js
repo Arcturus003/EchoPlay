@@ -162,7 +162,8 @@
             subtitleSyncOffset = 0;
             currentSubUrl = '';
         }
-        SubtitleEngine.applyToVideo(parsedDialogues, video, label);
+        // A shift (G/H, smart sync) re-applies the cues: a subtitle turned off ("Kapalı") stays off
+        SubtitleEngine.applyToVideo(parsedDialogues, video, label, !(isSyncAdjustment && currentSubtitleMode === 'off'));
     }
 
     // Oynatıcı Başladığında Otomatik Altyazı Sorgula (Arka Planda Otonom Çeker)
@@ -209,6 +210,17 @@
                 return;
             }
 
+            // YouTube (extension): the video's own captions. A search by the page title finds some film instead.
+            const ytSub = urlParams.get('ytSub');
+            if (ytSub && !customMeta) {
+                const json = await (await fetch(ytSub)).json();
+                if (src !== videoSrc) return;
+                if (opts.auto && parsedDialogues.length) return;
+                applySubtitle(SubtitleEngine.youtubeJson3ToVtt(json), urlParams.get('ytSubLabel') || 'YouTube');
+                showFeedback(`<i class="ph-bold ph-subtitles"></i> YouTube altyazısı: ${escapeHtml(urlParams.get('ytSubLabel') || '')} (${parsedDialogues.length} Diyalog)`, window.innerWidth / 2);
+                return;
+            }
+
             // Web: browser-side search. Cinemeta and OpenSubtitles V3 both allow CORS.
             // shortcut: single source, no hash/audio ranking; desktop path above does the full job.
             const isEpisode = meta.episode > 0;
@@ -240,6 +252,8 @@
         }
     }
     // autoFetchSubtitles() artık sayfa yüklendiğinde değil, menüden seçilince tetiklenecek.
+    // Except a YouTube video's own captions: they are known to fit, so load them on open
+    if (urlParams.get('ytSub')) autoFetchSubtitles(null, { auto: true });
 
     function escapeHtml(s) {
         return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -273,6 +287,8 @@
             btn.innerHTML = `<i class="ph-bold ph-download-simple"></i> ${escapeHtml(c.source)} ${c.lang.toUpperCase()}${tag} · ${escapeHtml((c.release || '').slice(0, 28))}`;
             btn.onclick = async (e) => {
                 e.stopPropagation();
+                // The one on screen: clicking it again turns it off
+                if (btn.classList.contains('active')) { setSubtitleMode('off', document.getElementById('subOffBtn')); return; }
                 showFeedback('<i class="ph-bold ph-spinner-gap"></i> Altyazı indiriliyor...', window.innerWidth / 2);
                 try {
                     const src = videoSrc;
@@ -301,6 +317,7 @@
     function setSubtitleMode(mode, btnElement) {
         currentSubtitleMode = mode;
         document.getElementById('subtitleTracksList').querySelectorAll('.menu-btn').forEach(b => b.classList.remove('active'));
+        if (mode === 'off') document.querySelectorAll('#subtitleCandidatesList .menu-btn').forEach(b => b.classList.remove('active'));
         if (btnElement) btnElement.classList.add('active');
         closeAllMenus();
 
@@ -440,6 +457,7 @@
             btn.onclick = (e) => {
                 e.stopPropagation();
                 switchAudioTrack(track, idx);
+                if (window.rememberTrack) rememberTrack('audio', track);
             };
             audioList.appendChild(btn);
         });
@@ -462,6 +480,7 @@
                 subBtn.onclick = (e) => {
                     e.stopPropagation();
                     selectEmbeddedSubtitle(sub, subBtn);
+                    if (window.rememberTrack) rememberTrack('subtitle', sub);
                 };
                 subList.appendChild(subBtn);
             });
@@ -658,6 +677,9 @@
         setTimeout(() => { isSeekingLock = false; }, 350);
     }
 
+    // Seconds the ←/→ keys and the skip buttons jump (Araçlar → Atlama süresi; features.js keeps the setting)
+    const skipSeconds = () => window.echoSkipSeconds || 10;
+
     function jumpTime(seconds) {
         if (isSeekingLock) return;
         const target = seconds > 0 
@@ -677,7 +699,7 @@
 
     async function scanAndSkipAudio(direction) {
         if (isSeekingLock || isScanningAudio) return;
-        if (!SpeechSyncEngine.init(video)) return jumpTime(direction === 'forward' ? 10 : -10);
+        if (!SpeechSyncEngine.init(video)) return jumpTime(direction === 'forward' ? skipSeconds() : -skipSeconds());
 
         isScanningAudio = true;
         isSeekingLock = true;
@@ -691,8 +713,8 @@
                 const diff = Math.round(found.time - initialTime);
                 showFeedback(`<i class="ph-bold ph-speaker-high"></i> Konuşma Bulundu (${diff > 0 ? '+' : ''}${diff}s)`, window.innerWidth / 2);
             } else {
-                video.currentTime = direction === 'forward' ? Math.min(video.duration, initialTime + 10) : Math.max(0, initialTime - 10);
-                showFeedback(`<i class="ph-bold ph-waveform"></i> Konuşma Yok (10s Geçildi)`, window.innerWidth / 2);
+                video.currentTime = direction === 'forward' ? Math.min(video.duration, initialTime + skipSeconds()) : Math.max(0, initialTime - skipSeconds());
+                showFeedback(`<i class="ph-bold ph-waveform"></i> Konuşma Yok (${skipSeconds()}s Geçildi)`, window.innerWidth / 2);
             }
         } catch (err) {
             console.error("Ses tarama hatası:", err);
@@ -768,7 +790,7 @@
         if (isDialogSkipMode) {
             skipDialog(direction);
         } else {
-            jumpTime(direction === 'forward' ? 10 : -10);
+            jumpTime(direction === 'forward' ? skipSeconds() : -skipSeconds());
         }
     }
 
@@ -1043,6 +1065,7 @@
 
     // Çift Tıklama / Dokunma
     video.addEventListener('dblclick', (e) => {
+        if (pipOn) { togglePip(); return; }   // mini player: back to the normal window
         const clickX = e.clientX;
         const screenWidth = window.innerWidth;
         if (clickX < screenWidth / 3) {
@@ -1154,22 +1177,42 @@
     }
 
     // Tam Ekran & PiP
+    // Mini player (Resim İçinde Resim). Desktop: the window shrinks to a screen corner. Web: Document
+    // Picture-in-Picture moves the whole player (subtitles, controls) into a small window; browsers
+    // without it get the native video-only PiP.
     const pipBtn = document.getElementById('pipBtn');
-    pipBtn.addEventListener('click', async (e) => {
-        e.stopPropagation();
-        if (window.electronAPI && typeof window.electronAPI.togglePiP === 'function') {
-            window.electronAPI.togglePiP();
-        } else {
-            // Electron yoksa (mobil/web) standart PiP API kullan
-            try {
-                if (document.pictureInPictureElement) await document.exitPictureInPicture();
-                else if (video.requestPictureInPicture) await video.requestPictureInPicture();
-            } catch (e2) { console.error("PiP Hatası:", e2); }
+    let pipOn = false;
+    function showPipState(on) {
+        pipOn = on;
+        document.body.classList.toggle('mini', on);
+        pipBtn.title = on ? 'Normal boyuta dön (P / Esc)' : 'Resim İçinde Resim (P)';
+        pipBtn.innerHTML = `<i class="ph-bold ph-${on ? 'arrows-out' : 'picture-in-picture'}"></i>`;
+    }
+    if (window.electronAPI && window.electronAPI.onPiPChanged) window.electronAPI.onPiPChanged(showPipState);
+    async function togglePip() {
+        const aspect = video.videoWidth && video.videoHeight ? video.videoWidth / video.videoHeight : 16 / 9;
+        if (window.electronAPI && window.electronAPI.setPiP) { await window.electronAPI.setPiP(!pipOn, aspect); return; }
+        if (window.documentPictureInPicture) {
+            if (documentPictureInPicture.window) { documentPictureInPicture.window.close(); return; }
+            const pw = await documentPictureInPicture.requestWindow({ width: 480, height: Math.round(480 / aspect) });
+            for (const s of document.querySelectorAll('link[rel="stylesheet"], style')) pw.document.head.appendChild(s.cloneNode(true));
+            const home = videoWrapper.parentNode, next = videoWrapper.nextSibling;
+            pw.document.body.appendChild(videoWrapper);
+            pw.document.body.classList.add('mini');
+            showPipState(true);
+            pw.addEventListener('pagehide', () => { home.insertBefore(videoWrapper, next); showPipState(false); });
+            return;
         }
-    });
+        try {
+            if (document.pictureInPictureElement) await document.exitPictureInPicture();
+            else await video.requestPictureInPicture();
+        } catch (e) { showFeedback('<i class="ph-bold ph-warning"></i> Bu tarayıcı resim içinde resmi desteklemiyor', window.innerWidth / 2); }
+    }
+    pipBtn.addEventListener('click', (e) => { e.stopPropagation(); togglePip(); });
 
     fullScreenBtn.addEventListener('click', (e) => {
         e.stopPropagation();
+        if (pipOn) { togglePip(); return; }   // a fullscreen mini window makes no sense: back to normal first
         if (!document.fullscreenElement) {
             videoWrapper.requestFullscreen().catch(err => console.log(err.message));
         } else {
@@ -1290,11 +1333,10 @@
                 break;
             case 'KeyP':
                 e.preventDefault();
-                if (window.electronAPI && typeof window.electronAPI.togglePiP === 'function') {
-                    window.electronAPI.togglePiP();
-                } else if (pipBtn) {
-                    pipBtn.click();
-                }
+                togglePip();
+                break;
+            case 'Escape':
+                if (pipOn) togglePip();
                 break;
         }
     });

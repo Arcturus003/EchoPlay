@@ -150,7 +150,43 @@
         return { imdb, season, episode, title, displayTitle };
     }
 
-    const api = { parse };
+    // A fansub release with no subtitle stream has its subtitles burned into the picture
+    // (Code Geass "[Blood Moon Dragon]" MKVs carry them as a stream; the Dr. Stone fansub MP4s don't)
+    function burnedInSubs(fileName, subtitleStreams) {
+        return !subtitleStreams && /fansub/i.test(String(fileName || '').split(/[\\/]/).pop());
+    }
+
+    // Chapters the release itself names as intro/ending/recap/preview, as skip segments.
+    // chapters: [{ start, end, title }] sorted by start; a missing end runs to the next chapter.
+    const CHAPTER_KIND = [
+        ['op', /^(intro|opening|op(\s*\d+)?|avant|açılış|jenerik)\b/i],
+        ['ed', /^(ending|ed(\s*\d+)?|outro|credits|end credits|kapanış)\b/i],
+        ['recap', /^(recap|previously|özet|önceki bölümde)\b/i],
+        ['preview', /^(preview|next episode|sonraki bölüm|fragman)\b/i]
+    ];
+    function chapterSkips(chapters, duration) {
+        const out = [];
+        (chapters || []).forEach((c, i) => {
+            const kind = CHAPTER_KIND.find(([, re]) => re.test(String(c.title || '').trim()));
+            if (!kind) return;
+            const next = chapters[i + 1];
+            const end = c.end > c.start ? c.end : next ? next.start : duration;
+            if (end - c.start >= 3) out.push({ type: kind[0], start: c.start, end, source: 'Bölüm' });
+        });
+        return out;
+    }
+
+    // The track that matches a remembered choice ({ language, title }): same language and title, else the
+    // same language, else the same title. 'und' (no language tag) matches by title only.
+    function pickTrack(tracks, pref) {
+        if (!pref || !tracks || !tracks.length) return null;
+        const lang = pref.language && pref.language !== 'und' ? pref.language : null;
+        return tracks.find(t => lang && t.language === lang && t.title === pref.title)
+            || tracks.find(t => lang && t.language === lang)
+            || tracks.find(t => pref.title && t.title === pref.title) || null;
+    }
+
+    const api = { parse, burnedInSubs, chapterSkips, pickTrack };
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
     else root.MediaName = api;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -171,8 +171,9 @@ async function extractAss(filePath, subtitleIndex) {
     if (!fs.existsSync(path.join(fontDir, '.done'))) {
         fs.mkdirSync(fontDir, { recursive: true });
         // Dumping attachments needs an output; ffmpeg exits non-zero but writes the files
-        await run(['-v', 'error', '-y', '-dump_attachment:t', '', '-i', filePath], { timeoutMs: 60000, cwd: fontDir }).catch(() => {});
-        fs.writeFileSync(path.join(fontDir, '.done'), '');
+        const r = await run(['-v', 'error', '-y', '-dump_attachment:t', '', '-i', filePath], { timeoutMs: 60000, cwd: fontDir });
+        // code null: killed at the timeout, so the dump may be partial; try again next time
+        if (r.code !== null) fs.writeFileSync(path.join(fontDir, '.done'), '');
     }
     const fonts = fs.readdirSync(fontDir).filter(f => /\.(ttf|otf|ttc|woff2?)$/i.test(f)).map(f => path.join(fontDir, f));
     return { ass: r.out.toString('utf8'), fonts };

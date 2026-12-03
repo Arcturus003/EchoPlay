@@ -15,7 +15,7 @@
         get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
         set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
     };
-    const settings = Object.assign({ autoNext: true, autoSubs: true, subHidden: false, autoSkip: false, zoom: 'fit', enhance: 'off', subSize: 100, subColor: '#ffffff', subBg: 'none' }, store.get('echoplay:settings', {}));
+    const settings = Object.assign({ autoNext: true, autoSubs: true, subHidden: false, subPos: 'bottom', skipSecs: 10, speed: 1, volume: 1, muted: false, night: false, dialogSkip: false, autoSkip: false, zoom: 'fit', enhance: 'off', subSize: 100, subColor: '#ffffff', subBg: 'none' }, store.get('echoplay:settings', {}));
     const saveSettings = () => store.set('echoplay:settings', settings);
     const mediaKey = () => currentLocalVideoPath || (currentMeta && currentMeta.displayTitle) || '';
 
@@ -64,6 +64,8 @@
             row('A-B döngü' + hint('L'), btn('ab', abState())),
             row('Uyku zamanlayıcı', ['0', '15', '30', '60', 'end'].map(m => btn('sleep' + m, m === '0' ? 'Yok' : m === 'end' ? 'Bölüm' : m + 'dk', sleepMode === m)).join('')),
             row('Altyazı' + hint('V'), btn('subshow', 'Görünür', !settings.subHidden) + btn('subhide', 'Gizli', settings.subHidden)),
+            row('Atlama süresi' + hint('← →'), SKIP_SECS.map(n => btn('skip' + n, n + ' sn', settings.skipSecs === n)).join('')),
+            row('Altyazı konumu' + hint('U'), btn('posbottom', 'Alt', settings.subPos !== 'top') + btn('postop', 'Üst', settings.subPos === 'top')),
             row(`Altyazı boyutu %${settings.subSize}`, btn('size-', 'A−') + btn('size+', 'A+')),
             row('Altyazı rengi', [['#ffffff', 'Beyaz'], ['#ffeb3b', 'Sarı'], ['#80deea', 'Mavi']].map(([c, n]) => btn('color' + c, n, settings.subColor === c)).join('')),
             row('Altyazı arka planı', [['none', 'Yok'], ['half', 'Yarı'], ['solid', 'Dolu']].map(([v, n]) => btn('bg' + v, n, settings.subBg === v)).join(''))
@@ -94,6 +96,8 @@
         else if (a.startsWith('color')) { settings.subColor = a.slice(5); applySubStyle(); }
         else if (a.startsWith('bg')) { settings.subBg = a.slice(2); applySubStyle(); }
         else if (a === 'subshow' || a === 'subhide') setSubHidden(a === 'subhide', true);
+        else if (/^skip\d+$/.test(a)) setSkipSecs(Number(a.slice(4)));
+        else if (a === 'posbottom' || a === 'postop') setSubPos(a === 'postop' ? 'top' : 'bottom', true);
         if (/^(size|color|bg)/.test(a)) drawSub2();   // the second subtitle only redraws on timeupdate (not while paused)
         renderTools();
     });
@@ -132,12 +136,32 @@
         const look = `font-size: ${Math.round(22 * settings.subSize / 100)}px; color: ${settings.subColor}; background: ${bg};`;
         cueStyle.textContent = `::cue { ${look} } .enhance-cues span { ${look} }`;
         videoWrapper.classList.toggle('subs-hidden', !!settings.subHidden);
+        videoWrapper.classList.toggle('subs-top', settings.subPos === 'top');
+        SubtitleEngine.setCuePosition(video, settings.subPos);
         const hb = document.getElementById('subHideBtn');
         if (hb) {
             hb.setAttribute('aria-pressed', String(!!settings.subHidden));
             hb.innerHTML = settings.subHidden ? '<i class="ph-bold ph-eye-closed"></i> Ekranda gizli' : '<i class="ph-bold ph-eye"></i> Ekranda görünür';
         }
         saveSettings();
+    }
+    // How far ←/→ and the skip buttons jump; the number drawn in the buttons follows it
+    const SKIP_SECS = [5, 10, 15, 30];
+    function setSkipSecs(n) {
+        settings.skipSecs = SKIP_SECS.includes(n) ? n : 10;
+        window.echoSkipSeconds = settings.skipSecs;
+        document.querySelectorAll('.skip-btn .skip-text').forEach(el => { el.textContent = settings.skipSecs; });
+        document.getElementById('rewindBtn').title = settings.skipSecs + ' Saniye Geri';
+        document.getElementById('forwardBtn').title = settings.skipSecs + ' Saniye İleri';
+        saveSettings();
+    }
+    setSkipSecs(settings.skipSecs);
+
+    // Top: clear of subtitles burned into the picture (most fansub releases)
+    function setSubPos(pos, announce) {
+        settings.subPos = pos;
+        applySubStyle();
+        if (announce) fb(`<i class="ph-bold ph-arrows-vertical"></i> Altyazı ${pos === 'top' ? 'üstte' : 'altta'}`);
     }
     function setSubHidden(on, announce) {
         settings.subHidden = on;
@@ -243,7 +267,10 @@
     let playlist = [];
     let lastFile = null;
     const origLoadUserVideo = window.loadUserVideo;
-    window.loadUserVideo = function (file) { lastFile = file; return origLoadUserVideo.apply(this, arguments); };
+    // A file the user opens is a new start even if it is the one already playing: resume from its saved place
+    // (the same-file check in loadedmetadata is for reloads like the ffmpeg fallback or an audio switch)
+    window.loadUserVideo = function (file) { lastFile = file; resumedKey = null; return origLoadUserVideo.apply(this, arguments); };
+    if (desktop && api.onOpenExternalFile) api.onOpenExternalFile(() => { resumedKey = null; });
     const folderInput = document.getElementById('folderInput');
     for (const id of ['openFolderBtn', 'splashFolderBtn']) {
         const b = document.getElementById(id);
@@ -254,8 +281,15 @@
             .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
         if (!files.length) { fb('<i class="ph-bold ph-warning"></i> Klasörde video yok'); return; }
         playlist = files;
-        loadUserVideo(files[0]);
-        fb(`<i class="ph-bold ph-playlist"></i> ${escapeHtml(files[0].name)} · 1/${files.length}`);
+        // Continue the folder: the episode watched last in it (its saved position resumes on load),
+        // or the one after it if that was finished; a folder never watched starts at the first
+        const keyOf = (f) => (desktop && api.getPathForFile ? api.getPathForFile(f) : '') || detectVideoMetadata(f.name).displayTitle;
+        const keys = files.map(keyOf);
+        const last = state.history.find(h => keys.includes(h.key));
+        let i = last ? keys.indexOf(last.key) : 0;
+        if (last && last.done && i < files.length - 1) i++;
+        loadUserVideo(files[i]);
+        fb(`<i class="ph-bold ph-playlist"></i> ${escapeHtml(files[i].name)} · ${i + 1}/${files.length}`);
     }
     folderInput.addEventListener('change', () => {
         // Only the folder itself, not its subfolders (desktop's next file doesn't look there either)
@@ -356,20 +390,20 @@
     skipBtn.id = 'skipSegmentBtn';
     skipBtn.style.display = 'none';
     videoWrapper.appendChild(skipBtn);
-    const SKIP_LABEL = { op: 'Opening\'i Atla', ed: 'Ending\'i Atla', recap: 'Özeti Atla' };
+    const SKIP_LABEL = { op: 'Opening\'i Atla', ed: 'Ending\'i Atla', recap: 'Özeti Atla', preview: 'Fragmanı Atla' };
     let activeSegment = null;
-    // Auto skip jumps each segment once: seeking back into it afterwards plays it. Keyed by file and
-    // time, because the segment list is fetched again for the same file.
-    const autoSkipped = new Set();
-    const segKey = (s) => `${mediaKey()}|${s.type}|${s.start}`;
+    // Auto skip jumps each segment once: seeking back into it afterwards plays it. Remembered as file +
+    // time range, because the list is fetched again for the same file and its times can shift a little.
+    const autoSkipped = [];
+    const wasSkipped = (s) => autoSkipped.some(k => k.file === mediaKey() && s.start < k.end && k.start < s.end);
     skipBtn.addEventListener('click', (e) => { e.stopPropagation(); if (activeSegment) { video.currentTime = activeSegment.end; skipBtn.style.display = 'none'; } });
     video.addEventListener('timeupdate', () => {
         const t = video.currentTime;
         activeSegment = skipSegments.find(s => t >= s.start && t < s.end - 1) || null;
-        if (activeSegment && settings.autoSkip && !autoSkipped.has(segKey(activeSegment)) && !video.paused) {
-            autoSkipped.add(segKey(activeSegment));
+        if (activeSegment && settings.autoSkip && !wasSkipped(activeSegment) && !video.paused) {
+            autoSkipped.push({ file: mediaKey(), start: activeSegment.start, end: activeSegment.end });
             video.currentTime = activeSegment.end;
-            fb(`<i class="ph-bold ph-skip-forward"></i> ${{ op: 'Opening', ed: 'Ending', recap: 'Özet' }[activeSegment.type] || 'Bölüm'} atlandı`);
+            fb(`<i class="ph-bold ph-skip-forward"></i> ${{ op: 'Opening', ed: 'Ending', recap: 'Özet', preview: 'Fragman' }[activeSegment.type] || 'Bölüm'} atlandı`);
             activeSegment = null;
         }
         skipBtn.style.display = activeSegment ? 'block' : 'none';
@@ -405,18 +439,35 @@
         if (autoNextTimer) { clearTimeout(autoNextTimer); autoNextTimer = null; }
         setSub2([], '');
         chapters = (desktop && currentLocalVideoPath && currentMediaTracks.chapters) || [];
+        // Chapters the file names "Intro", "Ending"... are exact: they come first, guesses only fill gaps
+        skipSegments = MediaName.chapterSkips(chapters, video.duration);
         renderChapterMarks();
         updateMediaSession();
         if (!desktop || !currentLocalVideoPath) return;
         const path = currentLocalVideoPath;
         const meta = { title: currentMeta.title, season: currentMeta.season, episode: currentMeta.episode };
-        api.skipTimes(path, meta, video.duration).then(s => { if (path === currentLocalVideoPath) skipSegments = s || []; }).catch(() => {});
+        const fromChapters = skipSegments;
+        api.skipTimes(path, meta, video.duration).then(s => {
+            if (path !== currentLocalVideoPath) return;
+            const free = (s || []).filter(g => !fromChapters.some(c => g.start < c.end && c.start < g.end));
+            skipSegments = fromChapters.concat(free);
+        }).catch(() => {});
         // Thumbnails read the whole file: start them after the stream and the subtitle check have their turn
         setTimeout(() => {
             if (path === currentLocalVideoPath) api.thumbnails(path).then(t => { if (path === currentLocalVideoPath) thumbs = t; }).catch(() => {});
         }, 10000);
         if (settings.autoSubs && !api.noAutoSubs) setTimeout(() => autoSubtitle(path), 1500);
+        // The audio language picked in an earlier file of the series
+        const audio = currentMediaTracks.audioTracks || [];
+        const at = MediaName.pickTrack(audio, settings.audioTrack), ai = audio.indexOf(at);
+        if (ai > 0 && ai !== activeAudioTrackIndex) switchAudioTrack(at, ai);
     }
+
+    // Embedded audio/subtitle tracks the user picks by hand are remembered by language and name
+    window.rememberTrack = (kind, t) => {
+        settings[kind === 'audio' ? 'audioTrack' : 'subtitleTrack'] = { language: t.language || 'und', title: t.title || '' };
+        saveSettings();
+    };
 
     // On open: an embedded Turkish track if the file has one, else the online search. Nothing if the
     // user already loaded a subtitle or opened another file meanwhile.
@@ -424,8 +475,15 @@
     async function autoSubtitle(path) {
         if (path !== currentLocalVideoPath || parsedDialogues.length) return;
         const saved = state.subs && state.subs[path];
+        // A fansub release with no subtitle stream has them burned into the picture: another one would cover them
+        if (!saved && MediaName.burnedInSubs(path, (currentMediaTracks.subtitleTracks || []).length)) {
+            fb('<i class="ph-bold ph-info"></i> Videoda yakılmış altyazı var gibi, otomatik arama yapılmadı');
+            return;
+        }
         if (!(saved && saved.url && await loadSavedCandidate(saved.url))) {
-            const tr = (currentMediaTracks.subtitleTracks || []).find(t => /^(tur|tr)$/i.test(t.language || '') && !/pgs|dvd|dvb|xsub/i.test(t.codec || ''));
+            const text = (currentMediaTracks.subtitleTracks || []).filter(t => !/pgs|dvd|dvb|xsub/i.test(t.codec || ''));
+            // The embedded track picked in an earlier file of the series, else a Turkish one
+            const tr = MediaName.pickTrack(text, settings.subtitleTrack) || text.find(t => /^(tur|tr)$/i.test(t.language || ''));
             if (tr) await window.selectEmbeddedSubtitle(tr, null);
             else await autoFetchSubtitles(null, { auto: true });
         }
@@ -452,11 +510,34 @@
 
     // ------------------------------------------------------------------ Night mode
     let nightOn = false;
-    function toggleNight() {
-        if (!SpeechSyncEngine.setNightMode(video, !nightOn)) { fb('<i class="ph-bold ph-warning"></i> Ses motoru başlatılamadı'); return; }
+    function toggleNight(quiet) {
+        if (!SpeechSyncEngine.setNightMode(video, !nightOn)) { if (!quiet) fb('<i class="ph-bold ph-warning"></i> Ses motoru başlatılamadı'); return; }
         nightOn = !nightOn;
-        fb(`<i class="ph-bold ph-moon"></i> Gece modu ${nightOn ? 'açık' : 'kapalı'}`);
+        settings.night = nightOn; saveSettings();
+        if (!quiet) fb(`<i class="ph-bold ph-moon"></i> Gece modu ${nightOn ? 'açık' : 'kapalı'}`);
     }
+
+    // ------------------------------------------------------------------ Playback settings kept between videos and runs
+    // Speed: defaultPlaybackRate is what every newly loaded video starts at (a load resets playbackRate to it)
+    video.defaultPlaybackRate = video.playbackRate = settings.speed;
+    document.querySelectorAll('#speedTabContent [data-speed]').forEach(b => b.classList.toggle('active', Number(b.dataset.speed) === settings.speed));
+    video.addEventListener('ratechange', () => {
+        // Holding Space (2x) and the speech scan (4x) are temporary, not the user's speed
+        if (isSpaceHolding || isScanningAudio || video.playbackRate === settings.speed) return;
+        settings.speed = video.defaultPlaybackRate = video.playbackRate;
+        saveSettings();
+    });
+    video.volume = settings.volume;
+    video.muted = settings.muted;
+    document.getElementById('volumeSlider').value = settings.muted ? 0 : settings.volume;
+    updateMuteIcon();
+    video.addEventListener('volumechange', () => { settings.volume = video.volume; settings.muted = video.muted; saveSettings(); });
+    // Night mode and dialog skip need the audio engine, which wants a loaded video: turn them on at the first one
+    video.addEventListener('loadedmetadata', () => {
+        if (settings.night && !nightOn) toggleNight(true);
+        if (settings.dialogSkip && !isDialogSkipMode) document.getElementById('dialogSkipToggle').click();
+    }, { once: true });
+    document.getElementById('dialogSkipToggle').addEventListener('click', () => { settings.dialogSkip = isDialogSkipMode; saveSettings(); });
 
     // ------------------------------------------------------------------ Audio delay (desktop, via transmux)
     let audioDelay = 0;
@@ -686,6 +767,7 @@
             case 'KeyS': e.preventDefault(); takeScreenshot(); break;
             case 'KeyN': e.preventDefault(); playAdjacentEpisode(e.shiftKey ? -1 : 1); break;
             case 'KeyV': e.preventDefault(); setSubHidden(!settings.subHidden, true); break;
+            case 'KeyU': e.preventDefault(); setSubPos(settings.subPos === 'top' ? 'bottom' : 'top', true); break;
             case 'KeyZ': e.preventDefault(); setZoom(cycle(ZOOM, settings.zoom), true); break;
             case 'KeyE': e.preventDefault(); setEnhance(cycle(ENHANCE, settings.enhance), true); break;
             case 'KeyL': e.preventDefault(); cycleAB(); break;

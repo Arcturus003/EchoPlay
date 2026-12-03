@@ -2,8 +2,8 @@ const statusDiv = document.getElementById('status');
 const list = document.getElementById('streams');
 const activeTab = chrome.tabs.query({ active: true, currentWindow: true }).then(([t]) => t);
 
-async function open(tab, url, type) {
-  await openPlayer(tab, url, type);
+async function open(tab, url, type, sub) {
+  await openPlayer(tab, url, type, sub);
   window.close();
 }
 
@@ -12,7 +12,7 @@ document.getElementById('findVideoBtn').addEventListener('click', async () => {
   const tab = await activeTab;
   const r = tab ? await findVideo(tab) : { error: 'Aktif sekme bulunamadı.' };
   if (r.error) { statusDiv.textContent = r.error; statusDiv.hidden = false; return; }
-  open(tab, r.url, r.type);
+  open(tab, r.url, r.type, r.sub);
 });
 
 const sizeLabel = (b) => (b >= 1e9 ? (b / 1e9).toFixed(1) + ' GB' : b >= 1e6 ? Math.round(b / 1e6) + ' MB' : '');

@@ -26,14 +26,18 @@ Uygulamanın en güncel sürümünü yüklemek için:
 Eğer uygulamayı bilgisayarınıza kurmadan denemek veya telefonunuzdan erişmek isterseniz:
 👉 **[EchoPlay Web Sürümünü Aç](https://echoplay-mobile-vega.netlify.app)**
 
-### Tarayıcı Eklentisi
-Eklenti, masaüstü uygulamasıyla aynı oynatıcıyı kullanır. Klasörü Chrome'a yüklemeden önce oynatıcı dosyalarını üretin:
+### Chrome Eklentisi (isteğe bağlı)
+Sitelerdeki videoları EchoPlay oynatıcısıyla açar; masaüstü uygulamasıyla aynı oynatıcıyı kullanır.
+1. **Releases** sayfasından `EchoPlay-Chrome-Extension-<sürüm>.zip` dosyasını indirip kalıcı bir klasöre çıkarın.
+2. `chrome://extensions` → sağ üstten **Geliştirici modu**nu açın → **Paketlenmemiş öğe yükle** → çıkardığınız klasör.
+
+**YouTube için yardımcı program:** YouTube videoları tarayıcı içinden alınamadığı için eklenti, bilgisayardaki `yt-dlp` ile çalışan küçük bir yardımcıya sorar (videonun kendi altyazıları da buradan gelir). [Node.js](https://nodejs.org) ve `yt-dlp` (`pip install yt-dlp` veya `winget install yt-dlp`) kurulu olmalı. Ardından eklentinin kimliğini `chrome://extensions` sayfasından kopyalayıp kendi PowerShell pencerenizde çalıştırın:
 ```
-cd akilli-oynatici
-npm install
-npm run build:ext
+powershell -ExecutionPolicy Bypass -File <klasör>\native-host\install.ps1 -ExtensionId <eklenti kimliği>
 ```
-Ardından `chrome://extensions` → "Paketlenmemiş öğe yükle" → `video-aggregator-extension` klasörü.
+Kaldırmak için aynı komutu `-Uninstall` ile çalıştırın. Klasörü taşırsanız eklenti kimliği değişir; kurulumu yeni kimlikle tekrarlayın.
+
+Kaynaktan çalıştırmak için önce oynatıcı dosyalarını üretin (`cd akilli-oynatici`, `npm install`, `npm run build:ext`), sonra `video-aggregator-extension` klasörünü yükleyin. Sürüm zip'ini `npm run pack:ext` üretir (`akilli-oynatici/dist/`).
 
 ## ⌨️ Kısayollar
 - `Space`: Oynat / Duraklat (Basılı tutarsanız x2 hızında ileri sarar)

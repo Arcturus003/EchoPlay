@@ -27,9 +27,31 @@ async function capturedStreams(tabId) {
   return tabVideoUrls[tabId] || [];
 }
 
+// YouTube video pages: watch, shorts, youtu.be
+function isYouTubeVideo(url) {
+  try {
+    const u = new URL(url);
+    return /(^|\.)youtube\.com$/.test(u.hostname) ? (u.pathname === '/watch' && u.searchParams.has('v')) || u.pathname.startsWith('/shorts/')
+      : u.hostname === 'youtu.be' && u.pathname.length > 1;
+  } catch (e) { return false; }
+}
+
+// YouTube streams can't be caught on the network (SABR) nor embedded in an extension page (error 153):
+// the native helper (native-host/, yt-dlp) turns the page into an HLS stream, like a download manager does
+async function youTubeStream(url) {
+  try {
+    const r = await chrome.runtime.sendNativeMessage('com.echoplay.youtube', { url });
+    return r && r.url ? { url: r.url, type: r.type, sub: r.sub } : { error: (r && r.error) || 'YouTube yardımcısı yanıt vermedi.' };
+  } catch (e) {
+    return { error: (/not found/i.test(e.message) ? 'YouTube için yardımcı program kurulu değil: video-aggregator-extension/native-host/install.ps1'
+      : 'YouTube yardımcısı hatası') + ' (' + e.message + ')' };
+  }
+}
+
 // What to open for a tab: a stream seen on the network, else a <video> or the main player iframe
 // found by scanning every frame. Returns { url, type } or { error }.
 async function findVideo(tab) {
+  if (isYouTubeVideo(tab.url || '')) return youTubeStream(tab.url);
   const best = pickStream(await capturedStreams(tab.id));
   if (best) return best;
   try {
@@ -42,10 +64,12 @@ async function findVideo(tab) {
   }
 }
 
-function openPlayer(tab, url, type) {
-  // The player reads src, streamType (hls/mp4/video/iframe) and the page title for metadata
-  const q = `src=${encodeURIComponent(url)}&streamType=${type}&tabTitle=${encodeURIComponent(tab.title || '')}`;
+function openPlayer(tab, url, type, sub) {
+  // The player reads src, streamType (hls/mp4/video/iframe) and the page title for metadata;
+  // sub: the video's own captions ({ url, label }, YouTube json3), used instead of a search by title
+  const q = `src=${encodeURIComponent(url)}&streamType=${type}&tabTitle=${encodeURIComponent(tab.title || '')}`
+    + (sub ? `&ytSub=${encodeURIComponent(sub.url)}&ytSubLabel=${encodeURIComponent(sub.label)}` : '');
   return chrome.tabs.create({ url: chrome.runtime.getURL('player.html?' + q), index: tab.index + 1 });
 }
 
-if (typeof module !== 'undefined') module.exports = { pickStream, rootDomain };
+if (typeof module !== 'undefined') module.exports = { pickStream, rootDomain, isYouTubeVideo };

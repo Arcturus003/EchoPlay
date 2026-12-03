@@ -268,6 +268,29 @@
         .video-wrapper.subs-hidden video::cue { visibility: hidden; color: transparent; background: transparent; text-shadow: none; }
         .video-wrapper.subs-hidden .JASSUB, .video-wrapper.subs-hidden .enhance-cues, .video-wrapper.subs-hidden #secondSubtitle { visibility: hidden; }
         #subHideBtn[aria-pressed="true"] { color: var(--accent-text); }
+        /* "Üst": our subtitles at the top, the second subtitle moves to the bottom instead */
+        .video-wrapper.subs-top .enhance-cues { top: 5%; bottom: auto; }
+        .video-wrapper.subs-top #secondSubtitle { top: auto !important; bottom: 12%; }
+
+        /* Mini player (Resim İçinde Resim): only play, seek, sound and "back"; smaller subtitles */
+        .pip-drag { display: none; }
+        body.mini .pip-drag {
+            display: block; position: absolute; top: 0; left: 0; right: 0; height: 26px; z-index: 45;
+            -webkit-app-region: drag; background: linear-gradient(rgba(0,0,0,0.45), transparent); opacity: 0; transition: opacity 0.2s;
+        }
+        body.mini .video-wrapper:hover .pip-drag { opacity: 1; }
+        body.mini .top-bar, body.mini #splashScreen, body.mini .volume-slider { display: none !important; }
+        body.mini .controls > :not(#playPauseBtn):not(#progressContainer):not(#volumeContainer):not(#pipBtn) { display: none !important; }
+        body.mini .controls { padding: 18px 6px 4px; gap: 2px; }
+        /* the mini window is narrower than 600px: the phone layout below would hide these two */
+        body.mini #pipBtn { display: inline-flex !important; }
+        body.mini .volume-container { display: flex !important; }
+        body.mini button.control-btn { font-size: 18px; min-width: 32px; height: 32px; }
+        body.mini .big-play-btn { width: 52px; height: 52px; font-size: 24px; }
+        body.mini video::cue { font-size: 13px; }
+        body.mini .enhance-cues span { font-size: 13px; }
+        body.mini #secondSubtitle { font-size: 11px !important; }
+        body.mini #skipSegmentBtn { right: 8px; bottom: 48px; padding: 5px 10px; font-size: 12px; }
 
         /* Playlist */
         #playlistMenu { width: 360px; top: 48px; bottom: auto; right: 0; }
@@ -366,6 +389,8 @@
 <body>
 
 <div class="video-wrapper" id="videoWrapper">
+    <!-- Mini oynatıcıda pencereyi taşıma tutamacı -->
+    <div class="pip-drag" aria-hidden="true"></div>
     <div class="top-bar">
         <span id="videoTitle">Video Yükleniyor...</span>
         <div class="top-actions">
