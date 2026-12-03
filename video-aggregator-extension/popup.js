@@ -14,9 +14,10 @@ findBtn.addEventListener('click', async () => {
   statusDiv.hidden = true;
   try {
     const tab = await activeTab;
-    const r = tab ? await findVideo(tab) : { error: 'Aktif sekme bulunamadı.' };
-    if (r.error) { statusDiv.textContent = r.error; statusDiv.hidden = false; return; }
-    await open(tab, r.url, r.type, r.sub);
+    if (!tab) { statusDiv.textContent = 'Aktif sekme bulunamadı.'; statusDiv.hidden = false; return; }
+    const r = await chrome.runtime.sendMessage({ action: 'openFromTab', tabId: tab.id });
+    if (r && r.error) { statusDiv.textContent = r.error; statusDiv.hidden = false; return; }
+    window.close();
   } finally {
     findBtn.disabled = false;
   }

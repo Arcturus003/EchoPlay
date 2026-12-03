@@ -40,18 +40,30 @@ const TabManager = {
     }).catch(err => console.log('[TabManager] addVideoUrl hatası:', err));
   },
 
-  // One rule per (site, video host) pair, numbered in order: a number derived from the site name could
-  // be shared by two sites, and one number per site let a second CDN host replace the first one's rule.
+  // One rule per video host domain, capped at 100 rules: avoids two conflicting priority-2 rules on shared CDNs
+  // and keeps long browser sessions from growing dynamic rules without bound.
   // Rules outlive the site's tab on purpose: the player tab keeps streaming after it is closed.
   setRefererRule(initiator, domain) {
     this.queue = this.queue.then(async () => {
-      const key = initiator + ' ' + domain;
       const s = await chrome.storage.session.get(['refererRules', 'nextRuleId']);
       const refererRules = s.refererRules || {};
-      let id = refererRules[key], nextRuleId = s.nextRuleId || 1000;
-      if (!id) { id = refererRules[key] = nextRuleId++; }
+      let id = refererRules[domain], nextRuleId = s.nextRuleId || 1000;
+      const removeRuleIds = [];
+      if (id) {
+        delete refererRules[domain];   // move to newest position for LRU cap
+        removeRuleIds.push(id);
+      } else {
+        id = nextRuleId++;
+        const keys = Object.keys(refererRules);
+        if (keys.length >= 100) {
+          const oldest = keys[0];
+          removeRuleIds.push(refererRules[oldest]);
+          delete refererRules[oldest];
+        }
+      }
+      refererRules[domain] = id;
       await chrome.declarativeNetRequest.updateDynamicRules({
-        removeRuleIds: [id],
+        removeRuleIds,
         addRules: [{
           id,
           priority: 2,
@@ -130,6 +142,21 @@ async function openFromTab(tab) {
 
 // Alt+Shift+V
 chrome.commands.onCommand.addListener((command, tab) => { if (command === 'open-player' && tab) openFromTab(tab); });
+
+// Popup delegates findVideo/openPlayer here so slow YouTube yt-dlp runs survive if the popup closes
+chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+  if (msg && msg.action === 'openFromTab' && msg.tabId) {
+    (async () => {
+      const tab = await chrome.tabs.get(msg.tabId).catch(() => null);
+      if (!tab) return sendResponse({ error: 'Aktif sekme bulunamadı.' });
+      const r = await findVideo(tab);
+      if (r.error) return sendResponse({ error: r.error });
+      await openPlayer(tab, r.url, r.type, r.sub);
+      sendResponse({ ok: true });
+    })();
+    return true;
+  }
+});
 
 // Right click: a video, a link to a video file, or anywhere on the page
 const MEDIA_LINK = ['*://*/*.mp4*', '*://*/*.m3u8*', '*://*/*.webm*', '*://*/*.mkv*', '*://*/*.mov*'];

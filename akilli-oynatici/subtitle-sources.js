@@ -169,6 +169,7 @@ function audioLead(filePath) {
 const maskCache = new Map();
 function speechMask(filePath) {
     if (maskCache.has(filePath)) return maskCache.get(filePath);
+    if (maskCache.size >= 50) maskCache.delete(maskCache.keys().next().value);
     const p = new Promise((resolve) => {
         const dir = modelDir();
         const filter = (dir ? 'aresample=48000,arnndn=m=sh.rnnn,' : '') + 'highpass=f=300,lowpass=f=3400';
@@ -204,6 +205,7 @@ function speechMask(filePath) {
         });
     });
     maskCache.set(filePath, p);
+    p.then(v => { if (!v) maskCache.delete(filePath); });
     return p;
 }
 

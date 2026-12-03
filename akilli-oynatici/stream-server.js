@@ -153,7 +153,8 @@ const startsCache = new Map();
 function streamStarts(filePath, audioIndex) {
     const key = filePath + '|' + audioIndex;
     if (!startsCache.has(key)) {
-        startsCache.set(key, new Promise((resolve) => {
+        if (startsCache.size >= 100) startsCache.delete(startsCache.keys().next().value);
+        const p = new Promise((resolve) => {
             execFile(getBinaryPath('ffprobe'), ['-v', 'error', '-show_entries', 'stream=codec_type,start_time:format=start_time', '-of', 'json', filePath],
                 { timeout: 15000 }, (err, stdout) => {
                     try {
@@ -163,9 +164,13 @@ function streamStarts(filePath, audioIndex) {
                         const base = parseFloat(d.format && d.format.start_time) || 0;
                         const rel = (s) => (s && isFinite(parseFloat(s.start_time)) ? parseFloat(s.start_time) - base : 0);
                         resolve({ base, video: rel(v), audio: rel(a) });
-                    } catch (e) { resolve({ base: 0, video: 0, audio: 0 }); }
+                    } catch (e) {
+                        startsCache.delete(key);
+                        resolve({ base: 0, video: 0, audio: 0 });
+                    }
                 });
-        }));
+        });
+        startsCache.set(key, p);
     }
     return startsCache.get(key);
 }
@@ -236,7 +241,7 @@ function startServer() {
                 args.push('-i', filePath);
                 args.push('-dn', '-sn', '-map_chapters', '-1');   // no chapter/data tracks in the MSE stream
                 args.push('-map', '0:v:0?');   // ? : audio-only files (.mka, .ac3) have no picture
-                args.push('-map', `0:a:${audioIndex}`);
+                args.push('-map', `0:a:${audioIndex}?`);   // ? : video-only files have no audio track
                 if (Math.abs(audioShift) >= 0.005) {
                     args.push('-af', audioShift > 0
                         ? `adelay=${Math.round(audioShift * 1000)}:all=1`
@@ -259,24 +264,35 @@ function startServer() {
                     'pipe:1'
                 );
 
-                res.writeHead(200, {
+                const headers = {
                     'Content-Type': 'video/mp4',
                     'Access-Control-Allow-Origin': '*',
                     'Access-Control-Expose-Headers': 'X-Media-Start',
                     'X-Media-Start': mediaStart.toFixed(3),
                     'Cache-Control': 'no-cache, no-store',
                     'Connection': 'keep-alive'
-                });
+                };
 
                 const ffmpegProc = spawn(getBinaryPath('ffmpeg'), args);
                 activeFfmpegProcesses.add(ffmpegProc);
 
-                ffmpegProc.stdout.pipe(res);
+                let started = false;
+                ffmpegProc.stdout.once('data', (firstChunk) => {
+                    if (res.destroyed) return;
+                    started = true;
+                    res.writeHead(200, headers);
+                    res.write(firstChunk);
+                    ffmpegProc.stdout.pipe(res);
+                });
 
                 ffmpegProc.stderr.on('data', () => {}); // Stderr buffer dolmasını engelle
 
                 const cleanup = () => {
                     activeFfmpegProcesses.delete(ffmpegProc);
+                    if (!started && !res.headersSent && !res.destroyed) {
+                        res.writeHead(500);
+                        res.end('Transmux failed');
+                    }
                     try {
                         if (ffmpegProc.stdout && !ffmpegProc.stdout.destroyed) {
                             ffmpegProc.stdout.destroy();

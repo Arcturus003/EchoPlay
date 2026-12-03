@@ -83,16 +83,17 @@ test('frame-blocking headers are removed only for frames the player opens', asyn
     assert.ok(inPlayer.includes('DENY PAGE'), 'the player could not frame it: ' + JSON.stringify(inPlayer));
 });
 
-test('each site and video host gets its own Referer rule, kept after the site tab closes', async () => {
-    // Two video hosts (different root domains) used by one page, like a site with two CDNs
+test('each video host gets its own Referer rule, shared CDNs update cleanly, kept after tab closes', async () => {
+    // Two video hosts (different root domains) used by one page, plus a second site reusing cdn-one.test
     await bg.ev(`TabManager.setRefererRule('https://site.example', 'cdn-one.test'); TabManager.setRefererRule('https://site.example', 'cdn-two.test');
         TabManager.setRefererRule('https://other.example', 'cdn-one.test'); await TabManager.queue`);
     const rules = await bg.ev(`(await chrome.declarativeNetRequest.getDynamicRules()).map(r => [r.id, r.condition.requestDomains[0], r.action.requestHeaders[0].value])`);
-    assert.strictEqual(rules.length, 3, JSON.stringify(rules));
-    assert.strictEqual(new Set(rules.map(r => r[0])).size, 3, JSON.stringify(rules));
+    assert.strictEqual(rules.length, 2, JSON.stringify(rules));
+    assert.strictEqual(new Set(rules.map(r => r[0])).size, 2, JSON.stringify(rules));
+    assert.strictEqual(rules.find(r => r[1] === 'cdn-one.test')[2], 'https://other.example/', JSON.stringify(rules));
     // The player tab keeps streaming after the site's tab is gone: its rules must stay
     await bg.ev(`TabManager.clearTab(1); await TabManager.queue`);
-    assert.strictEqual(await bg.ev(`(await chrome.declarativeNetRequest.getDynamicRules()).length`), 3);
+    assert.strictEqual(await bg.ev(`(await chrome.declarativeNetRequest.getDynamicRules()).length`), 2);
     // ...and a browser start begins with none (their numbering does not survive it)
     await bg.ev(`await clearRefererRules()`);
     assert.strictEqual(await bg.ev(`(await chrome.declarativeNetRequest.getDynamicRules()).length`), 0);
