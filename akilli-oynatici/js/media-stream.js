@@ -154,8 +154,12 @@
                 await waitIdle(sb);
                 if (gen !== state.generation) return;   // a newer seek owns the buffer now
                 // Anything appended while this request was in flight may have left a half-parsed
-                // segment, and timestampOffset can't be set mid-segment: reset the parser first
+                // segment or a broken GOP from rapid seeks: reset parser and drop stale ranges first
                 try { sb.abort(); } catch (e) {}
+                if (sb.buffered.length) {
+                    try { sb.remove(0, Infinity); await waitIdle(sb); } catch (e) {}
+                }
+                if (gen !== state.generation) return;
                 sb.timestampOffset = isFinite(mediaStart) ? mediaStart : start;
                 const reader = res.body.getReader();
                 for (;;) {
@@ -224,7 +228,13 @@
                 const t = videoElement.currentTime;
                 await waitIdle(state.sb);
                 try { state.sb.abort(); } catch (e) {}
-                if (state.sb.buffered.length) { state.sb.remove(t, Infinity); await waitIdle(state.sb); }
+                if (state.sb.buffered.length) { state.sb.remove(0, Infinity); await waitIdle(state.sb); }
+                feed(t);
+            },
+            // Flush a frozen/corrupted video GOP and restart cleanly from `atTime`
+            async recover(atTime) {
+                if (!state.sb) return;
+                const t = isFinite(atTime) ? atTime : videoElement.currentTime;
                 feed(t);
             }
         };

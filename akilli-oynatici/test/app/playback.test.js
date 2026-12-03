@@ -107,3 +107,16 @@ test('30 Mbps file keeps playing past the browser buffer limit', async () => {
     const s = await withApp(hi, `v.playbackRate = 4; await W(18000); return ${STATE}`);
     assert.ok(s.t > 55 && !s.err, JSON.stringify(s));   // the old code stopped at ~42 s
 });
+
+test('converted stream: rapid seeks and pauses do not freeze video frames', async () => {
+    const s = await withApp(media('03_ToS klip - H264 + AC3 5.1 + 3 gomulu altyazi.mkv'), `
+        for (const t of [45, 10, 60, 20, 50, 15]) {
+            v.currentTime = t; v.pause(); await W(180); v.play().catch(() => {}); await W(220);
+        }
+        await W(1500);
+        const f0 = v.getVideoPlaybackQuality().totalVideoFrames, t0 = v.currentTime;
+        await W(2000);
+        const f1 = v.getVideoPlaybackQuality().totalVideoFrames, t1 = v.currentTime;
+        return { f0, f1, t0, t1, err: v.error && v.error.message };`);
+    assert.ok(!s.err && s.t1 > s.t0 + 1 && s.f1 > s.f0 + 10, JSON.stringify(s));
+});

@@ -161,6 +161,13 @@
         }
         // Right above the video: the ASS renderer, second subtitle and controls stay on top
         video.after(canvas, cueBox);
+        state.onContextLost = (e) => {
+            e.preventDefault();
+            const fail = state && state.onFail;
+            stop();
+            fail && fail(new Error('WebGL context lost'));
+        };
+        canvas.addEventListener('webglcontextlost', state.onContextLost);
         state.onResize = () => { try { draw(); } catch (e) {} };
         window.addEventListener('resize', state.onResize);
         // Frames stop while paused, but the subtitle can still change (turned off, another file loaded)
@@ -173,6 +180,7 @@
         if (!state) return;
         const { video, canvas, cueBox, owned, handle, onResize, cueTimer } = state;
         clearInterval(cueTimer);
+        if (state.onContextLost) canvas.removeEventListener('webglcontextlost', state.onContextLost);
         if (video.cancelVideoFrameCallback) video.cancelVideoFrameCallback(handle); else cancelAnimationFrame(handle);
         window.removeEventListener('resize', onResize);
         for (const t of owned) if (t.mode === 'hidden' && (subsOn())) t.mode = 'showing';

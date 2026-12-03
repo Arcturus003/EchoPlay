@@ -864,6 +864,47 @@
         }
     });
 
+    // Video freeze watchdog: if currentTime (audio/subtitles) keeps advancing while decoded video frames
+    // stay stuck for >= 1.8 s after rapid seeks/pauses, flush the decoder/MSE buffer automatically.
+    let freezeSnap = null, lastFreezeRecoverAt = 0, directFreezeCount = 0;
+    const resetFreezeWatch = (clearCount) => {
+        freezeSnap = null;
+        if (clearCount) directFreezeCount = 0;
+    };
+    for (const ev of ['pause', 'seeking', 'seeked', 'emptied', 'loadedmetadata']) video.addEventListener(ev, () => resetFreezeWatch(false));
+    setInterval(() => {
+        if (video.paused || video.ended || video.readyState < 2 || !video.videoWidth || isDraggingProgress || isScanningAudio) {
+            freezeSnap = null;
+            return;
+        }
+        const q = video.getVideoPlaybackQuality && video.getVideoPlaybackQuality();
+        if (!q || typeof q.totalVideoFrames !== 'number') return;
+        const t = video.currentTime, frames = q.totalVideoFrames;
+        if (!freezeSnap || frames > freezeSnap.frames || t < freezeSnap.t) {
+            freezeSnap = { t, frames };
+            return;
+        }
+        if (t - freezeSnap.t < 1.8 || Date.now() - lastFreezeRecoverAt < 4000) return;
+        lastFreezeRecoverAt = Date.now();
+        freezeSnap = null;
+        console.warn('[EchoPlay] Görüntü donması algılandı, çözücü yenileniyor:', t.toFixed(2));
+        if (activeTransmux && typeof activeTransmux.recover === 'function') {
+            activeTransmux.recover(t);
+        } else if (currentLocalVideoPath && currentMediaTracks && currentMediaTracks.duration > 0) {
+            directFreezeCount++;
+            if (directFreezeCount >= 2 && window.electronAPI && typeof window.electronAPI.getTransmuxStreamUrl === 'function') {
+                const metaCopy = { ...currentMediaTracks, needsVideoTranscode: true };
+                startTransmux(currentLocalVideoPath, metaCopy, activeAudioTrackIndex);
+                video.addEventListener('loadedmetadata', () => { video.currentTime = t; video.play().catch(() => {}); }, { once: true });
+            } else {
+                video.load();
+                video.addEventListener('loadedmetadata', () => { video.currentTime = t; video.play().catch(() => {}); }, { once: true });
+            }
+        } else {
+            video.currentTime = Math.max(0, t - 0.05);
+        }
+    }, 700);
+
     let codecCheckTimer = null;
     video.addEventListener('loadedmetadata', () => {
         if (codecCheckTimer) clearTimeout(codecCheckTimer);
@@ -1527,6 +1568,7 @@
 
     async function openLocalFile(url, filePath) {
         activeTransmux = null;
+        resetFreezeWatch(true);
         // Now, not after the probe: a file ffprobe can't read must not keep the previous file's path
         currentLocalVideoPath = filePath;
         const meta = await window.electronAPI.probeMedia(filePath).catch(e => { console.warn('[EchoPlay] Probe hatası:', e); return null; });
