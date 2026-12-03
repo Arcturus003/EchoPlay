@@ -445,14 +445,57 @@
     const skipBtn = document.createElement('button');
     skipBtn.id = 'skipSegmentBtn';
     skipBtn.style.display = 'none';
+    skipBtn.innerHTML = '<i class="ph-bold ph-skip-forward"></i><span class="skip-label"></span>'
+        + '<span class="skip-ring" title="Atlamak için → tuşuna basılı tut">'
+        + '<svg viewBox="0 0 24 24"><circle class="skip-ring-bg" cx="12" cy="12" r="9.5"/>'
+        + '<circle class="skip-ring-fg" cx="12" cy="12" r="9.5"/></svg>'
+        + '<span class="skip-ring-key">→</span></span>';
     videoWrapper.appendChild(skipBtn);
+    const skipLabelEl = skipBtn.querySelector('.skip-label');
+    const skipRingFg = skipBtn.querySelector('.skip-ring-fg');
+    const RING_CIRC = 2 * Math.PI * 9.5;
+    const HOLD_DELAY = 140, HOLD_FILL_MS = 650;
+    let ringProgress = 0, ringRaf = 0, rightDownAt = 0, rightHolding = false, rightTriggered = false;
+    function setRing(p) {
+        ringProgress = Math.max(0, Math.min(1, p));
+        skipRingFg.style.strokeDashoffset = (RING_CIRC * (1 - ringProgress)).toFixed(2);
+    }
+    function stopRingAnim() { if (ringRaf) { cancelAnimationFrame(ringRaf); ringRaf = 0; } }
+    function resetSkipHold(keepTriggered = false) {
+        stopRingAnim();
+        rightHolding = false;
+        if (!keepTriggered) rightTriggered = false;
+        setRing(0);
+    }
+    function drainSkipRing() {
+        stopRingAnim();
+        if (ringProgress <= 0) return;
+        let last = performance.now();
+        const step = (now) => {
+            const dt = now - last; last = now;
+            setRing(ringProgress - dt / 240);
+            if (ringProgress > 0) ringRaf = requestAnimationFrame(step);
+            else ringRaf = 0;
+        };
+        ringRaf = requestAnimationFrame(step);
+    }
     const SKIP_LABEL = { op: 'Opening\'i Atla', ed: 'Ending\'i Atla', recap: 'Özeti Atla', preview: 'Fragmanı Atla' };
-    let activeSegment = null;
+    let activeSegment = null, lastSkipSeg = null;
+    window.hasActiveSkipSegment = () => !!(activeSegment || rightHolding || rightTriggered);
     // Auto skip jumps each segment once: seeking back into it afterwards plays it. Remembered as file +
     // time range, because the list is fetched again for the same file and its times can shift a little.
     const autoSkipped = [];
     const wasSkipped = (s) => autoSkipped.some(k => k.file === mediaKey() && s.start < k.end && k.start < s.end);
-    skipBtn.addEventListener('click', (e) => { e.stopPropagation(); if (activeSegment) { video.currentTime = activeSegment.end; skipBtn.style.display = 'none'; } });
+    skipBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (activeSegment) {
+            video.currentTime = activeSegment.end;
+            activeSegment = null;
+            lastSkipSeg = null;
+            skipBtn.style.display = 'none';
+            resetSkipHold(rightTriggered);
+        }
+    });
     video.addEventListener('timeupdate', () => {
         const t = video.currentTime;
         activeSegment = skipSegments.find(s => t >= s.start && t < s.end - 1) || null;
@@ -462,11 +505,17 @@
             fb(`<i class="ph-bold ph-skip-forward"></i> ${{ op: 'Opening', ed: 'Ending', recap: 'Özet', preview: 'Fragman' }[activeSegment.type] || 'Bölüm'} atlandı`);
             activeSegment = null;
         }
-        skipBtn.style.display = activeSegment ? 'block' : 'none';
-        if (activeSegment) skipBtn.innerHTML = `<i class="ph-bold ph-skip-forward"></i> ${SKIP_LABEL[activeSegment.type] || 'Atla'} <span style="opacity:.6;font-size:12px;">(${activeSegment.source})</span>`;
+        skipBtn.style.display = activeSegment ? 'inline-flex' : 'none';
+        if (!activeSegment) {
+            if (lastSkipSeg) { lastSkipSeg = null; resetSkipHold(); }
+        } else if (activeSegment !== lastSkipSeg) {
+            lastSkipSeg = activeSegment;
+            skipLabelEl.innerHTML = `${SKIP_LABEL[activeSegment.type] || 'Atla'} <span style="opacity:.6;font-size:12px;">(${activeSegment.source})</span>`;
+        }
         // A-B loop
         if (abA !== null && abB !== null && t >= abB) video.currentTime = abA;
     });
+    window.addEventListener('blur', () => { if (rightHolding) { rightHolding = false; drainSkipRing(); } });
 
     // ------------------------------------------------------------------ Thumbnails on the seek bar
     let thumbs = null;
@@ -867,7 +916,36 @@
 
     // ------------------------------------------------------------------ Keyboard
     document.addEventListener('keydown', (e) => {
-        if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.ctrlKey || e.altKey || e.metaKey) return;
+        if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+        if (e.ctrlKey && !e.altKey && !e.metaKey && (e.code === 'ArrowRight' || e.code === 'ArrowLeft')) {
+            if (chapters.length) { e.preventDefault(); jumpChapter(e.code === 'ArrowRight' ? 1 : -1); }
+            return;
+        }
+        if (e.ctrlKey || e.altKey || e.metaKey) return;
+        if (e.code === 'ArrowRight' && (activeSegment || rightHolding || rightTriggered)) {
+            e.preventDefault();
+            if (e.repeat || rightHolding || rightTriggered || !activeSegment) return;
+            rightHolding = true;
+            rightTriggered = false;
+            rightDownAt = performance.now();
+            const startP = ringProgress;
+            stopRingAnim();
+            const fill = (now) => {
+                if (!rightHolding || !activeSegment) return;
+                const elapsed = now - rightDownAt;
+                const p = elapsed <= HOLD_DELAY ? startP : startP + (elapsed - HOLD_DELAY) / HOLD_FILL_MS;
+                setRing(p);
+                if (ringProgress >= 1) {
+                    rightTriggered = true;
+                    rightHolding = false;
+                    skipBtn.click();
+                    return;
+                }
+                ringRaf = requestAnimationFrame(fill);
+            };
+            ringRaf = requestAnimationFrame(fill);
+            return;
+        }
         switch (e.code) {
             case 'KeyS': e.preventDefault(); takeScreenshot(); break;
             case 'KeyN': e.preventDefault(); playAdjacentEpisode(e.shiftKey ? -1 : 1); break;
@@ -889,5 +967,14 @@
             case 'Enter': if (activeSegment) { e.preventDefault(); skipBtn.click(); } break;
             case 'Escape': if (autoNextTimer) cancelAutoNext(); break;
         }
+    });
+    document.addEventListener('keyup', (e) => {
+        if (e.code !== 'ArrowRight') return;
+        if (rightTriggered) { rightTriggered = false; return; }
+        if (!rightHolding) return;
+        rightHolding = false;
+        const heldMs = performance.now() - rightDownAt;
+        drainSkipRing();
+        if (heldMs < 220) handleSkipAction('forward');
     });
 })();
