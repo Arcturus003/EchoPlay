@@ -7,12 +7,19 @@ async function open(tab, url, type, sub) {
   window.close();
 }
 
-document.getElementById('findVideoBtn').addEventListener('click', async () => {
+const findBtn = document.getElementById('findVideoBtn');
+findBtn.addEventListener('click', async () => {
+  if (findBtn.disabled) return;
+  findBtn.disabled = true;
   statusDiv.hidden = true;
-  const tab = await activeTab;
-  const r = tab ? await findVideo(tab) : { error: 'Aktif sekme bulunamadı.' };
-  if (r.error) { statusDiv.textContent = r.error; statusDiv.hidden = false; return; }
-  open(tab, r.url, r.type, r.sub);
+  try {
+    const tab = await activeTab;
+    const r = tab ? await findVideo(tab) : { error: 'Aktif sekme bulunamadı.' };
+    if (r.error) { statusDiv.textContent = r.error; statusDiv.hidden = false; return; }
+    await open(tab, r.url, r.type, r.sub);
+  } finally {
+    findBtn.disabled = false;
+  }
 });
 
 const sizeLabel = (b) => (b >= 1e9 ? (b / 1e9).toFixed(1) + ' GB' : b >= 1e6 ? Math.round(b / 1e6) + ' MB' : '');
@@ -31,7 +38,10 @@ const sizeLabel = (b) => (b >= 1e9 ? (b / 1e9).toFixed(1) + ' GB' : b >= 1e6 ? M
     b.title = s.url;
     b.innerHTML = '<span class="tag"></span><span class="name"></span><span class="meta"></span>';
     b.querySelector('.tag').textContent = s.type.toUpperCase();
-    b.querySelector('.name').textContent = decodeURIComponent(u.pathname.split('/').filter(Boolean).pop() || u.hostname);
+    const rawName = u.pathname.split('/').filter(Boolean).pop() || u.hostname;
+    let safeName = rawName;
+    try { safeName = decodeURIComponent(rawName); } catch {}
+    b.querySelector('.name').textContent = safeName;
     b.querySelector('.meta').textContent = [u.hostname, sizeLabel(s.size || 0)].filter(Boolean).join(' · ');
     b.addEventListener('click', () => open(tab, s.url, s.type));
     list.appendChild(b);

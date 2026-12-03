@@ -97,10 +97,13 @@
         return sum / vadBuffer.length;
     }
 
+    let vadRafId = 0;
+
     function monitorVAD(videoElement, indicatorElement, isDialogSkipMode) {
-        if (!isDialogSkipMode || !audioAnalyser || videoElement.paused) {
+        vadRafId = 0;
+        if (!isVadMonitoring || !isDialogSkipMode || !audioAnalyser || videoElement.paused) {
             isVadMonitoring = false;
-            if (indicatorElement) indicatorElement.style.display = isDialogSkipMode ? 'block' : 'none';
+            if (indicatorElement) indicatorElement.style.display = (isVadMonitoring && isDialogSkipMode) ? 'block' : 'none';
             return;
         }
         const energy = getInstantAudioEnergy();
@@ -114,20 +117,21 @@
                 indicatorElement.style.boxShadow = 'none';
             }
         }
-        requestAnimationFrame(() => monitorVAD(videoElement, indicatorElement, isDialogSkipMode));
+        vadRafId = requestAnimationFrame(() => monitorVAD(videoElement, indicatorElement, isDialogSkipMode));
     }
 
     function startVAD(videoElement, indicatorElement, isDialogSkipMode) {
         if (isDialogSkipMode && audioAnalyser && !videoElement.paused && !isVadMonitoring) {
             isVadMonitoring = true;
-            requestAnimationFrame(() => monitorVAD(videoElement, indicatorElement, isDialogSkipMode));
+            vadRafId = requestAnimationFrame(() => monitorVAD(videoElement, indicatorElement, isDialogSkipMode));
         } else if (!isDialogSkipMode && indicatorElement) {
-            indicatorElement.style.display = 'none';
+            stopVAD(indicatorElement);
         }
     }
 
     function stopVAD(indicatorElement) {
         isVadMonitoring = false;
+        if (vadRafId) { cancelAnimationFrame(vadRafId); vadRafId = 0; }
         if (indicatorElement) indicatorElement.style.display = 'none';
     }
 

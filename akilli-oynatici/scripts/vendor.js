@@ -28,7 +28,7 @@ console.log('vendor/ updated');
 if (process.argv.includes('--web')) {
     const web = path.join(root, 'web-build');
     fs.rmSync(web, { recursive: true, force: true });
-    for (const item of ['index.html', 'js', 'vendor']) fs.cpSync(path.join(root, item), path.join(web, item), { recursive: true });
+    for (const item of ['index.html', 'icon.png', 'js', 'vendor']) fs.cpSync(path.join(root, item), path.join(web, item), { recursive: true });
     console.log('web-build/ updated');
 }
 

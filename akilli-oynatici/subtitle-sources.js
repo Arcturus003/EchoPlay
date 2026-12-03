@@ -130,10 +130,10 @@ function toVtt(text) {
 
 function cueTimes(vtt) {
     const out = [];
-    const re = /(\d{1,2}):(\d{2}):(\d{2})[.,](\d{3})\s*-->\s*(\d{1,2}):(\d{2}):(\d{2})[.,](\d{3})/g;
+    const re = /(?:(\d{1,2}):)?(\d{2}):(\d{2})[.,](\d{3})\s*-->\s*(?:(\d{1,2}):)?(\d{2}):(\d{2})[.,](\d{3})/g;
     let m;
     while ((m = re.exec(vtt))) {
-        const t = (h, mi, s, ms) => (+h) * 3600 + (+mi) * 60 + (+s) + (+ms) / 1000;
+        const t = (h, mi, s, ms) => (+(h || 0)) * 3600 + (+mi) * 60 + (+s) + (+ms) / 1000;
         out.push([t(m[1], m[2], m[3], m[4]), t(m[5], m[6], m[7], m[8])]);
     }
     return out;
@@ -179,23 +179,28 @@ function speechMask(filePath) {
         proc.stdout.on('data', c => chunks.push(c));
         proc.on('error', () => resolve(null));
         proc.on('close', async () => {
-            const buf = Buffer.concat(chunks);
-            const samples = new Int16Array(buf.buffer, buf.byteOffset, Math.floor(buf.length / 2));
-            const w = 8000 * WIN;
-            const energy = [];
-            for (let i = 0; i + w <= samples.length; i += w) {
-                let sum = 0;
-                for (let j = i; j < i + w; j++) sum += samples[j] * samples[j];
-                energy.push(Math.log10(1 + sum / w));
+            try {
+                let buf = Buffer.concat(chunks);
+                if (buf.byteOffset % 2 !== 0) buf = Buffer.from(buf);
+                const samples = new Int16Array(buf.buffer, buf.byteOffset, Math.floor(buf.length / 2));
+                const w = 8000 * WIN;
+                const energy = [];
+                for (let i = 0; i + w <= samples.length; i += w) {
+                    let sum = 0;
+                    for (let j = i; j < i + w; j++) sum += samples[j] * samples[j];
+                    energy.push(Math.log10(1 + sum / w));
+                }
+                if (energy.length < 50) return resolve(null);
+                const sorted = [...energy].sort((a, b) => a - b);
+                const med = sorted[Math.floor(sorted.length * 0.5)], p90 = sorted[Math.floor(sorted.length * 0.9)];
+                const th = med + 0.4 * (p90 - med);
+                const mask = Uint8Array.from(energy, e => (e > th ? 1 : 0));
+                const shift = Math.round((await lead) / WIN);
+                if (shift > 0) { const padded = new Uint8Array(mask.length + shift); padded.set(mask, shift); return resolve(padded); }
+                resolve(shift < 0 ? mask.slice(-shift) : mask);
+            } catch {
+                resolve(null);
             }
-            if (energy.length < 50) return resolve(null);
-            const sorted = [...energy].sort((a, b) => a - b);
-            const med = sorted[Math.floor(sorted.length * 0.5)], p90 = sorted[Math.floor(sorted.length * 0.9)];
-            const th = med + 0.4 * (p90 - med);
-            const mask = Uint8Array.from(energy, e => (e > th ? 1 : 0));
-            const shift = Math.round((await lead) / WIN);
-            if (shift > 0) { const padded = new Uint8Array(mask.length + shift); padded.set(mask, shift); return resolve(padded); }
-            resolve(shift < 0 ? mask.slice(-shift) : mask);
         });
     });
     maskCache.set(filePath, p);
@@ -270,7 +275,7 @@ function cachePath(userDataDir, filePath, meta) {
 async function findSubtitles({ filePath, meta, userDataDir, force = false }) {
     const cacheFile = userDataDir ? cachePath(userDataDir, filePath, meta) : null;
     if (!force && cacheFile && fs.existsSync(cacheFile)) {
-        return { ...JSON.parse(fs.readFileSync(cacheFile, 'utf8')), cached: true };
+        try { return { ...JSON.parse(fs.readFileSync(cacheFile, 'utf8')), cached: true }; } catch {}
     }
 
     const errors = [];

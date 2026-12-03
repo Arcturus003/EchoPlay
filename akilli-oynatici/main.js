@@ -74,6 +74,7 @@ if (!gotTheLock) {
       }
     });
     mainWindow.setMenuBarVisibility(false);
+    mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     
     mainWindow.webContents.on('did-finish-load', () => {
       const filePath = extractVideoPath(process.argv);
@@ -218,6 +219,7 @@ if (!gotTheLock) {
     });
 
     autoUpdater.on('update-available', (info) => {
+      if (!mainWindow || mainWindow.isDestroyed()) return;
       dialog.showMessageBox(mainWindow, {
         type: 'info',
         title: 'Güncelleme var',
@@ -229,13 +231,16 @@ if (!gotTheLock) {
         if (result.response === 0) {
           autoUpdater.downloadUpdate().catch(err => {
             console.error('Error downloading update:', err);
-            dialog.showMessageBox(mainWindow, { type: 'warning', title: 'Güncelleme indirilemedi', message: 'Güncelleme indirilemedi.', detail: String(err && err.message || err).slice(0, 300) });
+            if (mainWindow && !mainWindow.isDestroyed()) {
+              dialog.showMessageBox(mainWindow, { type: 'warning', title: 'Güncelleme indirilemedi', message: 'Güncelleme indirilemedi.', detail: String(err && err.message || err).slice(0, 300) });
+            }
           });
         }
       });
     });
 
     autoUpdater.on('update-downloaded', (info) => {
+      if (!mainWindow || mainWindow.isDestroyed()) return;
       dialog.showMessageBox(mainWindow, {
         type: 'info',
         title: 'Güncelleme hazır',
@@ -250,9 +255,11 @@ if (!gotTheLock) {
       });
     });
 
-    autoUpdater.checkForUpdates().catch(err => {
-      console.error('Error checking for updates:', err);
-    });
+    if (app.isPackaged) {
+      autoUpdater.checkForUpdates().catch(err => {
+        console.error('Error checking for updates:', err);
+      });
+    }
   });
 
   app.on('window-all-closed', function () {

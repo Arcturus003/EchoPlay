@@ -180,10 +180,16 @@
 
     // 'top': cues near the top of the picture, clear of subtitles burned into the video (fansub releases)
     let cuePosition = 'bottom';
+    const origCuePos = new WeakMap();
     function placeCues(track) {
         for (const c of track.cues || []) {
+            if (!origCuePos.has(c)) origCuePos.set(c, { snapToLines: c.snapToLines, line: c.line });
             if (cuePosition === 'top') { c.snapToLines = false; c.line = 4; }
-            else { c.snapToLines = true; c.line = 'auto'; }
+            else {
+                const orig = origCuePos.get(c);
+                c.snapToLines = orig.snapToLines;
+                c.line = orig.line;
+            }
         }
     }
     function setCuePosition(videoElement, pos) {
