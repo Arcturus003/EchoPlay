@@ -324,7 +324,7 @@ test('holding ArrowRight fills the skip ring and skips; Ctrl+Arrow jumps chapter
         const full = off();
         // Partial hold fills, release drains back without skipping
         document.dispatchEvent(new KeyboardEvent('keydown', { code: 'ArrowRight', bubbles: true }));
-        await W(400);
+        await W(900);
         const mid = off();
         document.dispatchEvent(new KeyboardEvent('keyup', { code: 'ArrowRight', bubbles: true }));
         await W(400);
@@ -332,7 +332,7 @@ test('holding ArrowRight fills the skip ring and skips; Ctrl+Arrow jumps chapter
         const stillInOp = v.currentTime < 19;
         // Full hold triggers the skip
         document.dispatchEvent(new KeyboardEvent('keydown', { code: 'ArrowRight', bubbles: true }));
-        await W(1000);
+        await W(3400);
         document.dispatchEvent(new KeyboardEvent('keyup', { code: 'ArrowRight', bubbles: true }));
         await W(300);
         const afterSkip = v.currentTime;
