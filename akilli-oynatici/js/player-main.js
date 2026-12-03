@@ -884,6 +884,8 @@
 
     function startDrag(e) {
         e.stopPropagation();
+        // Only the main button seeks (a right click opened a menu and jumped too), and only once there is a length
+        if (e.button > 0 || !isFinite(video.duration)) return;
         isDraggingProgress = true;
         wasPlayingBeforeDrag = !video.paused;
         video.pause(); 
@@ -907,9 +909,10 @@
     document.addEventListener('mousemove', handleDragMove);
     document.addEventListener('touchmove', handleDragMove, {passive: false});
 
-    function stopDrag() {
+    function stopDrag(e) {
         if (isDraggingProgress) {
             isDraggingProgress = false;
+            if (e && e.type === 'mouseup') updateProgressFromEvent(e);   // where the button was let go, not the last move
             video.currentTime = finalDragPos * video.duration;
             if (wasPlayingBeforeDrag) video.play(); 
             resetIdleTimer();
@@ -1188,7 +1191,10 @@
         pipBtn.title = on ? 'Normal boyuta dön (P / Esc)' : 'Resim İçinde Resim (P)';
         pipBtn.innerHTML = `<i class="ph-bold ph-${on ? 'arrows-out' : 'picture-in-picture'}"></i>`;
     }
-    if (window.electronAPI && window.electronAPI.onPiPChanged) window.electronAPI.onPiPChanged(showPipState);
+    if (window.electronAPI && window.electronAPI.onPiPChanged) {
+        document.body.classList.add('framed');   // desktop: the page draws the title bar
+        window.electronAPI.onPiPChanged(showPipState);
+    }
     async function togglePip() {
         const aspect = video.videoWidth && video.videoHeight ? video.videoWidth / video.videoHeight : 16 / 9;
         if (window.electronAPI && window.electronAPI.setPiP) { await window.electronAPI.setPiP(!pipOn, aspect); return; }
