@@ -13,5 +13,8 @@ video-aggregator-extension/_metadata/
 video-aggregator-extension/player.html
 video-aggregator-extension/js/
 video-aggregator-extension/vendor/
+
+# Written by native-host/install.ps1 (holds this machine's path and extension id)
+video-aggregator-extension/native-host/com.echoplay.youtube.json
 .agents/
 skills-lock.json

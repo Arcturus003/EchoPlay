@@ -38,12 +38,13 @@ const TabManager = {
   },
 
   // One rule per (site, video host) pair, numbered in order: a number derived from the site name could
-  // be shared by two sites, and one number per site let a second CDN host replace the first one's rule
-  setRefererRule(tabId, initiator, domain) {
+  // be shared by two sites, and one number per site let a second CDN host replace the first one's rule.
+  // Rules outlive the site's tab on purpose: the player tab keeps streaming after it is closed.
+  setRefererRule(initiator, domain) {
     this.queue = this.queue.then(async () => {
       const key = initiator + ' ' + domain;
-      const s = await chrome.storage.session.get(['refererRules', 'nextRuleId', 'tabRuleIds']);
-      const refererRules = s.refererRules || {}, tabRules = s.tabRuleIds || {};
+      const s = await chrome.storage.session.get(['refererRules', 'nextRuleId']);
+      const refererRules = s.refererRules || {};
       let id = refererRules[key], nextRuleId = s.nextRuleId || 1000;
       if (!id) { id = refererRules[key] = nextRuleId++; }
       await chrome.declarativeNetRequest.updateDynamicRules({
@@ -61,8 +62,7 @@ const TabManager = {
           condition: { requestDomains: [domain], initiatorDomains: [chrome.runtime.id], resourceTypes: ['xmlhttprequest', 'media'] }
         }]
       });
-      if (tabId !== -1 && !(tabRules[tabId] || []).includes(id)) (tabRules[tabId] = tabRules[tabId] || []).push(id);
-      await chrome.storage.session.set({ refererRules, nextRuleId, tabRuleIds: tabRules });
+      await chrome.storage.session.set({ refererRules, nextRuleId });
     }).catch(err => console.log('[DNR] Referer kuralı hatası:', err));
   },
 
@@ -74,15 +74,6 @@ const TabManager = {
         delete tabVideos[tabId];
         await chrome.storage.session.set({ tabVideoUrls: tabVideos });
         await chrome.action.setBadgeText({ tabId, text: '' }).catch(() => {});   // tab may be gone
-      }
-      const ruleResult = await chrome.storage.session.get(['tabRuleIds', 'refererRules']);
-      const tabRules = ruleResult.tabRuleIds || {}, refererRules = ruleResult.refererRules || {};
-      const rulesToRemove = tabRules[tabId] || [];
-      if (rulesToRemove.length > 0) {
-        await chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds: rulesToRemove });
-        delete tabRules[tabId];
-        for (const k of Object.keys(refererRules)) if (rulesToRemove.includes(refererRules[k])) delete refererRules[k];
-        await chrome.storage.session.set({ tabRuleIds: tabRules, refererRules });
       }
     }).catch(err => console.log('[TabManager] clearTab hatası:', err));
   }
@@ -115,7 +106,7 @@ chrome.webRequest.onHeadersReceived.addListener(
       if (tabId !== -1) TabManager.addVideoUrl(tabId, details.url, videoType, size);
 
       // Hosts that only serve their own site (Referer check): send the site's Referer from the player too
-      TabManager.setRefererRule(tabId, details.initiator || urlObj.origin, rootDomain(urlObj.hostname));
+      TabManager.setRefererRule(details.initiator || urlObj.origin, rootDomain(urlObj.hostname));
     } catch (e) {}
   },
   { urls: ['<all_urls>'], types: ['xmlhttprequest', 'media', 'other'] },
@@ -125,7 +116,7 @@ chrome.webRequest.onHeadersReceived.addListener(
 // Open the tab's video straight away (shortcut, page context menu); flash "!" on the icon if there is none
 async function openFromTab(tab) {
   const r = await findVideo(tab);
-  if (!r.error) return openPlayer(tab, r.url, r.type);
+  if (!r.error) return openPlayer(tab, r.url, r.type, r.sub);
   await chrome.action.setBadgeText({ tabId: tab.id, text: '!' });
   setTimeout(async () => {
     const n = (await capturedStreams(tab.id)).length;
@@ -156,7 +147,17 @@ chrome.contextMenus.onClicked.addListener(onMenu);
 
 chrome.tabs.onRemoved.addListener((tabId) => TabManager.clearTab(tabId));
 
-// A new page in the tab (e.g. next episode): forget the old one's videos and rules
+// Dynamic rules survive a browser restart but their numbering (session storage) doesn't: start clean,
+// or a stale rule would send an old site's Referer to a host another site uses now
+function clearRefererRules() {
+  return chrome.declarativeNetRequest.getDynamicRules()
+    .then(rules => chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds: rules.map(r => r.id) }))
+    .catch(err => console.log('[DNR] eski kurallar silinemedi:', err));
+}
+chrome.runtime.onStartup.addListener(clearRefererRules);
+chrome.runtime.onInstalled.addListener(clearRefererRules);
+
+// A new page in the tab (e.g. next episode): forget the old one's videos (Referer rules stay for the player)
 chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
   if (changeInfo.status === 'loading' || changeInfo.url) TabManager.clearTab(tabId);
 });

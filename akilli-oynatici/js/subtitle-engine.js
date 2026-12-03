@@ -108,6 +108,16 @@
         return "WEBVTT\n\n" + vtt;
     }
 
+    // YouTube captions (timedtext fmt=json3). Its VTT repeats each auto-caption line word by word in
+    // 10 ms cues; json3 has every line once. A line ends when the next begins, so one shows at a time.
+    function youtubeJson3ToVtt(json) {
+        const lines = (json.events || [])
+            .filter(e => e.segs && !e.aAppend)
+            .map(e => ({ start: e.tStartMs / 1000, end: (e.tStartMs + (e.dDurationMs || 0)) / 1000, text: e.segs.map(s => s.utf8 || '').join('').trim().replace(/&/g, '&amp;').replace(/</g, '&lt;') }))
+            .filter(l => l.text);
+        return generateVtt(lines.map((l, i) => ({ startTime: l.start, endTime: Math.min(l.end, lines[i + 1] ? lines[i + 1].start : l.end), text: l.text })));
+    }
+
     function generateVtt(cues) {
         let vtt = "WEBVTT\n\n";
         for (let i = 0; i < cues.length; i++) {
@@ -129,7 +139,8 @@
 
     let activeBlobUrl = null;
 
-    function applyToVideo(cues, videoElement, label = 'Türkçe') {
+    // show = false: load the cues (sync, dialog skip use them) but keep them off screen
+    function applyToVideo(cues, videoElement, label = 'Türkçe', show = true) {
         const cleanVtt = generateVtt(cues);
         const blob = new Blob([cleanVtt], { type: 'text/vtt' });
         
@@ -150,7 +161,7 @@
         newTrack.label = label;
         newTrack.kind = 'subtitles';
         newTrack.srclang = 'tr';
-        newTrack.default = true;
+        newTrack.default = show;
         newTrack.src = activeBlobUrl;
 
         newTrack.onload = () => {
@@ -158,12 +169,26 @@
                 for (let i = 0; i < videoElement.textTracks.length; i++) {
                     videoElement.textTracks[i].mode = 'hidden';
                 }
-                newTrack.track.mode = 'showing';
+                newTrack.track.mode = show ? 'showing' : 'hidden';
+                placeCues(newTrack.track);
             }
         };
 
         videoElement.appendChild(newTrack);
         return activeBlobUrl;
+    }
+
+    // 'top': cues near the top of the picture, clear of subtitles burned into the video (fansub releases)
+    let cuePosition = 'bottom';
+    function placeCues(track) {
+        for (const c of track.cues || []) {
+            if (cuePosition === 'top') { c.snapToLines = false; c.line = 4; }
+            else { c.snapToLines = true; c.line = 'auto'; }
+        }
+    }
+    function setCuePosition(videoElement, pos) {
+        cuePosition = pos;
+        for (const t of videoElement.textTracks) placeCues(t);
     }
 
     function parseMatroskaTracks(buffer) {
@@ -240,9 +265,11 @@
         decodeBuffer,
         parseVttCues,
         srtToVtt,
+        youtubeJson3ToVtt,
         generateVtt,
         adjustSync,
         applyToVideo,
+        setCuePosition,
         parseMatroskaTracks
     };
 

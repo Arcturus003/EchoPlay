@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, screen } = require('electron');
 const { autoUpdater } = require('electron-updater');
 const path = require('path');
 const fs = require('fs');
@@ -12,6 +12,10 @@ app.commandLine.appendSwitch('enable-features', 'PlatformHEVCDecoderSupport');
 app.commandLine.appendSwitch('ignore-gpu-blocklist');
 app.commandLine.appendSwitch('enable-gpu-rasterization');
 app.commandLine.appendSwitch('enable-zero-copy');
+// A player behind another window (Alt+Tab) must not be treated as hidden: Chromium then suspends the
+// paused video, and playing again starts with a stall while the decoder comes back
+app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
+app.commandLine.appendSwitch('disable-background-media-suspend');
 
 // Tekil Çalışma Kilidi (Single Instance Lock)
 const gotTheLock = app.requestSingleInstanceLock();
@@ -56,7 +60,8 @@ if (!gotTheLock) {
         preload: path.join(__dirname, 'preload.js'),
         nodeIntegration: false,
         contextIsolation: true,
-        webSecurity: true
+        webSecurity: true,
+        backgroundThrottling: false   // timers and media keep full speed while the window is in the background
       }
     });
     mainWindow.setMenuBarVisibility(false);
@@ -143,21 +148,43 @@ if (!gotTheLock) {
     return await subtitleSources.scoreSubtitle(filePath, vtt);
   });
 
-  let isMini = false;
-  let oldBounds = null;
-  ipcMain.on('toggle-pip', () => {
-    if (!mainWindow) return;
-    if (isMini) {
-      if (oldBounds) mainWindow.setBounds(oldBounds);
-      mainWindow.setAlwaysOnTop(false);
-      isMini = false;
+  // Mini player: the window itself becomes a small always-on-top player in a screen corner, at the
+  // video's aspect ratio (subtitles, ASS and the enhancement keep working, unlike the video-only native PiP).
+  // Where the user moved/resized it is kept for next time, if that place is still on a screen.
+  let pip = null, lastPipBounds = null;
+  const onScreen = (b) => screen.getAllDisplays().some(({ workArea: a }) =>
+    b.x >= a.x && b.y >= a.y && b.x + b.width <= a.x + a.width && b.y + b.height <= a.y + a.height);
+  function setPip(on, aspect) {
+    if (!mainWindow || on === !!pip) return !!pip;
+    if (on) {
+      if (mainWindow.isFullScreen()) mainWindow.setFullScreen(false);
+      pip = { bounds: mainWindow.getNormalBounds(), maximized: mainWindow.isMaximized() };
+      if (pip.maximized) mainWindow.unmaximize();
+      const ratio = aspect > 0.3 && aspect < 4 ? aspect : 16 / 9;
+      mainWindow.setMinimumSize(240, 135);
+      mainWindow.setMaximizable(false);   // a double click on the drag strip would maximize it
+      mainWindow.setAlwaysOnTop(true, 'floating');
+      mainWindow.setAspectRatio(ratio);
+      if (lastPipBounds && onScreen(lastPipBounds)) mainWindow.setBounds(lastPipBounds);
+      else {
+        mainWindow.setContentSize(480, Math.round(480 / ratio));
+        const area = screen.getDisplayMatching(mainWindow.getBounds()).workArea, [w, h] = mainWindow.getSize();
+        mainWindow.setPosition(area.x + area.width - w - 24, area.y + area.height - h - 24);
+      }
     } else {
-      oldBounds = mainWindow.getBounds();
-      mainWindow.setBounds({ width: 480, height: 270 });
-      mainWindow.setAlwaysOnTop(true);
-      isMini = true;
+      lastPipBounds = mainWindow.getBounds();
+      mainWindow.setAspectRatio(0);
+      mainWindow.setAlwaysOnTop(false);
+      mainWindow.setMaximizable(true);
+      mainWindow.setMinimumSize(0, 0);
+      mainWindow.setBounds(pip.bounds);
+      if (pip.maximized) mainWindow.maximize();
+      pip = null;
     }
-  });
+    mainWindow.webContents.send('pip-changed', !!pip);
+    return !!pip;
+  }
+  ipcMain.handle('set-pip', (_event, on, aspect) => setPip(!!on, Number(aspect)));
 
   app.whenReady().then(async () => {
     await streamServer.startServer();

@@ -15,6 +15,8 @@ before(async () => {
     const vids = path.join(dir, 'videos');
     fs.mkdirSync(vids);
     ffmpeg('-t', '30', '-i', media('01_Tears of Steel (2012) 720p.mov'), '-c', 'copy', '-movflags', '+faststart', path.join(vids, 'clip.mp4'));
+    // Positions are only saved for videos of a minute or more
+    ffmpeg('-t', '90', '-i', media('01_Tears of Steel (2012) 720p.mov'), '-vf', 'scale=-2:240', '-c:v', 'libx264', '-preset', 'ultrafast', '-c:a', 'aac', '-movflags', '+faststart', path.join(vids, 'long.mp4'));
     site = await serve(WEB);
     noCors = await serve(vids);                       // like most video hosts
     withCors = await serve(vids, { cors: true });
@@ -111,6 +113,20 @@ test('folder as a playlist: starts at the first video in name order, next button
         return { first, second, third, last: ${PAGE.feedback}, panel };`);
     assert.deepStrictEqual(r.panel, { shown: true, items: ['bolum 1*', 'bolum 2', 'bolum 10'], count: '1 / 3', picked: true });
     assert.deepStrictEqual({ ...r, panel: undefined }, { first: true, second: true, third: true, last: 'Son videodasın', panel: undefined });
+});
+
+test('choosing the folder again continues at the episode and second left off', async () => {
+    const r = await onPage('', `
+        const blob = await (await fetch('${withCors.url}/long.mp4')).blob();
+        const pick = () => { const dt = new DataTransfer(); ['Dizi 1.mp4', 'Dizi 2.mp4', 'Dizi 3.mp4'].forEach(n => dt.items.add(new File([blob], n, { type: 'video/mp4' })));
+            const fi = document.getElementById('folderInput'); fi.files = dt.files; fi.dispatchEvent(new Event('change')); };
+        const title = () => document.getElementById('videoTitle').textContent;
+        pick(); ${PAGE.waitFor('v.currentTime > 0.5')}
+        document.getElementById('nextEpBtn').click(); ${PAGE.waitFor("/2/.test(title()) && v.currentTime > 0.5")}
+        v.currentTime = 40; await W(1500); v.pause(); await W(500);
+        pick(); ${PAGE.waitFor("v.currentTime > 30", 10000)}
+        return { title: title(), t: Math.round(v.currentTime), list: document.getElementById('playlistCount').textContent };`);
+    assert.ok(/2/.test(r.title) && r.t >= 39 && r.t < 50 && r.list === '2 / 3', JSON.stringify(r));
 });
 
 test('dropping a folder plays it as a playlist, subfolders and other files left out', async () => {
