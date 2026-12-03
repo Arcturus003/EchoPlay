@@ -152,7 +152,7 @@ test('intro skip button appears inside the opening and jumps past it', async () 
     const r = await withApp(media(path.join(SERIES, 'EchoTest S01E02.mp4')), `
         v.currentTime = 40;
         const btn = document.getElementById('skipSegmentBtn');
-        ${PAGE.waitFor("btn.style.display === 'block'", 40000)}
+        ${PAGE.waitFor("btn.style.display !== 'none'", 40000)}
         const label = btn.innerText;
         btn.click();
         await W(1000);
@@ -305,11 +305,50 @@ test('a chapter named "Opening" in the file gets the skip button', async () => {
     ffmpeg('-t', '60', '-i', media(CLIP), '-i', meta, '-map_metadata', '1', '-map_chapters', '1', '-map', '0:v', '-map', '0:a', '-c', 'copy', f);
     const r = await withApp(f, `
         v.currentTime = 7; const btn = document.getElementById('skipSegmentBtn');
-        ${PAGE.waitFor("btn.style.display === 'block'", 10000)}
+        ${PAGE.waitFor("btn.style.display !== 'none'", 10000)}
         const label = btn.innerText; btn.click(); await W(800);
         return { label, t: v.currentTime };`);
     assert.match(r.label, /Opening'i Atla.*Bölüm/s);
     assert.ok(r.t >= 19.5 && r.t < 23, JSON.stringify(r));
+});
+
+test('holding ArrowRight fills the skip ring and skips; Ctrl+Arrow jumps chapters', async () => {
+    const meta = path.join(dir, 'chapters-hold.txt'), f = path.join(dir, 'chaptered-hold.mkv');
+    fs.writeFileSync(meta, ';FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=5000\ntitle=Cold open\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=5000\nEND=20000\ntitle=Opening\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=20000\nEND=60000\ntitle=Part A\n');
+    ffmpeg('-t', '60', '-i', media(CLIP), '-i', meta, '-map_metadata', '1', '-map_chapters', '1', '-map', '0:v', '-map', '0:a', '-c', 'copy', f);
+    const r = await withApp(f, `
+        v.currentTime = 7; const btn = document.getElementById('skipSegmentBtn');
+        ${PAGE.waitFor("btn.style.display !== 'none'", 10000)}
+        const fg = btn.querySelector('.skip-ring-fg');
+        const off = () => parseFloat(fg.style.strokeDashoffset || getComputedStyle(fg).strokeDashoffset);
+        const full = off();
+        // Partial hold fills, release drains back without skipping
+        document.dispatchEvent(new KeyboardEvent('keydown', { code: 'ArrowRight', bubbles: true }));
+        await W(400);
+        const mid = off();
+        document.dispatchEvent(new KeyboardEvent('keyup', { code: 'ArrowRight', bubbles: true }));
+        await W(400);
+        const drained = off();
+        const stillInOp = v.currentTime < 19;
+        // Full hold triggers the skip
+        document.dispatchEvent(new KeyboardEvent('keydown', { code: 'ArrowRight', bubbles: true }));
+        await W(1000);
+        document.dispatchEvent(new KeyboardEvent('keyup', { code: 'ArrowRight', bubbles: true }));
+        await W(300);
+        const afterSkip = v.currentTime;
+        // Ctrl+ArrowLeft goes back to Opening (5s), Ctrl+ArrowRight goes to Part A (20s)
+        document.dispatchEvent(new KeyboardEvent('keydown', { code: 'ArrowLeft', ctrlKey: true, bubbles: true }));
+        await W(400);
+        const afterCtrlLeft = v.currentTime;
+        document.dispatchEvent(new KeyboardEvent('keydown', { code: 'ArrowRight', ctrlKey: true, bubbles: true }));
+        await W(400);
+        const afterCtrlRight = v.currentTime;
+        return { full, mid, drained, stillInOp, afterSkip, afterCtrlLeft, afterCtrlRight };`);
+    assert.ok(r.mid < r.full * 0.85, 'ring should fill while held: ' + JSON.stringify(r));
+    assert.ok(r.drained > r.full * 0.95 && r.stillInOp, 'ring should drain back on release: ' + JSON.stringify(r));
+    assert.ok(r.afterSkip >= 19.5 && r.afterSkip < 24, 'full hold should skip opening: ' + JSON.stringify(r));
+    assert.ok(r.afterCtrlLeft >= 4.5 && r.afterCtrlLeft < 10, 'Ctrl+Left should jump to previous chapter: ' + JSON.stringify(r));
+    assert.ok(r.afterCtrlRight >= 19.5 && r.afterCtrlRight < 24, 'Ctrl+Right should jump to next chapter: ' + JSON.stringify(r));
 });
 
 test('speed and volume are kept for the next video and after a restart', async () => {

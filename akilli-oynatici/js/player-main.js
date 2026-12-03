@@ -1268,10 +1268,13 @@
         if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
         switch (e.code) {
             case 'ArrowRight':
+                if (e.ctrlKey || e.altKey || e.metaKey) return;
+                if (window.hasActiveSkipSegment && window.hasActiveSkipSegment()) return;
                 e.preventDefault(); 
                 handleSkipAction('forward');
                 break;
             case 'ArrowLeft':
+                if (e.ctrlKey || e.altKey || e.metaKey) return;
                 e.preventDefault(); 
                 handleSkipAction('backward');
                 break;

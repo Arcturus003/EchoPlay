@@ -45,7 +45,7 @@ Kaynaktan çalıştırmak için önce oynatıcı dosyalarını üretin (`cd akil
 - `Yön Tuşları`: İleri/Geri sarma (Sol/Sağ) ve Ses seviyesi (Aşağı/Yukarı)
 - `G / H`: Manuel Altyazı Senkronizasyonu (-0.5sn / +0.5sn)
 - `S`: Ekran görüntüsü · `N` / `Shift+N`: Sonraki / önceki bölüm · `L`: A-B döngüsü
-- `J / K`: Ses gecikmesi (-0.1sn / +0.1sn) · `,` / `.`: Kare kare ilerleme · `Enter`: Opening/Ending atla
+- `J / K`: Ses gecikmesi (-0.1sn / +0.1sn) · `,` / `.`: Kare kare ilerleme · `Enter` veya `→` (basılı tut): Opening/Ending atla · `Ctrl + Sol/Sağ Ok`: Bölüm (chapter) atla
 
 ## 🧪 Testler
 ```
