@@ -135,6 +135,7 @@
         const bg = { none: 'transparent', half: 'rgba(0,0,0,0.5)', solid: 'rgba(0,0,0,0.9)' }[settings.subBg] || 'transparent';
         const look = `font-size: ${Math.round(22 * settings.subSize / 100)}px; color: ${settings.subColor}; background: ${bg};`;
         cueStyle.textContent = `::cue { ${look} } .enhance-cues span { ${look} }`;
+        document.documentElement.style.setProperty('--sub-scale', settings.subSize / 100);   // the mini player's size scales with it
         videoWrapper.classList.toggle('subs-hidden', !!settings.subHidden);
         videoWrapper.classList.toggle('subs-top', settings.subPos === 'top');
         SubtitleEngine.setCuePosition(video, settings.subPos);
@@ -175,7 +176,7 @@
     // Desktop keeps this in userData/watch-state.json (survives crashes); web uses localStorage
     let state = { positions: store.get('echoplay:positions', {}), history: store.get('echoplay:history', []) };
     const stateReady = desktop && api.loadState
-        ? api.loadState().then(s => { state = { positions: s.positions || {}, history: s.history || [], subs: s.subs || {} }; }).catch(() => {})
+        ? api.loadState().then(s => { state = { positions: s.positions || {}, history: s.history || [], subs: s.subs || {}, folders: s.folders || [] }; }).catch(() => {})
         : Promise.resolve();
     function persistState() {
         if (desktop && api.saveState) api.saveState(state);
@@ -249,14 +250,41 @@
                         splash.appendChild(box);
         }
         const hist = state.history.filter(h => h.path).slice(0, 6);
-        box.innerHTML = hist.length ? '<div class="history-title">Son izlenenler</div>' : '';
-        hist.forEach(h => {
-            const b = document.createElement('button');
-            b.className = 'history-item';
-            b.innerHTML = `<span>${escapeHtml(h.title)}</span><span>${h.done ? 'İzlendi' : fmt(h.t) + ' / ' + fmt(h.dur)}</span>`;
-            b.onclick = (e) => { e.stopPropagation(); api.openPath(h.path); };
-            box.appendChild(b);
-        });
+        const folders = (state.folders || []).slice(0, 6);
+        box.innerHTML = '';
+        // Folders in one column, videos in the other
+        const column = (title, cls) => {
+            const col = document.createElement('div');
+            col.className = 'history-col ' + cls;
+            col.innerHTML = `<div class="history-title">${title}</div>`;
+            box.appendChild(col);
+            return col;
+        };
+        if (folders.length) {
+            const col = column('Son klasörler', 'folders');
+            folders.forEach(f => {
+                const inDir = state.history.filter(h => h.path && dirOf(h.path) === f.dir);
+                const last = inDir.find(h => h.done || h.t >= 60) || inDir[0];
+                const where = !last ? '' : last.done ? `${escapeHtml(last.title)} izlendi, sıradaki bölüm` : `${escapeHtml(last.title)} · ${fmt(last.t)}`;
+                const b = document.createElement('button');
+                b.className = 'history-item folder';
+                b.title = f.dir;
+                b.innerHTML = `<i class="ph-bold ph-folder-simple"></i><span class="history-text"><span>${escapeHtml(f.dir.split(/[\\/]/).pop())}</span><small>${where}</small></span>`;
+                b.onclick = (e) => { e.stopPropagation(); openFolder(f); };
+                col.appendChild(b);
+            });
+        }
+        if (hist.length) {
+            const col = column('Son izlenenler', 'videos');
+            hist.forEach(h => {
+                const b = document.createElement('button');
+                b.className = 'history-item';
+                b.innerHTML = `<span>${escapeHtml(h.title)}</span><span>${h.done ? 'İzlendi' : fmt(h.t) + ' / ' + fmt(h.dur)}</span>`;
+                b.onclick = (e) => { e.stopPropagation(); api.openPath(h.path); };
+                col.appendChild(b);
+            });
+        }
+        box.classList.toggle('two', folders.length > 0 && hist.length > 0);
     }
     stateReady.then(renderHistory);
 
@@ -281,15 +309,43 @@
             .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
         if (!files.length) { fb('<i class="ph-bold ph-warning"></i> Klasörde video yok'); return; }
         playlist = files;
-        // Continue the folder: the episode watched last in it (its saved position resumes on load),
-        // or the one after it if that was finished; a folder never watched starts at the first
         const keyOf = (f) => (desktop && api.getPathForFile ? api.getPathForFile(f) : '') || detectVideoMetadata(f.name).displayTitle;
         const keys = files.map(keyOf);
-        const last = state.history.find(h => keys.includes(h.key));
-        let i = last ? keys.indexOf(last.key) : 0;
-        if (last && last.done && i < files.length - 1) i++;
+        const i = folderEpisode(keys);
+        if (desktop && /^([a-z]:)?[\\/]/i.test(keys[i])) rememberFolder(keys[i]);   // a real path (web keys are titles)
         loadUserVideo(files[i]);
         fb(`<i class="ph-bold ph-playlist"></i> ${escapeHtml(files[i].name)} · ${i + 1}/${files.length}`);
+    }
+    // Where to continue a folder (keys: its videos in order): the episode watched last in it (its saved
+    // position resumes on load), or the one after it if that was finished; a folder never watched starts
+    // at the first. An episode opened by mistake for a few seconds must not move the folder on: the last
+    // one really watched (a minute in, or finished) wins.
+    function folderEpisode(keys) {
+        const inFolder = state.history.filter(h => keys.includes(h.key));
+        const last = inFolder.find(h => h.done || h.t >= 60) || inFolder[0];
+        let i = last ? keys.indexOf(last.key) : 0;
+        if (last && last.done && i < keys.length - 1) i++;
+        return i;
+    }
+    // Recently chosen folders (desktop), shown next to the recent videos on the start screen
+    const dirOf = (p) => p.replace(/[\\/][^\\/]*$/, '');
+    function rememberFolder(episodePath) {
+        const dir = dirOf(episodePath);
+        state.folders = (state.folders || []).filter(f => f.dir !== dir);
+        state.folders.unshift({ dir, sample: episodePath, ts: Date.now() });
+        state.folders = state.folders.slice(0, 6);
+        persistState();
+    }
+    async function openFolder(f) {
+        // Any file still in the folder lets the main process list it
+        const tries = [f.sample, ...state.history.filter(h => h.path && dirOf(h.path) === f.dir).map(h => h.path)];
+        let items = [];
+        for (const p of tries) { items = await api.listFolder(p).catch(() => []); if (items.length) break; }
+        if (!items.length) { fb('<i class="ph-bold ph-warning"></i> Klasör bulunamadı ya da içinde video yok'); return; }
+        const i = folderEpisode(items);
+        rememberFolder(items[i]);
+        api.openPath(items[i]);
+        fb(`<i class="ph-bold ph-playlist"></i> ${escapeHtml(items[i].split(/[\\/]/).pop())} · ${i + 1}/${items.length}`);
     }
     folderInput.addEventListener('change', () => {
         // Only the folder itself, not its subfolders (desktop's next file doesn't look there either)
@@ -416,26 +472,57 @@
     let thumbs = null;
     const preview = document.createElement('div');
     preview.style.cssText = 'display:none;position:absolute;bottom:22px;transform:translateX(-50%);background:#000;border:1px solid #444;border-radius:6px;overflow:hidden;pointer-events:none;z-index:60;';
-    preview.innerHTML = '<img style="display:block;width:176px;"><div style="text-align:center;font-size:12px;color:#fff;padding:2px 0;"></div>';
+    preview.innerHTML = '<img style="display:block;width:176px;"><video muted preload="auto" style="display:none;width:176px;"></video><div style="text-align:center;font-size:12px;color:#fff;padding:2px 0;"></div>';
     progressContainer.style.position = progressContainer.style.position || 'relative';
     progressContainer.appendChild(preview);
+    const [thumbImg, liveVideo] = preview.children;
+    // A hidden copy of the file seeks to the hovered time: the exact frame, ready as soon as the file opens.
+    // Files Chromium can't play directly (HEVC, the ffmpeg stream) fall back to keyframe thumbnails, which
+    // read the whole file first (half a minute for a long episode) and can be a few seconds off.
+    let liveOk = false, liveWant = null, livePath = null, onLiveFail = null;
+    const liveFailed = () => {
+        if (!livePath) return;   // the src was cleared on purpose
+        liveOk = false; livePath = null;
+        if (onLiveFail) onLiveFail();
+    };
+    // No picture (an undecodable video track next to a playable audio one) counts as a failure too
+    liveVideo.addEventListener('loadeddata', () => { if (liveVideo.videoWidth > 0) liveOk = true; else liveFailed(); });
+    liveVideo.addEventListener('error', liveFailed);
+    liveVideo.addEventListener('seeked', () => { if (liveWant !== null && Math.abs(liveVideo.currentTime - liveWant) > 0.5) liveVideo.currentTime = liveWant; });
+    function setLivePreview(path, onFail) {
+        liveOk = false; liveWant = null; livePath = path || null; onLiveFail = onFail || null;
+        if (path) liveVideo.src = api.toFileUrl(path);
+        else if (liveVideo.hasAttribute('src')) { liveVideo.removeAttribute('src'); liveVideo.load(); }   // frees its decoder
+    }
     progressContainer.addEventListener('mousemove', (e) => {
-        if (!thumbs || !isFinite(video.duration)) return;
+        if ((!thumbs && !liveOk) || !isFinite(video.duration)) return;
         const r = progressContainer.getBoundingClientRect();
         const pos = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
         const t = pos * video.duration;
-        let lo = 0, hi = thumbs.times.length - 1;
-        while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (thumbs.times[mid] <= t) lo = mid; else hi = mid - 1; }
-        preview.firstChild.src = api.toFileUrl(thumbs.dir + '\\' + (lo + 1) + '.jpg');
+        if (liveOk) {
+            liveWant = t;
+            if (!liveVideo.seeking) liveVideo.currentTime = t;   // a seek in progress picks the newest time when done
+        } else {
+            let lo = 0, hi = thumbs.times.length - 1;
+            while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (thumbs.times[mid] <= t) lo = mid; else hi = mid - 1; }
+            if (lo + 1 < thumbs.times.length && thumbs.times[lo + 1] - t < t - thumbs.times[lo]) lo++;   // the nearest keyframe
+            thumbImg.src = api.toFileUrl(thumbs.dir + '\\' + (lo + 1) + '.jpg');
+        }
+        thumbImg.style.display = liveOk ? 'none' : 'block';
+        liveVideo.style.display = liveOk ? 'block' : 'none';
         const ch = chapterAt(t);
         preview.lastChild.textContent = fmt(t) + (ch && ch.title ? ' · ' + ch.title : '');
-        preview.style.left = (pos * r.width) + 'px';
+        // Centered on the pointer, but kept inside the window at both ends of the bar
+        const half = preview.offsetWidth / 2 || 89;
+        const x = Math.min(window.innerWidth - half - 8, Math.max(half + 8, r.left + pos * r.width));
+        preview.style.left = (x - r.left) + 'px';
         preview.style.display = 'block';
     });
     progressContainer.addEventListener('mouseleave', () => { preview.style.display = 'none'; });
 
     function onNewMedia() {
         skipSegments = []; thumbs = null; abA = abB = null;
+        setLivePreview(null);
         if (autoNextTimer) { clearTimeout(autoNextTimer); autoNextTimer = null; }
         setSub2([], '');
         chapters = (desktop && currentLocalVideoPath && currentMediaTracks.chapters) || [];
@@ -452,10 +539,15 @@
             const free = (s || []).filter(g => !fromChapters.some(c => g.start < c.end && c.start < g.end));
             skipSegments = fromChapters.concat(free);
         }).catch(() => {});
-        // Thumbnails read the whole file: start them after the stream and the subtitle check have their turn
-        setTimeout(() => {
-            if (path === currentLocalVideoPath) api.thumbnails(path).then(t => { if (path === currentLocalVideoPath) thumbs = t; }).catch(() => {});
-        }, 10000);
+        // Seek bar preview from the file itself; only if Chromium can't play it, keyframe thumbnails. They read
+        // the whole file: started after the stream and the subtitle check have had their turn.
+        let thumbsStarted = false;
+        const startThumbs = () => setTimeout(() => {
+            if (thumbsStarted || path !== currentLocalVideoPath) return;
+            thumbsStarted = true;
+            api.thumbnails(path).then(t => { if (path === currentLocalVideoPath) thumbs = t; }).catch(() => {});
+        }, 5000);
+        setLivePreview(path, startThumbs);
         if (settings.autoSubs && !api.noAutoSubs) setTimeout(() => autoSubtitle(path), 1500);
         // The audio language picked in an earlier file of the series
         const audio = currentMediaTracks.audioTracks || [];

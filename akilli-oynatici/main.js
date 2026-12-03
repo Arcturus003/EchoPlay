@@ -17,12 +17,18 @@ app.commandLine.appendSwitch('enable-zero-copy');
 app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
 app.commandLine.appendSwitch('disable-background-media-suspend');
 
+// The installer's shortcuts carry this id; a file opened by double click starts without a shortcut, and
+// Windows would then give the process a made-up id: a second taskbar button next to the pinned one, and
+// no EchoPlay name/icon in the media flyout. Same value as build.appId in package.json.
+if (process.platform === 'win32' && app.isPackaged) app.setAppUserModelId('com.vega.echoplay');
+
 // Tekil Çalışma Kilidi (Single Instance Lock)
 const gotTheLock = app.requestSingleInstanceLock();
 if (!gotTheLock) {
   app.quit();
 } else {
   let mainWindow;
+  const TITLE_BAR = { color: '#0f0f13', symbolColor: '#e8e8ee', height: 32 };
 
   function extractVideoPath(args) {
     if (!args || !Array.isArray(args)) return null;
@@ -56,6 +62,9 @@ if (!gotTheLock) {
       title: 'EchoPlay',
       icon: path.join(__dirname, 'icon.png'),
       backgroundColor: '#0f0f13',
+      // The page draws the title bar (#appTitlebar) so the mini player can drop it; Windows keeps its own buttons
+      titleBarStyle: 'hidden',
+      titleBarOverlay: TITLE_BAR,
       webPreferences: {
         preload: path.join(__dirname, 'preload.js'),
         nodeIntegration: false,
@@ -152,6 +161,8 @@ if (!gotTheLock) {
   // video's aspect ratio (subtitles, ASS and the enhancement keep working, unlike the video-only native PiP).
   // Where the user moved/resized it is kept for next time, if that place is still on a screen.
   let pip = null, lastPipBounds = null;
+  // Windows can't remove the overlay buttons at runtime: in the mini player they turn invisible instead
+  const HIDDEN_BAR = { color: '#00000000', symbolColor: '#00000000' };
   const onScreen = (b) => screen.getAllDisplays().some(({ workArea: a }) =>
     b.x >= a.x && b.y >= a.y && b.x + b.width <= a.x + a.width && b.y + b.height <= a.y + a.height);
   function setPip(on, aspect) {
@@ -164,6 +175,7 @@ if (!gotTheLock) {
       mainWindow.setMinimumSize(240, 135);
       mainWindow.setMaximizable(false);   // a double click on the drag strip would maximize it
       mainWindow.setAlwaysOnTop(true, 'floating');
+      mainWindow.setTitleBarOverlay(HIDDEN_BAR);
       mainWindow.setAspectRatio(ratio);
       if (lastPipBounds && onScreen(lastPipBounds)) mainWindow.setBounds(lastPipBounds);
       else {
@@ -175,6 +187,7 @@ if (!gotTheLock) {
       lastPipBounds = mainWindow.getBounds();
       mainWindow.setAspectRatio(0);
       mainWindow.setAlwaysOnTop(false);
+      mainWindow.setTitleBarOverlay(TITLE_BAR);
       mainWindow.setMaximizable(true);
       mainWindow.setMinimumSize(0, 0);
       mainWindow.setBounds(pip.bounds);

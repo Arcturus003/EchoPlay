@@ -293,10 +293,10 @@ test('mini player: P shrinks the window to the video ratio, Esc brings the old s
             next: getComputedStyle(document.getElementById('nextEpBtn')).display, pip: getComputedStyle(document.getElementById('pipBtn')).display };
         document.dispatchEvent(new KeyboardEvent('keydown', { code: 'Escape', bubbles: true })); await W(800);
         return { before, mini, after: [innerWidth, innerHeight], off: !document.body.classList.contains('mini') };`);
-    // CLIP is 1280x534; the window content is 480 wide (±2 for display scaling)
-    assert.ok(r.mini.on && Math.abs(r.mini.w - 480) <= 2 && Math.abs(r.mini.h - 480 / (1280 / 534)) <= 3, JSON.stringify(r));
+    // CLIP is 1280x534; the window content is 480 wide (a few px off: display scaling, frameless window)
+    assert.ok(r.mini.on && Math.abs(r.mini.w - 480) <= 4 && Math.abs(r.mini.h - 480 / (1280 / 534)) <= 3, JSON.stringify(r));
     assert.ok(r.mini.next === 'none' && r.mini.pip !== 'none', JSON.stringify(r));
-    assert.ok(r.off && r.after[0] === r.before[0] && r.after[1] === r.before[1], JSON.stringify(r));
+    assert.ok(r.off && Math.abs(r.after[0] - r.before[0]) <= 1 && Math.abs(r.after[1] - r.before[1]) <= 1, JSON.stringify(r));
 });
 
 test('a chapter named "Opening" in the file gets the skip button', async () => {
@@ -353,4 +353,39 @@ test('skip length from the settings moves the arrow keys and the skip buttons', 
         const after = v.currentTime;
         return { jumped: Math.round(after - 10), label: document.querySelector('#forwardBtn .skip-text').textContent };`);
     assert.deepStrictEqual(r, { jumped: 30, label: '30' });
+});
+
+test('a folder continues at the episode really watched, also from the start screen\'s folder list', async () => {
+    const d = path.join(dir, 'Dizi Klasörü'); fs.mkdirSync(d);
+    const eps = [1, 2, 3].map(n => path.join(d, `Dizi - 0${n}.mkv`));
+    for (const e of eps) fs.copyFileSync(media('02_Sintel (2010) 720p.mkv'), e);
+    const prof = profile('folder-continue');
+    // Choose the folder like the picker does: real files with their paths
+    const chooseFolder = async (app) => {
+        await app.evaluate(`const fi = document.getElementById('folderInput'); fi.removeAttribute('webkitdirectory'); fi.multiple = true; true`);
+        const doc = await app.send('DOM.getDocument', {});
+        const q = await app.send('DOM.querySelector', { nodeId: doc.result.root.nodeId, selector: '#folderInput' });
+        await app.send('DOM.setFileInputFiles', { nodeId: q.result.nodeId, files: eps });
+        await app.evaluate(`document.getElementById('folderInput').dispatchEvent(new Event('change')); true`);
+    };
+    const seen = `const v = document.querySelector('video'); ${PAGE.waitFor('v.currentTime > 1 && currentLocalVideoPath')}`;
+    let app = await helpers.launchApp(null, prof);
+    try {
+        await chooseFolder(app);
+        // Episode 1 watched to 300 s, then episode 2 opened by mistake for a few seconds
+        await app.evaluate(`${seen} v.currentTime = 300; await new Promise(r => setTimeout(r, 1500)); v.pause(); await new Promise(r => setTimeout(r, 500)); true`);
+        await app.evaluate(`window.electronAPI.openPath(${JSON.stringify(eps[1])}); const v = document.querySelector('video');
+            ${PAGE.waitFor(`currentLocalVideoPath === ${JSON.stringify(eps[1])} && v.currentTime > 3`)} v.pause(); await new Promise(r => setTimeout(r, 500)); true`);
+    } finally { await app.close(); }
+    app = await helpers.launchApp(null, prof);
+    try {
+        const list = await app.evaluate(`${PAGE.waitFor("document.querySelector('#historyList .folder')")}
+            const f = document.querySelector('#historyList .folder'); ({ name: f.innerText, two: document.getElementById('historyList').classList.contains('two') })`);
+        assert.match(list.name, /Dizi Klasörü/); assert.ok(list.two, JSON.stringify(list));
+        const fromList = await app.evaluate(`document.querySelector('#historyList .folder').click(); ${seen} await new Promise(r => setTimeout(r, 1000)); ({ path: currentLocalVideoPath, t: v.currentTime })`);
+        assert.ok(fromList.path === eps[0] && fromList.t > 295, JSON.stringify(fromList));
+        await chooseFolder(app);
+        const again = await app.evaluate(`const v = document.querySelector('video'); await new Promise(r => setTimeout(r, 4000)); ({ path: currentLocalVideoPath, t: v.currentTime })`);
+        assert.ok(again.path === eps[0] && again.t > 295, JSON.stringify(again));
+    } finally { await app.close(); }
 });

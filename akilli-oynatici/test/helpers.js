@@ -130,6 +130,7 @@ async function launch(args, profile) {
     for (let i = 0; i < 100 && !(await evaluate(`document.readyState === 'complete' && !!document.querySelector('video')`).catch(() => false)); i++) await wait(100);
     return {
         evaluate,
+        send,   // raw DevTools call, e.g. DOM.setFileInputFiles for a real file chosen in a picker
         // What the window shows, as base64 PNG: native subtitle cues can't be read from the DOM
         async screenshot() { return (await send('Page.captureScreenshot', { format: 'png' })).result.data; },
         async close() {
