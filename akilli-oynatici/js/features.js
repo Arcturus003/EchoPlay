@@ -454,7 +454,7 @@
     const skipLabelEl = skipBtn.querySelector('.skip-label');
     const skipRingFg = skipBtn.querySelector('.skip-ring-fg');
     const RING_CIRC = 2 * Math.PI * 9.5;
-    const HOLD_DELAY = 140, HOLD_FILL_MS = 650;
+    const HOLD_DELAY = 140, HOLD_FILL_MS = 3000;
     let ringProgress = 0, ringRaf = 0, rightDownAt = 0, rightHolding = false, rightTriggered = false;
     function setRing(p) {
         ringProgress = Math.max(0, Math.min(1, p));
