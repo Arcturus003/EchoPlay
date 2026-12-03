@@ -45,10 +45,10 @@ function resolve(pageUrl) {
 }
 
 // Chrome's framing: 4-byte little-endian length, then UTF-8 JSON, on stdin and stdout
-function send(obj) {
+function send(obj, done) {
   const body = Buffer.from(JSON.stringify(obj), 'utf8');
   const head = Buffer.alloc(4); head.writeUInt32LE(body.length, 0);
-  process.stdout.write(Buffer.concat([head, body]));
+  process.stdout.write(Buffer.concat([head, body]), done);
 }
 
 if (require.main === module) {
@@ -61,8 +61,7 @@ if (require.main === module) {
     let msg = {};
     try { msg = JSON.parse(buf.subarray(4, 4 + len).toString('utf8')); } catch (e) {}
     buf = buf.subarray(4 + len);
-    send(await resolve(msg.url));
-    process.exit(0);   // one request per connection (sendNativeMessage)
+    send(await resolve(msg.url), () => process.exit(0));   // one request per connection (sendNativeMessage)
   });
 }
 

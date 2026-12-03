@@ -29,7 +29,10 @@ const TabManager = {
       const list = tabVideos[tabId] = tabVideos[tabId] || [];
       const old = list.find(v => v.url === url);
       if (old) { if (size > (old.size || 0)) old.size = size; else return; }
-      else list.push({ url, type, size });
+      else {
+        list.push({ url, type, size });
+        if (list.length > 50) list.splice(0, list.length - 50);
+      }
       await chrome.storage.session.set({ tabVideoUrls: tabVideos });
       // Show on the toolbar icon that this tab has something to open
       await chrome.action.setBadgeBackgroundColor({ tabId, color: '#d81b60' });
@@ -96,8 +99,8 @@ chrome.webRequest.onHeadersReceived.addListener(
       else {
         const ct = header('content-type').toLowerCase();
         if (ct.includes('mpegurl')) videoType = 'hls';
-        // Skip HLS chunks disguised as images
-        else if ((ct.includes('video/mp4') || ct.includes('video/webm')) && !/\.(gif|jpe?g|png|webp)(?:[?&#]|$)/.test(target)) videoType = 'mp4';
+        // Skip HLS/DASH fMP4 segments and chunks disguised as images
+        else if ((ct.includes('video/mp4') || ct.includes('video/webm')) && !/\.(gif|jpe?g|png|webp|m4s)(?:[?&#]|$)/.test(target)) videoType = 'mp4';
       }
       if (!videoType) return;
 
@@ -106,7 +109,8 @@ chrome.webRequest.onHeadersReceived.addListener(
       if (tabId !== -1) TabManager.addVideoUrl(tabId, details.url, videoType, size);
 
       // Hosts that only serve their own site (Referer check): send the site's Referer from the player too
-      TabManager.setRefererRule(details.initiator || urlObj.origin, rootDomain(urlObj.hostname));
+      const initOrigin = (details.initiator && details.initiator !== 'null') ? details.initiator : urlObj.origin;
+      TabManager.setRefererRule(initOrigin, rootDomain(urlObj.hostname));
     } catch (e) {}
   },
   { urls: ['<all_urls>'], types: ['xmlhttprequest', 'media', 'other'] },
@@ -150,9 +154,12 @@ chrome.tabs.onRemoved.addListener((tabId) => TabManager.clearTab(tabId));
 // Dynamic rules survive a browser restart but their numbering (session storage) doesn't: start clean,
 // or a stale rule would send an old site's Referer to a host another site uses now
 function clearRefererRules() {
-  return chrome.declarativeNetRequest.getDynamicRules()
-    .then(rules => chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds: rules.map(r => r.id) }))
-    .catch(err => console.log('[DNR] eski kurallar silinemedi:', err));
+  TabManager.queue = TabManager.queue.then(async () => {
+    const rules = await chrome.declarativeNetRequest.getDynamicRules();
+    if (rules.length) await chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds: rules.map(r => r.id) });
+    await chrome.storage.session.remove(['refererRules', 'nextRuleId']);
+  }).catch(err => console.log('[DNR] eski kurallar silinemedi:', err));
+  return TabManager.queue;
 }
 chrome.runtime.onStartup.addListener(clearRefererRules);
 chrome.runtime.onInstalled.addListener(clearRefererRules);

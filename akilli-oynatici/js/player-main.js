@@ -65,12 +65,18 @@
 
     // Embed-only hosts can't be played as a raw stream: YouTube opens on its own site, others in an iframe
     // The extension sends streamType=iframe for pages whose video is a blob (MSE) stream
-    const isIframeEmbed = urlParams.get('type') === 'iframe' || urlParams.get('streamType') === 'iframe' || /youtube\.com|youtu\.be|dood|filemoon|vimeo/i.test(videoSrc);
+    let parsedVideoUrl = null;
+    try { if (videoSrc) parsedVideoUrl = new URL(videoSrc); } catch {}
+    const isHttpUrl = !!(parsedVideoUrl && (parsedVideoUrl.protocol === 'http:' || parsedVideoUrl.protocol === 'https:'));
+    const embedHost = isHttpUrl ? parsedVideoUrl.hostname : '';
+    const isYouTubeHost = /(^|\.)(youtube\.com|youtu\.be)$/i.test(embedHost);
+    const isEmbedHost = isYouTubeHost || /(^|\.)(dood[^.]*|filemoon\.[^.]*|vimeo\.com)$/i.test(embedHost);
+    const isIframeEmbed = urlParams.get('type') === 'iframe' || urlParams.get('streamType') === 'iframe' || isEmbedHost;
     if (isIframeEmbed) {
-        if (/youtube\.com|youtu\.be/i.test(videoSrc)) {
+        if (isHttpUrl && isYouTubeHost) {
             const watchUrl = videoSrc.includes('/embed/') ? videoSrc.split('?')[0].replace('/embed/', '/watch?v=') : videoSrc;
             window.location.replace(watchUrl);
-        } else {
+        } else if (isHttpUrl) {
             const iframe = document.createElement('iframe');
             iframe.src = videoSrc;
             iframe.style.cssText = 'width:100%;height:100%;border:none;';
@@ -248,7 +254,7 @@
             showFeedback(`<i class="ph-bold ph-subtitles"></i> Altyazı İndirildi (${parsedDialogues.length} Diyalog)`, window.innerWidth / 2);
         } catch (e) {
             console.log("Otonom altyazı çekme bilgisi:", e);
-            showFeedback(`<i class="ph-bold ph-warning"></i> Bağlantı Hatası: ${e.message}`, window.innerWidth / 2);
+            showFeedback(`<i class="ph-bold ph-warning"></i> Bağlantı Hatası: ${escapeHtml(e.message)}`, window.innerWidth / 2);
         }
     }
     // autoFetchSubtitles() artık sayfa yüklendiğinde değil, menüden seçilince tetiklenecek.
@@ -523,15 +529,14 @@
             const vttText = await window.electronAPI.extractEmbeddedSubtitle(path, sub.subtitleIndex);
             if (path !== currentLocalVideoPath) return;   // another video was opened meanwhile
             if (vttText) {
-                const cues = SubtitleEngine.parseVttCues(vttText);
-                parsedDialogues = cues;
-                SubtitleEngine.applyToVideo(cues, video, sub.title);
-                currentSubtitleMode = 'auto';
+                currentSubUrl = '';
+                subtitleSyncOffset = 0;
+                window.applySubtitle(vttText, sub.title, false);
 
                 document.querySelectorAll('#subtitleTracksList .menu-btn').forEach(b => b.classList.remove('active'));
                 if (btnElement) btnElement.classList.add('active');
 
-                showFeedback(`<i class="ph-bold ph-subtitles"></i> ${escapeHtml(sub.title)} Aktif (${cues.length} Diyalog)`, window.innerWidth / 2);
+                showFeedback(`<i class="ph-bold ph-subtitles"></i> ${escapeHtml(sub.title)} Aktif (${parsedDialogues.length} Diyalog)`, window.innerWidth / 2);
             } else {
                 showFeedback('<i class="ph-bold ph-warning"></i> Gömülü altyazı okunamadı', window.innerWidth / 2);
             }
@@ -584,7 +589,9 @@
         try {
             // Desktop: whole-file audio correlation instead of the first-burst guess
             if (window.electronAPI && typeof window.electronAPI.scoreSubtitle === 'function' && currentLocalVideoPath) {
-                const fit = await window.electronAPI.scoreSubtitle(currentLocalVideoPath, SubtitleEngine.generateVtt(parsedDialogues));
+                const syncPath = currentLocalVideoPath;
+                const fit = await window.electronAPI.scoreSubtitle(syncPath, SubtitleEngine.generateVtt(parsedDialogues));
+                if (syncPath !== currentLocalVideoPath) return;
                 // The file is analysed as stored; the user's audio delay moves what is heard by that much
                 if (fit) fit.offset += window.echoAudioDelay || 0;
                 // Thresholds measured on Tears of Steel / Sintel with their official subtitles:
@@ -814,8 +821,13 @@
     playPauseBtn.addEventListener('click', (e) => { e.stopPropagation(); togglePlay(); resetIdleTimer(); });
     bigPlayBtn.addEventListener('click', (e) => { e.stopPropagation(); togglePlay(); resetIdleTimer(); });
     
+    function anyMenuOpen() {
+        const pl = document.getElementById('playlistMenu');
+        return settingsMenu.classList.contains('show') || fansubMenu.classList.contains('show') || !!(pl && pl.classList.contains('show'));
+    }
+
     video.addEventListener('click', (e) => {
-        if(!settingsMenu.classList.contains('show') && !fansubMenu.classList.contains('show')) {
+        if(!anyMenuOpen()) {
             togglePlay();
         }
         resetIdleTimer();
@@ -1052,7 +1064,7 @@
         clearTimeout(idleTimer);
         if (!video.paused) {
             idleTimer = setTimeout(() => {
-                if(!settingsMenu.classList.contains('show') && !fansubMenu.classList.contains('show') && !isHoveringControls) {
+                if(!anyMenuOpen() && !isHoveringControls) {
                     videoWrapper.classList.add('idle');
                 }
             }, 3000);
@@ -1087,7 +1099,7 @@
         e.preventDefault();
         
         // Eğer menüler açıksa, sadece onları kapat ve işlemi anında bitir
-        if (settingsMenu.classList.contains('show') || fansubMenu.classList.contains('show')) {
+        if (anyMenuOpen()) {
             closeAllMenus();
             lastTapTime = 0;
             return;
@@ -1423,6 +1435,7 @@
         }
     });
 
+    let activeUserVideoUrl = null;
     function loadUserVideo(file) {
         document.getElementById("splashScreen").style.display = "none";
         document.getElementById("bigPlayBtn").style.display = "none";
@@ -1431,7 +1444,9 @@
             ? window.electronAPI.getPathForFile(file)
             : (file.path || '');
 
+        if (activeUserVideoUrl) { URL.revokeObjectURL(activeUserVideoUrl); activeUserVideoUrl = null; }
         const fileUrl = URL.createObjectURL(file);
+        activeUserVideoUrl = fileUrl;
         videoSrc = fileUrl;
         
         const nameLower = (file.name || '').toLowerCase();
@@ -1502,6 +1517,7 @@
         // Now, not after the probe: a file ffprobe can't read must not keep the previous file's path
         currentLocalVideoPath = filePath;
         const meta = await window.electronAPI.probeMedia(filePath).catch(e => { console.warn('[EchoPlay] Probe hatası:', e); return null; });
+        if (currentLocalVideoPath !== filePath) return;
         updateTrackMenus(meta, filePath);   // null meta: no tracks, rather than the previous file's
         if (meta && meta.needsTransmux) {
             startTransmux(filePath, meta, 0);

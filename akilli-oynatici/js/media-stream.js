@@ -97,9 +97,12 @@
 
     function stopTransmux() {
         if (!transmux) return;
+        transmux.generation++;
         transmux.controller && transmux.controller.abort();
+        if (transmux.resume) { transmux.resume(); transmux.resume = null; }
         transmux.video.removeEventListener('seeking', transmux.onSeeking);
         transmux.video.removeEventListener('timeupdate', transmux.onTimeUpdate);
+        if (transmux.objectUrl) { URL.revokeObjectURL(transmux.objectUrl); transmux.objectUrl = null; }
         transmux = null;
     }
 
@@ -129,13 +132,15 @@
         if (window.hlsInstance) { window.hlsInstance.destroy(); window.hlsInstance = null; }
 
         const ms = new MediaSource();
-        const state = { video: videoElement, audioIndex, controller: null, sb: null, resume: null, generation: 0 };
+        const objectUrl = URL.createObjectURL(ms);
+        const state = { video: videoElement, audioIndex, controller: null, sb: null, resume: null, generation: 0, objectUrl };
         transmux = state;
-        videoElement.src = URL.createObjectURL(ms);
+        videoElement.src = objectUrl;
 
         async function feed(start) {
             const gen = ++state.generation;
             if (state.controller) state.controller.abort();
+            if (state.resume) { state.resume(); state.resume = null; }
             state.controller = new AbortController();
             const sb = state.sb;
             await waitIdle(sb);
@@ -143,6 +148,7 @@
             try {
                 const url = await getUrl(start, state.audioIndex);
                 const res = await fetch(url, { signal: state.controller.signal });
+                if (!res.ok) throw new Error('HTTP ' + res.status);
                 // Fragments always start at 0; place them at the source time the server reports
                 const mediaStart = parseFloat(res.headers.get('X-Media-Start'));
                 await waitIdle(sb);
@@ -211,8 +217,13 @@
             // Switch audio track from the current position; already-buffered old audio ahead is dropped
             async setAudioIndex(idx) {
                 state.audioIndex = idx;
+                if (!state.sb) return;
+                state.generation++;
+                if (state.controller) state.controller.abort();
+                if (state.resume) { state.resume(); state.resume = null; }
                 const t = videoElement.currentTime;
                 await waitIdle(state.sb);
+                try { state.sb.abort(); } catch (e) {}
                 if (state.sb.buffered.length) { state.sb.remove(t, Infinity); await waitIdle(state.sb); }
                 feed(t);
             }

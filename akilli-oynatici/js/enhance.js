@@ -124,12 +124,13 @@
         if (on) for (const t of owned) if (t.mode === 'hidden') for (const c of (t.activeCues || [])) lines.push(c.text);
         const html = lines.join('\n').replace(/[&<>]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[ch]))
             .replace(/&lt;(\/?)(i|b|u)&gt;/g, '<$1$2>').replace(/&lt;[^&]*&gt;/g, '');
-        if (cueBox.innerHTML !== html) cueBox.innerHTML = html ? `<span>${html}</span>` : '';
+        const wrapped = html ? `<span>${html}</span>` : '';
+        if (cueBox.innerHTML !== wrapped) cueBox.innerHTML = wrapped;
     }
 
     // level: 0..1 sharpening. onFail(error) runs when the browser refuses to read the video's pixels.
     function start(video, level, onFail) {
-        if (state) { state.sharp = level; return true; }
+        if (state) { state.sharp = level; try { draw(); } catch {} return true; }
         const canvas = document.createElement('canvas');
         canvas.className = 'enhance-canvas';
         canvas.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none;';

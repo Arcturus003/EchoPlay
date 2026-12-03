@@ -522,6 +522,8 @@
 
     function onNewMedia() {
         skipSegments = []; thumbs = null; abA = abB = null;
+        audioDelay = 0; window.echoAudioDelay = 0;
+        if (delayTimer) { clearTimeout(delayTimer); delayTimer = null; }
         setLivePreview(null);
         if (autoNextTimer) { clearTimeout(autoNextTimer); autoNextTimer = null; }
         setSub2([], '');
@@ -695,23 +697,32 @@
         return cues.sort((a, b) => a.startTime - b.startTime);
     }
 
+    let assLoadGen = 0;
     function destroyAss() {
+        assLoadGen++;
         if (assRenderer) { try { assRenderer.destroy(); } catch (e) {} assRenderer = null; }
     }
 
     window.EchoAss = {
         async load(content, label, fonts = []) {
             destroyAss();
+            const gen = assLoadGen;
             for (const t of video.textTracks) t.mode = 'disabled';
             // Desktop page is file://, where the worker can't fetch(); serve wasm/font over the local server
             const asset = async (name) => (desktop && api.assetUrl ? await api.assetUrl(name) : null) || 'vendor/jassub/' + name;
+            const [wasmUrl, modernWasmUrl, fontUrl] = await Promise.all([
+                asset('jassub-worker.wasm'),
+                asset('jassub-worker-modern.wasm'),
+                asset('default.woff2')
+            ]);
+            if (gen !== assLoadGen) return;
             assRenderer = new JASSUB({
                 video,
                 subContent: content,
                 workerUrl: 'vendor/jassub/jassub-worker.js',
-                wasmUrl: await asset('jassub-worker.wasm'),
-                modernWasmUrl: await asset('jassub-worker-modern.wasm'),
-                availableFonts: { 'liberation sans': await asset('default.woff2') },
+                wasmUrl,
+                modernWasmUrl,
+                availableFonts: { 'liberation sans': fontUrl },
                 fonts
             });
             parsedDialogues = parseAss(content);
@@ -805,8 +816,10 @@
     async function loadSub2Embedded(idx) {
         const s = sub2Embedded().find(x => x.subtitleIndex === idx);
         if (!s) return;
+        const path = currentLocalVideoPath;
         fb(`<i class="ph-bold ph-download-simple"></i> Altyazı ayıklanıyor: ${escapeHtml(s.title)}`);
-        const vtt = await api.extractEmbeddedSubtitle(currentLocalVideoPath, idx).catch(() => null);
+        const vtt = await api.extractEmbeddedSubtitle(path, idx).catch(() => null);
+        if (path !== currentLocalVideoPath) return;
         if (!vtt) { fb('<i class="ph-bold ph-warning"></i> Gömülü altyazı okunamadı'); return; }
         setSub2(SubtitleEngine.parseVttCues(vtt), s.title);
     }

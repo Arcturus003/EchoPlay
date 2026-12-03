@@ -16,13 +16,14 @@ if ($ExtensionId -notmatch '^[a-p]{32}$') { Write-Error 'ExtensionId gerekli (ch
 if (-not (Get-Command node -ErrorAction SilentlyContinue)) { Write-Warning 'node PATH uzerinde yok.' }
 if (-not (Get-Command yt-dlp -ErrorAction SilentlyContinue)) { Write-Warning 'yt-dlp PATH uzerinde yok (pip install yt-dlp).' }
 
-@{
+$json = @{
     name            = $name
     description     = 'EchoPlay YouTube helper (yt-dlp)'
     path            = (Join-Path $PSScriptRoot 'host.bat')
     type            = 'stdio'
     allowed_origins = @("chrome-extension://$ExtensionId/")
-} | ConvertTo-Json | Out-File -Encoding ascii $manifest
+} | ConvertTo-Json
+[System.IO.File]::WriteAllText($manifest, $json, [System.Text.UTF8Encoding]::new($false))
 New-Item $key -Force | Out-Null
 Set-ItemProperty $key -Name '(default)' -Value $manifest
 Write-Output "Kuruldu: $manifest"

@@ -1,10 +1,11 @@
 // Bu fonksiyon sayfa bağlamında çalışır ve sonucu popup'a döner.
 (function() {
   // 1. YouTube'da mıyız? Doğrudan YouTube sayfasındaysak embed linkine çevir.
-  if (window.location.hostname.includes('youtube.com') && window.location.pathname === '/watch') {
+  const host = window.location.hostname;
+  if ((host === 'youtube.com' || host.endsWith('.youtube.com')) && window.location.pathname === '/watch') {
     const urlParams = new URLSearchParams(window.location.search);
     const videoId = urlParams.get('v');
-    if (videoId) {
+    if (videoId && /^[\w-]{11}$/.test(videoId)) {
       return { type: 'iframe', url: 'https://www.youtube.com/embed/' + videoId };
     }
   }
@@ -31,7 +32,7 @@
     const src = iframe.src;
     
     // Geçersiz veya reklam/login iframelerini atla
-    if (!src || src.includes('accounts.youtube.com') || src.includes('doubleclick.net') || src.startsWith('about:blank')) {
+    if (!src || !/^https?:\/\//i.test(src) || src.includes('accounts.youtube.com') || src.includes('doubleclick.net')) {
       continue;
     }
 
