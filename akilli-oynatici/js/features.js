@@ -175,10 +175,14 @@
     // ------------------------------------------------------------------ Resume + history
     // Desktop keeps this in userData/watch-state.json (survives crashes); web uses localStorage
     let state = { positions: store.get('echoplay:positions', {}), history: store.get('echoplay:history', []) };
+    let stateLoaded = !(desktop && api.loadState);
     const stateReady = desktop && api.loadState
-        ? api.loadState().then(s => { state = { positions: s.positions || {}, history: s.history || [], subs: s.subs || {}, folders: s.folders || [] }; }).catch(() => {})
+        ? api.loadState()
+            .then(s => { state = { positions: s.positions || {}, history: s.history || [], subs: s.subs || {}, folders: s.folders || [] }; stateLoaded = true; })
+            .catch(() => { stateLoaded = true; })
         : Promise.resolve();
     function persistState() {
+        if (!stateLoaded) return;
         if (desktop && api.saveState) api.saveState(state);
         else { store.set('echoplay:positions', state.positions); store.set('echoplay:history', state.history); }
     }
@@ -294,10 +298,9 @@
     const VIDEO_EXT = /\.(mp4|mkv|webm|m4v|mov|avi|ts|m2ts)$/i;
     let playlist = [];
     let lastFile = null;
-    const origLoadUserVideo = window.loadUserVideo;
     // A file the user opens is a new start even if it is the one already playing: resume from its saved place
     // (the same-file check in loadedmetadata is for reloads like the ffmpeg fallback or an audio switch)
-    window.loadUserVideo = function (file) { lastFile = file; resumedKey = null; return origLoadUserVideo.apply(this, arguments); };
+    window.echoHooks.onLoadUserVideo = (file) => { lastFile = file; resumedKey = null; };
     if (desktop && api.onOpenExternalFile) api.onOpenExternalFile(() => { resumedKey = null; });
     const folderInput = document.getElementById('folderInput');
     for (const id of ['openFolderBtn', 'splashFolderBtn']) {
@@ -783,34 +786,27 @@
         parse: parseAss
     };
 
-    // Keep ASS in step with the player's own subtitle actions
-    const origApply = window.applySubtitle;
-    window.applySubtitle = function (vttText, label, isSyncAdjustment) {
-        if (assRenderer && isSyncAdjustment) { assRenderer.timeOffset = -subtitleSyncOffset; return; }
+    // Keep ASS in step with the player's own subtitle actions via echoHooks
+    window.echoHooks.onApplySubtitle = (isSyncAdjustment) => {
+        if (assRenderer && isSyncAdjustment) { assRenderer.timeOffset = -subtitleSyncOffset; return true; }
         destroyAss();
-        return origApply.apply(this, arguments);
+        return false;
     };
-    const origReset = window.resetSubtitles;
-    window.resetSubtitles = function () { destroyAss(); return origReset.apply(this, arguments); };
-    const origMode = window.setSubtitleMode;
-    window.setSubtitleMode = function (mode) {
-        if (mode === 'off') destroyAss();
-        return origMode.apply(this, arguments);
-    };
-    const origEmbedded = window.selectEmbeddedSubtitle;
-    window.selectEmbeddedSubtitle = async function (sub, btnElement) {
+    window.echoHooks.onResetSubtitles = () => { destroyAss(); };
+    window.echoHooks.onSubtitleMode = (mode) => { if (mode === 'off') destroyAss(); };
+    window.echoHooks.onSelectEmbeddedSubtitle = async (sub, btnElement) => {
         if (desktop && currentLocalVideoPath && /^(ass|ssa)$/i.test(sub.codec || '')) {
             fb(`<i class="ph-bold ph-download-simple"></i> Altyazı ayıklanıyor: ${escapeHtml(sub.title)}`);
             const path = currentLocalVideoPath;
             const r = await api.extractAss(path, sub.subtitleIndex);
-            if (path !== currentLocalVideoPath) return;   // another video was opened meanwhile
-            if (!r) { fb('<i class="ph-bold ph-warning"></i> Gömülü altyazı okunamadı'); return; }
+            if (path !== currentLocalVideoPath) return true;   // another video was opened meanwhile
+            if (!r) { fb('<i class="ph-bold ph-warning"></i> Gömülü altyazı okunamadı'); return true; }
             await EchoAss.load(r.ass, sub.title, r.fonts.map(f => new Uint8Array(f)));
             document.querySelectorAll('#subtitleTracksList .menu-btn').forEach(b => b.classList.remove('active'));
             if (btnElement) btnElement.classList.add('active');
-            return;
+            return true;
         }
-        return origEmbedded.apply(this, arguments);
+        return false;
     };
 
     // ------------------------------------------------------------------ Chapters (desktop: from ffprobe)

@@ -58,18 +58,23 @@ const thumbJobs = new Map();
 function thumbnails(filePath, cacheRoot) {
     const key = fileKey(filePath);
     if (thumbJobs.has(key)) return thumbJobs.get(key);
+    if (thumbJobs.size >= 100) thumbJobs.delete(thumbJobs.keys().next().value);
     const job = (async () => {
         const dir = path.join(cacheRoot, 'thumbs', key);
         const index = path.join(dir, 'index.json');
-        if (fs.existsSync(index)) return JSON.parse(fs.readFileSync(index, 'utf8'));
+        if (fs.existsSync(index)) {
+            try { return JSON.parse(fs.readFileSync(index, 'utf8')); } catch {}
+        }
         fs.mkdirSync(dir, { recursive: true });
         const r = await run(['-v', 'info', '-skip_frame', 'nokey', '-i', filePath, '-an', '-sn',
             '-vf', 'scale=176:-2,showinfo', '-fps_mode', 'passthrough', '-q:v', '6', path.join(dir, '%d.jpg')],
             { stderr: true, timeoutMs: 300000 });
         const times = [...r.err.matchAll(/pts_time:([\d.]+)/g)].map(m => parseFloat(m[1]));
-        if (!times.length) return null;
+        if (!times.length) { thumbJobs.delete(key); return null; }
         const result = { dir, times };
-        fs.writeFileSync(index, JSON.stringify(result));
+        const tmp = index + '.tmp';
+        fs.writeFileSync(tmp, JSON.stringify(result));
+        fs.renameSync(tmp, index);
         return result;
     })();
     thumbJobs.set(key, job);
@@ -156,24 +161,36 @@ const skipCache = new Map();
 async function skipTimes(filePath, meta, duration) {
     const key = filePath ? fileKey(filePath) : JSON.stringify(meta);
     if (skipCache.has(key)) return skipCache.get(key);
-    let result = await aniSkip(meta && meta.title, meta && meta.episode, duration).catch(() => []);
-    if (!result.length && filePath) result = await introByFingerprint(filePath).catch(() => []);
-    skipCache.set(key, result);
+    let failed = false;
+    let result = await aniSkip(meta && meta.title, meta && meta.episode, duration).catch(() => { failed = true; return []; });
+    if (!result.length && filePath) result = await introByFingerprint(filePath).catch(() => { failed = true; return []; });
+    if (!failed || result.length) {
+        if (skipCache.size >= 100) skipCache.delete(skipCache.keys().next().value);
+        skipCache.set(key, result);
+    }
     return result;
 }
 
 // ---- ASS/SSA extraction with embedded fonts ----------------------------------------
+const fontDumpJobs = new Map();
 async function extractAss(filePath, subtitleIndex) {
     const r = await run(['-v', 'error', '-i', filePath, '-map', `0:s:${subtitleIndex}`, '-c:s', 'copy', '-f', 'ass', 'pipe:1'], { stdout: true });
     if (r.code !== 0 || !r.out.length) return null;
-    const fontDir = path.join(os.tmpdir(), 'echoplay-fonts', fileKey(filePath));
+    const key = fileKey(filePath);
+    const fontDir = path.join(os.tmpdir(), 'echoplay-fonts', key);
     // ".done" marks a finished dump: a folder left by an interrupted one is dumped again
     if (!fs.existsSync(path.join(fontDir, '.done'))) {
-        fs.mkdirSync(fontDir, { recursive: true });
-        // Dumping attachments needs an output; ffmpeg exits non-zero but writes the files
-        const r = await run(['-v', 'error', '-y', '-dump_attachment:t', '', '-i', filePath], { timeoutMs: 60000, cwd: fontDir });
-        // code null: killed at the timeout, so the dump may be partial; try again next time
-        if (r.code !== null) fs.writeFileSync(path.join(fontDir, '.done'), '');
+        if (!fontDumpJobs.has(key)) {
+            const dump = (async () => {
+                fs.mkdirSync(fontDir, { recursive: true });
+                // Dumping attachments needs an output; ffmpeg exits non-zero but writes the files
+                const dr = await run(['-v', 'error', '-y', '-dump_attachment:t', '', '-i', filePath], { timeoutMs: 60000, cwd: fontDir });
+                // code null (timeout) or -1 (spawn error): dump may be partial or didn't run; try again next time
+                if (dr.code !== null && dr.code !== -1) fs.writeFileSync(path.join(fontDir, '.done'), '');
+            })().finally(() => fontDumpJobs.delete(key));
+            fontDumpJobs.set(key, dump);
+        }
+        await fontDumpJobs.get(key);
     }
     const fonts = fs.readdirSync(fontDir).filter(f => /\.(ttf|otf|ttc|woff2?)$/i.test(f)).map(f => path.join(fontDir, f));
     return { ass: r.out.toString('utf8'), fonts };

@@ -150,8 +150,12 @@
         showFeedback(`<i class="ph-bold ph-clock"></i> Senkron: ${sign}${subtitleSyncOffset.toFixed(1)}s`, window.innerWidth / 2);
     }
 
+    // Lifecycle hooks registered by features.js (replaces global function monkey-patching)
+    window.echoHooks = {};
+
     // A new video starts without the last one's subtitle (features.js also stops the ASS renderer here)
     function resetSubtitles() {
+        window.echoHooks.onResetSubtitles && window.echoHooks.onResetSubtitles();
         parsedDialogues = [];
         subtitleSyncOffset = 0;
         currentSubUrl = '';
@@ -163,6 +167,7 @@
     }
 
     function applySubtitle(vttText, label = "Türkçe", isSyncAdjustment = false) {
+        if (window.echoHooks.onApplySubtitle && window.echoHooks.onApplySubtitle(isSyncAdjustment)) return;
         if (!isSyncAdjustment) {
             parsedDialogues = SubtitleEngine.parseVttCues(vttText);
             subtitleSyncOffset = 0;
@@ -321,6 +326,7 @@
     }
 
     function setSubtitleMode(mode, btnElement) {
+        window.echoHooks.onSubtitleMode && window.echoHooks.onSubtitleMode(mode);
         currentSubtitleMode = mode;
         document.getElementById('subtitleTracksList').querySelectorAll('.menu-btn').forEach(b => b.classList.remove('active'));
         if (mode === 'off') document.querySelectorAll('#subtitleCandidatesList .menu-btn').forEach(b => b.classList.remove('active'));
@@ -523,6 +529,7 @@
     }
 
     async function selectEmbeddedSubtitle(sub, btnElement) {
+        if (window.echoHooks.onSelectEmbeddedSubtitle && await window.echoHooks.onSelectEmbeddedSubtitle(sub, btnElement)) return;
         if (window.electronAPI && typeof window.electronAPI.extractEmbeddedSubtitle === 'function' && currentLocalVideoPath) {
             showFeedback(`<i class="ph-bold ph-download-simple"></i> Altyazı ayıklanıyor: ${escapeHtml(sub.title)}`, window.innerWidth / 2);
             const path = currentLocalVideoPath;
@@ -811,7 +818,9 @@
         if (video.paused) {
             video.play().catch(err => {
                 console.error("Video oynatma hatası:", err);
-                alert("Oynatma Hatası: " + err.message);
+                if (err && err.name !== 'AbortError') {
+                    showFeedback(`<i class="ph-bold ph-warning"></i> Oynatma Hatası: ${escapeHtml(err.message)}`, window.innerWidth / 2);
+                }
             });
         } else {
             video.pause();
@@ -1440,6 +1449,7 @@
 
     let activeUserVideoUrl = null;
     function loadUserVideo(file) {
+        window.echoHooks.onLoadUserVideo && window.echoHooks.onLoadUserVideo(file);
         document.getElementById("splashScreen").style.display = "none";
         document.getElementById("bigPlayBtn").style.display = "none";
         
