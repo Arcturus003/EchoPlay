@@ -1,13 +1,16 @@
 // Pure helpers shared by background.js, the popup and the unit test.
 
 // Chooses which stream seen on a tab to open.
-// list: [{ url, type: 'hls' | 'mp4', size }] in the order they were seen.
+// list: [{ url, type: 'hls' | 'mp4', size }] in the order they were seen. Always the best quality on offer.
 function pickStream(list) {
   const newest = [...list].reverse();
   const hls = newest.filter(i => i.type === 'hls');
   // A master playlist lists every quality; a media playlist only one
   const master = hls.find(i => /master|playlist|index/i.test(new URL(i.url).pathname));
-  if (master || hls.length) return master || hls[0];
+  if (master) return master;
+  // Only media playlists: the tallest resolution named in the URL (1080p, 720.m3u8), else the newest
+  const res = (i) => Math.max(0, ...(new URL(i.url).pathname.match(/(?<!d)(2160|1440|1080|720|576|480|360|240)(?!d)/g) || []).map(Number));
+  if (hls.length) return hls.reduce((b, i) => res(i) > res(b) ? i : b);
   // Ads are short: the biggest file is the film
   const mp4 = newest.filter(i => i.type === 'mp4').sort((a, b) => (b.size || 0) - (a.size || 0));
   return mp4[0] || null;
