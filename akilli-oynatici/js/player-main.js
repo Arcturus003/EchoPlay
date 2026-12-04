@@ -1334,6 +1334,22 @@
     let isSpaceHolding = false;
     let spaceHoldTimer = null;
     let originalPlaybackRate = 1.0;
+    let pausedBeforeHold = false;
+    const holdBadge = document.createElement('div');
+    holdBadge.className = 'hold-badge';
+    holdBadge.hidden = true;
+    holdBadge.innerHTML = '2x <i class="ph-fill ph-fast-forward"></i>';
+    videoWrapper.appendChild(holdBadge);
+    // Back to the speed before the hold (1x unless the user picked another)
+    function endSpaceHold() {
+        if (!isSpaceHolding) return;
+        video.playbackRate = originalPlaybackRate;
+        isSpaceHolding = false;
+        holdBadge.hidden = true;
+        if (pausedBeforeHold) video.pause();
+    }
+    // The keyup never comes when the window loses focus mid-hold
+    window.addEventListener('blur', () => { clearTimeout(spaceHoldTimer); spaceHoldTimer = null; endSpaceHold(); });
     let volumeBoost = 1;   // ↑ past 100%
 
     document.addEventListener('keydown', (e) => {
@@ -1393,16 +1409,17 @@
                 break;
             case 'Space':
                 e.preventDefault(); 
-                if (!e.repeat && !isSpaceHolding) {
-                    if (!video.paused) {
-                        // Video oynuyorsa basılı tutmayı algılamak için bekle
-                        spaceHoldTimer = setTimeout(() => {
-                            isSpaceHolding = true;
-                            originalPlaybackRate = video.playbackRate;
-                            video.playbackRate = 2.0;
-                            showFeedback('<i class="ph-bold ph-fast-forward"></i> 2x İleri Sarılıyor...', window.innerWidth / 2);
-                        }, 300);
-                    }
+                // Held past 300 ms: 2x while held (a paused video plays and pauses again on release)
+                if (!e.repeat && !isSpaceHolding && !spaceHoldTimer) {
+                    spaceHoldTimer = setTimeout(() => {
+                        spaceHoldTimer = null;
+                        isSpaceHolding = true;
+                        pausedBeforeHold = video.paused;
+                        originalPlaybackRate = video.playbackRate;
+                        video.playbackRate = 2.0;
+                        if (pausedBeforeHold) video.play().catch(() => {});
+                        holdBadge.hidden = false;
+                    }, 300);
                 }
                 break;
             case 'KeyG':
@@ -1439,11 +1456,9 @@
         if (e.code === 'Space') {
             e.preventDefault();
             clearTimeout(spaceHoldTimer);
+            spaceHoldTimer = null;
             if (isSpaceHolding) {
-                // Basılı tutma bırakıldı, normal hıza dön
-                video.playbackRate = originalPlaybackRate;
-                isSpaceHolding = false;
-                showFeedback('<i class="ph-bold ph-play"></i> Normal Hız', window.innerWidth / 2);
+                endSpaceHold();
             } else {
                 // Hızlı basıp çekilmiş (togglePlay)
                 togglePlay();
@@ -1594,7 +1609,8 @@
             document.getElementById('videoTitle').textContent = currentMeta.displayTitle;
             updateTrackMenus(null, '');
             resetSubtitles();
-            loadMediaSource(data.url, '');
+            // The extension knows HLS by its Content-Type too: many stream URLs don't end in .m3u8
+            loadMediaSource(data.url, '', data.type === 'hls');
             showFeedback('<i class="ph-bold ph-globe"></i> Tarayıcıdan açıldı: ' + escapeHtml(currentMeta.displayTitle), window.innerWidth / 2);
             if (data.ytSub) {
                 try {
@@ -1654,10 +1670,11 @@
     }
 
     // YARDIMCI FONKSİYON: HLS ve Normal Video Ayrımı
-    function loadMediaSource(url, localFilePath = '') {
+    function loadMediaSource(url, localFilePath = '', isHls = false) {
         activeTransmux = null;
         setQualityLevels([]);
         MediaStreamAdapter.load(video, url, localFilePath, {
+            isHls,
             onFeedback: (html) => showFeedback(html, window.innerWidth / 2),
             onManifestParsed: (levels) => onHlsManifest(null, { levels })
         });

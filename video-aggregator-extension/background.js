@@ -22,7 +22,7 @@ chrome.declarativeNetRequest.updateSessionRules({
 const TabManager = {
   queue: Promise.resolve(),
 
-  addVideoUrl(tabId, url, type, size) {
+  addVideoUrl(tabId, url, type, size, referer) {
     this.queue = this.queue.then(async () => {
       const result = await chrome.storage.session.get('tabVideoUrls');
       const tabVideos = result.tabVideoUrls || {};
@@ -30,7 +30,7 @@ const TabManager = {
       const old = list.find(v => v.url === url);
       if (old) { if (size > (old.size || 0)) old.size = size; else return; }
       else {
-        list.push({ url, type, size });
+        list.push({ url, type, size, referer });
         if (list.length > 50) list.splice(0, list.length - 50);
       }
       await chrome.storage.session.set({ tabVideoUrls: tabVideos });
@@ -120,10 +120,10 @@ chrome.webRequest.onHeadersReceived.addListener(
 
       // Full size: Content-Range "bytes 0-1/12345" on range requests, else Content-Length
       const size = parseInt(header('content-range').split('/')[1], 10) || parseInt(header('content-length'), 10) || 0;
-      if (tabId !== -1) TabManager.addVideoUrl(tabId, details.url, videoType, size);
-
       // Hosts that only serve their own site (Referer check): send the site's Referer from the player too
       const initOrigin = (details.initiator && details.initiator !== 'null') ? details.initiator : urlObj.origin;
+      if (tabId !== -1) TabManager.addVideoUrl(tabId, details.url, videoType, size,
+        details.initiator && details.initiator !== 'null' ? details.initiator : undefined);   // who loaded it: the Referer the host expects
       TabManager.setRefererRule(initOrigin, rootDomain(urlObj.hostname));
     } catch (e) {}
   },
@@ -156,7 +156,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       if (r.error) return sendResponse({ error: r.error });
       if (msg.target === 'desktop') {
         if (r.type === 'iframe') return sendResponse({ error: 'Bu sayfa yalnızca tarayıcı içi gömülü oynatıcı (iframe) destekliyor.' });
-        await openInDesktop(tab, r.url, r.type, r.sub);
+        await openInDesktop(tab, r.url, r.type, r.sub, r.referer);
       } else {
         await openPlayer(tab, r.url, r.type, r.sub);
       }

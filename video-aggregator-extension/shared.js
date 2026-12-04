@@ -72,11 +72,12 @@ function openPlayer(tab, url, type, sub) {
   return chrome.tabs.create({ url: chrome.runtime.getURL('player.html?' + q), index: tab.index + 1 });
 }
 
-function buildDesktopUrl(tab, url, type, sub) {
-  let referer = '';
-  try {
-    if (tab && tab.url && /^https?:/i.test(tab.url)) referer = new URL(tab.url).origin;
-  } catch {}
+// echoplay://open?... for the desktop app. referer: the origin that loaded the stream (often the site's
+// embedded player, not the page itself): the host checks it, as the browser player's Referer rule does.
+function buildDesktopUrl(tab, url, type, sub, referer) {
+  if (!referer) {
+    try { if (tab && tab.url && /^https?:/i.test(tab.url)) referer = new URL(tab.url).origin; } catch {}
+  }
   const params = new URLSearchParams({ url, type: type || 'video', title: (tab && tab.title) || '' });
   if (referer) params.set('referer', referer);
   if (sub && sub.url) {
@@ -86,20 +87,10 @@ function buildDesktopUrl(tab, url, type, sub) {
   return 'echoplay://open?' + params.toString();
 }
 
-async function openInDesktop(tab, url, type, sub) {
-  const protoUrl = buildDesktopUrl(tab, url, type, sub);
-  const created = await chrome.tabs.create({ url: protoUrl, active: true, index: (tab && typeof tab.index === 'number') ? tab.index + 1 : undefined });
-  // Close the temporary protocol-launcher tab once Windows hands off to EchoPlay
-  if (created && created.id) {
-    setTimeout(() => {
-      chrome.tabs.get(created.id).then(t => {
-        if (t && (!t.url || t.url === 'about:blank' || t.url.startsWith('echoplay://'))) {
-          chrome.tabs.remove(created.id).catch(() => {});
-        }
-      }).catch(() => {});
-    }, 3000);
-  }
-  return created;
+// An external protocol doesn't navigate the tab: the page stays and Chrome asks "EchoPlay açılsın mı?" over it.
+// No helper tab to close, so nothing can cut that question short.
+function openInDesktop(tab, url, type, sub, referer) {
+  return chrome.tabs.update(tab.id, { url: buildDesktopUrl(tab, url, type, sub, referer) });
 }
 
 if (typeof module !== 'undefined') module.exports = { pickStream, rootDomain, isYouTubeVideo, buildDesktopUrl };

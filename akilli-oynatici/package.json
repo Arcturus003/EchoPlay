@@ -1,6 +1,6 @@
 {
   "name": "echoplay",
-  "version": "1.0.10",
+  "version": "2.0.0",
   "description": "",
   "main": "main.js",
   "scripts": {
@@ -21,6 +21,7 @@
   "type": "commonjs",
   "devDependencies": {
     "@phosphor-icons/web": "2.1.2",
+    "anime4k-webgpu": "^1.0.0",
     "electron": "^44.4.3",
     "electron-builder": "^26.15.3",
     "hls.js": "1.7.4",

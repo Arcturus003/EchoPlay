@@ -19,7 +19,8 @@
   if (videos.length) {
     const src = videos[0].src;
     // A blob: stream (MSE) can't be opened elsewhere: show the page's own player instead
-    return src.startsWith('blob:') ? { type: 'iframe', url: window.location.href } : { type: 'video', url: src };
+    // referer: this frame's origin, which the video host may check (an embedded player, not the page)
+    return src.startsWith('blob:') ? { type: 'iframe', url: window.location.href } : { type: 'video', url: src, referer: window.location.origin };
   }
 
   // 3. İframeleri tara: Genellikle anime sitelerinde video oynatıcı en büyük iframe'dir.

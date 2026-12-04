@@ -95,3 +95,8 @@ test('buildDesktopUrl encodes stream URL, site referer, title and YouTube subtit
     assert.strictEqual(u.searchParams.get('ytSub'), 'https://www.youtube.com/api/timedtext?fmt=json3');
     assert.strictEqual(u.searchParams.get('ytSubLabel'), 'Türkçe');
 });
+
+test('buildDesktopUrl prefers the origin that loaded the stream (embedded player) over the page', () => {
+    const u = new URL(buildDesktopUrl({ url: 'https://anime.example/ep/1', title: 'x' }, 'https://cdn.example/v.m3u8', 'hls', null, 'https://player.example'));
+    assert.strictEqual(u.searchParams.get('referer'), 'https://player.example');
+});
