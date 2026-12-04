@@ -43,6 +43,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   extractAss: (filePath, subtitleIndex) => ipcRenderer.invoke('extract-ass', filePath, subtitleIndex),
   openPath: (filePath) => ipcRenderer.send('open-path', filePath),
   assetUrl: (name) => ipcRenderer.invoke('asset-url', name),
+  systemFont: (id) => ipcRenderer.invoke('system-font', id),
   loadState: () => ipcRenderer.invoke('state-load'),
   // Sync so the last position is on disk before the window closes
   saveState: (state) => ipcRenderer.sendSync('state-save', state),

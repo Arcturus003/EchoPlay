@@ -658,8 +658,8 @@ test('new player settings: Space hold 2x, skip X, video filters with look previe
         act('eqp:dialog'); await W(200);
 
         // Subtitle font
-        document.getElementById('tabTools').click(); await W(200);
-        document.querySelector('#toolsTabContent [data-act="font:verdana"]').click(); await W(200);
+        document.getElementById('tabSub').click(); await W(200);
+        document.querySelector('#subTabContent [data-act="font:verdana"]').click(); await W(200);
         out.font = [...document.querySelectorAll('style')].some(s => /::cue[^}]*Verdana/.test(s.textContent));
         return out;`, '"subFont":"verdana"', 90000);
 

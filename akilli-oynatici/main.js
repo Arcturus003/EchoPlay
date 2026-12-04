@@ -189,6 +189,17 @@ if (!gotTheLock) {
     // Fonts go to the renderer as bytes: the subtitle worker can't fetch file:// URLs
     return r && { ass: r.ass, fonts: r.fonts.map(f => fs.readFileSync(f)) };
   });
+  // The subtitle font picked in the Altyazı tab, for ASS (libass can't see installed fonts). Only these files.
+  const SUB_FONT_FILES = {
+    default: ['trebuc', 'trebucbd'], smallcaps: ['trebuc', 'trebucbd'], segoe: ['segoeui', 'segoeuib'], arial: ['arial', 'arialbd'],
+    verdana: ['verdana', 'verdanab'], georgia: ['georgia', 'georgiab'], cambria: ['cambria.ttc', 'cambriab'], consolas: ['consola', 'consolab'],
+    courier: ['cour', 'courbd'], comic: ['comic', 'comicbd'], script: ['segoesc', 'segoescb']
+  };
+  ipcMain.handle('system-font', (_event, id) => {
+    const dir = path.join(process.env.WINDIR || 'C:\\Windows', 'Fonts');
+    return (SUB_FONT_FILES[id] || []).map(n => path.join(dir, n.includes('.') ? n : n + '.ttf'))
+      .filter(f => fs.existsSync(f)).map(f => fs.readFileSync(f));
+  });
   ipcMain.handle('asset-url', (_event, name) => streamServer.getAssetUrl(name));
   const stateFile = () => path.join(app.getPath('userData'), 'watch-state.json');
   ipcMain.handle('state-load', () => mediaTools.loadState(stateFile()));

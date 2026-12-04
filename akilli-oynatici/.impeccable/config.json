@@ -20,6 +20,11 @@
         ],
         "createdAt": "2026-12-04T10:13:28.676Z",
         "reason": "generated copy of index.html (scripts/vendor.js --web); same sanctioned house-light bulbs (.lamps i)"
+      },
+      {
+        "rule": "design-system-font",
+        "value": "trebuchet ms",
+        "createdAt": "2026-12-04T14:33:47.822Z"
       }
     ]
   }

@@ -15,6 +15,9 @@ test('extension picks the HLS master playlist over media playlists and MP4s', ()
     ];
     assert.strictEqual(pickStream(seen).url, 'https://cdn.x.com/v/master.m3u8');
     assert.strictEqual(pickStream(seen.slice(2)).url, 'https://cdn.x.com/v/720p.m3u8');
+    // no master: the tallest media playlist, even if an older one
+    const media = [{ url: 'https://cdn.x.com/v/1080/a.m3u8', type: 'hls' }, { url: 'https://cdn.x.com/v/360p.m3u8', type: 'hls' }, { url: 'https://cdn.x.com/v/seg-2024.m3u8', type: 'hls' }];
+    assert.strictEqual(pickStream(media).url, 'https://cdn.x.com/v/1080/a.m3u8');
 });
 
 test('extension picks the biggest MP4, not the latest (a short ad)', () => {

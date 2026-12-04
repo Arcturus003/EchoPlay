@@ -18,11 +18,17 @@
     const settings = Object.assign({
         autoNext: true, autoSubs: true, subHidden: false, subPos: 'bottom', skipSecs: 10,
         speed: 1, volume: 1, muted: false, night: false, dialogSkip: false, autoSkip: false,
-        zoom: 'fit', enhance: 'off', subSize: 100, subColor: '#ffffff', subBg: 'none',
+        zoom: 'fit', enhance: 'off', subSize: 100, subColor: '#ffffff',
         brightness: 100, contrast: 100, saturate: 100, rotate: 0, flipH: false,
         eq: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], eqPreset: 'normal',
-        denoise: 'off', deband: false, look: 'none', upscale: 'standard', subFont: 'default'
+        denoise: 'off', deband: false, look: 'none', upscale: 'standard', subFont: 'default',
+        subBold: true, subOpacity: 100, subEdge: 'outline', subEdgeColor: '#000000',
+        subBgColor: '#000000', subBgOpacity: 0, subAss: 'mine'
     }, store.get('echoplay:settings', {}));
+    // Before the Altyazı tab: background was none/half/solid, and Trebuchet was an option next to the default
+    if (settings.subBg !== undefined) { settings.subBgOpacity = { half: 50, solid: 90 }[settings.subBg] || 0; delete settings.subBg; }
+    if (settings.subFont === 'trebuchet') settings.subFont = 'default';
+    delete settings.subWinColor; delete settings.subWinOpacity;
     const saveSettings = () => store.set('echoplay:settings', settings);
     const mediaKey = () => currentLocalVideoPath || (currentMeta && currentMeta.displayTitle) || '';
 
@@ -47,8 +53,18 @@
     avContent.style.display = 'none';
     speedTabContent.parentNode.appendChild(avContent);
 
+    const tabSub = document.createElement('button');
+    tabSub.id = 'tabSub';
+    tabSub.textContent = 'Altyazı';
+    tabSub.className = 'menu-tab';
+    tabSpeed.parentNode.appendChild(tabSub);
+    const subContent = document.createElement('div');
+    subContent.id = 'subTabContent';
+    subContent.style.display = 'none';
+    speedTabContent.parentNode.appendChild(subContent);
+
     const setTab = (active) => {
-        for (const [tab, content] of [[tabQuality, qualityTabContent], [tabSpeed, speedTabContent], [tabTools, toolsContent], [tabAv, avContent]]) {
+        for (const [tab, content] of [[tabQuality, qualityTabContent], [tabSpeed, speedTabContent], [tabTools, toolsContent], [tabAv, avContent], [tabSub, subContent]]) {
             const on = tab === active;
             tab.classList.toggle('active', on);
             content.style.display = on ? 'block' : 'none';
@@ -56,6 +72,7 @@
     };
     tabTools.addEventListener('click', (e) => { e.stopPropagation(); setTab(tabTools); renderTools(); });
     tabAv.addEventListener('click', (e) => { e.stopPropagation(); setTab(tabAv); renderAvTab(); });
+    tabSub.addEventListener('click', (e) => { e.stopPropagation(); setTab(tabSub); renderSubTab(); });
     tabQuality.addEventListener('click', () => setTab(tabQuality));
     tabSpeed.addEventListener('click', () => setTab(tabSpeed));
 
@@ -77,17 +94,9 @@
             desktop ? row('Opening/ending otomatik atla', btn('autoskip', settings.autoSkip ? 'Açık' : 'Kapalı', settings.autoSkip)) : '',
             desktop ? row(`Ses gecikmesi${hint('J/K')}: ${audioDelay.toFixed(1)}s`, btn('delay-', '−') + btn('delay0', '0') + btn('delay+', '+')) : '',
             chapters.length ? row(`Bölüm${hint('PgUp/PgDn')}`, btn('chap-', '<i class="ph-bold ph-skip-back"></i>') + btn('chap+', '<i class="ph-bold ph-skip-forward"></i>')) : '',
-            row('İkinci altyazı', btn('sub2file', 'Dosya') + (sub2.length ? btn('sub2off', 'Kapat', true) : '')),
-            sub2Embedded().length ? row('Gömülüden', sub2Embedded().map(s => btn('sub2emb' + s.subtitleIndex, escapeHtml(s.language && s.language !== 'und' ? s.language.toUpperCase() : s.title.slice(0, 10)))).join('')) : '',
             row('A-B döngü' + hint('L'), btn('ab', abState())),
             row('Uyku zamanlayıcı', ['0', '15', '30', '60', 'end'].map(m => btn('sleep' + m, m === '0' ? 'Yok' : m === 'end' ? 'Bölüm' : m + 'dk', sleepMode === m)).join('')),
-            row('Altyazı' + hint('V'), btn('subshow', 'Görünür', !settings.subHidden) + btn('subhide', 'Gizli', settings.subHidden)),
-            row('Atlama süresi' + hint('← →'), SKIP_SECS.map(n => btn('skip' + n, n + ' sn', settings.skipSecs === n)).join('')),
-            row('Altyazı konumu' + hint('U'), btn('posbottom', 'Alt', settings.subPos !== 'top') + btn('postop', 'Üst', settings.subPos === 'top')),
-            row(`Altyazı boyutu %${settings.subSize}`, btn('size-', 'A−') + btn('size+', 'A+')),
-            row('Altyazı rengi', [['#ffffff', 'Beyaz'], ['#ffeb3b', 'Sarı'], ['#80deea', 'Mavi']].map(([c, n]) => btn('color' + c, n, settings.subColor === c)).join('')),
-            row('Yazı tipi', SUB_FONTS.map(([v, n, stack]) => btn('font:' + v, `<span style="font-family:${stack || 'inherit'}">${n}</span>`, settings.subFont === v)).join('')),
-            row('Altyazı arka planı', [['none', 'Yok'], ['half', 'Yarı'], ['solid', 'Dolu']].map(([v, n]) => btn('bg' + v, n, settings.subBg === v)).join(''))
+            row('Atlama süresi' + hint('← →'), SKIP_SECS.map(n => btn('skip' + n, n + ' sn', settings.skipSecs === n)).join(''))
         ].join('');
     }
     toolsContent.addEventListener('click', (e) => {
@@ -107,18 +116,8 @@
         else if (a === 'delay0') setAudioDelay(0);
         else if (a === 'ab') cycleAB();
         else if (a === 'chap-' || a === 'chap+') jumpChapter(a === 'chap+' ? 1 : -1);
-        else if (a === 'sub2file') sub2Input.click();
-        else if (a === 'sub2off') setSub2([], '');
-        else if (a.startsWith('sub2emb')) loadSub2Embedded(Number(a.slice(7)));
         else if (a.startsWith('sleep')) setSleep(a.slice(5));
-        else if (a === 'size-' || a === 'size+') { settings.subSize = Math.max(60, Math.min(200, settings.subSize + (a === 'size+' ? 10 : -10))); applySubStyle(); }
-        else if (a.startsWith('color')) { settings.subColor = a.slice(5); applySubStyle(); }
-        else if (a.startsWith('bg')) { settings.subBg = a.slice(2); applySubStyle(); }
-        else if (a.startsWith('font:')) { settings.subFont = a.slice(5); applySubStyle(); }
-        else if (a === 'subshow' || a === 'subhide') setSubHidden(a === 'subhide', true);
         else if (/^skip\d+$/.test(a)) setSkipSecs(Number(a.slice(4)));
-        else if (a === 'posbottom' || a === 'postop') setSubPos(a === 'postop' ? 'top' : 'bottom', true);
-        if (/^(size|color|bg|font:)/.test(a)) drawSub2();   // the second subtitle only redraws on timeupdate (not while paused)
         renderTools();
     });
 
@@ -333,7 +332,7 @@
         if (extra === assBase.applied) return;
         assBase.applied = extra;
         clearTimeout(assLiftTimer);   // resizing fires this many times; reload the track once it settles
-        assLiftTimer = setTimeout(() => { if (assRenderer) assRenderer.setTrack(liftAss(assBase.content, extra)); }, 250);
+        assLiftTimer = setTimeout(reloadAss, 250);
     }
     // Dialogue drawn at the bottom by its style, with no override that places it elsewhere, gets `extra` more
     // bottom margin (script pixels). Exported for tests through EchoAss.lift.
@@ -366,14 +365,120 @@
     const cueStyle = document.createElement('style');
     document.head.appendChild(cueStyle);
     // Text subtitles only: ASS carries its own fonts. Fonts every Windows install has.
-    const SUB_FONTS = [['default', 'Varsayılan', ''], ['arial', 'Arial', 'Arial, Helvetica, sans-serif'], ['verdana', 'Verdana', 'Verdana, Geneva, sans-serif'],
-        ['trebuchet', 'Trebuchet', "'Trebuchet MS', sans-serif"], ['cambria', 'Cambria', 'Cambria, Georgia, serif']];
-    const subFontStack = () => (SUB_FONTS.find(f => f[0] === settings.subFont) || SUB_FONTS[0])[2];
+    // The first is the player's own fansub look from before 1.0.9: bold Trebuchet with a black outline.
+    const SUB_FONTS = [['default', 'Klasik', "'Trebuchet MS', Arial, sans-serif"], ['segoe', 'Segoe UI', "'Segoe UI Variable Text', 'Segoe UI', sans-serif"],
+        ['arial', 'Arial', 'Arial, Helvetica, sans-serif'], ['verdana', 'Verdana', 'Verdana, Geneva, sans-serif'],
+        ['georgia', 'Georgia', 'Georgia, serif'], ['cambria', 'Cambria', 'Cambria, Georgia, serif'],
+        ['consolas', 'Consolas', 'Consolas, monospace'], ['courier', 'Courier', "'Courier New', Courier, monospace"],
+        ['comic', 'Comic Sans', "'Comic Sans MS', cursive"], ['script', 'El yazısı', "'Segoe Script', cursive"],
+        ['smallcaps', 'Küçük harf', "'Trebuchet MS', Arial, sans-serif", 'small-caps']];
+    const SUB_COLORS = [['#ffffff', 'Beyaz'], ['#ffeb3b', 'Sarı'], ['#80deea', 'Camgöbeği'], ['#69f0ae', 'Yeşil'],
+        ['#448aff', 'Mavi'], ['#ff4081', 'Pembe'], ['#ff5252', 'Kırmızı'], ['#000000', 'Siyah']];
+    const SUB_EDGES = [['none', 'Yok'], ['outline', 'Kontur'], ['shadow', 'Gölge'], ['raised', 'Kabarık'], ['depressed', 'Çökük'], ['glow', 'Işıma']];
+    const SUB_DEFAULTS = { subFont: 'default', subBold: true, subSize: 100, subColor: '#ffffff', subOpacity: 100, subEdge: 'outline', subEdgeColor: '#000000',
+        subBgColor: '#000000', subBgOpacity: 0, subPos: 'bottom' };
+    const SUB_PRESETS = [
+        ['klasik', 'Klasik', { subFont: 'default', subBold: true, subColor: '#ffffff', subOpacity: 100, subEdge: 'outline', subEdgeColor: '#000000', subBgOpacity: 0 }],
+        ['sinema', 'Sinema', { subFont: 'segoe', subBold: false, subColor: '#ffffff', subOpacity: 100, subEdge: 'shadow', subEdgeColor: '#000000', subBgOpacity: 0 }],
+        ['kutu', 'Kutulu', { subFont: 'arial', subBold: false, subColor: '#ffffff', subOpacity: 100, subEdge: 'none', subBgColor: '#000000', subBgOpacity: 75 }],
+        ['sari', 'Sarı', { subFont: 'verdana', subBold: true, subColor: '#ffeb3b', subOpacity: 100, subEdge: 'outline', subEdgeColor: '#000000', subBgOpacity: 0 }]];
+    const subFont = () => SUB_FONTS.find(f => f[0] === settings.subFont) || SUB_FONTS[0];
+    const subFontStack = () => subFont()[2];
+    const rgba = (hex, pct) => { const n = parseInt(hex.slice(1), 16); return `rgba(${n >> 16}, ${(n >> 8) & 255}, ${n & 255}, ${pct / 100})`; };
+    // In em, so the edge follows the text size (mini player included)
+    function subShadow(s = settings) {
+        const c = s.subEdgeColor;
+        return {
+            none: 'none',
+            outline: `0.09em 0.09em 0 ${c}, -0.09em -0.09em 0 ${c}, 0.09em -0.09em 0 ${c}, -0.09em 0.09em 0 ${c}, 0 0.13em 0.22em ${rgba(c, 80)}`,
+            shadow: `0.07em 0.07em 0.1em ${c}, 0.12em 0.12em 0.22em ${rgba(c, 85)}`,
+            raised: `0.06em 0.06em 0 ${c}, -0.03em -0.03em 0 rgba(255, 255, 255, 0.45)`,
+            depressed: `-0.06em -0.06em 0 ${c}, 0.03em 0.03em 0 rgba(255, 255, 255, 0.45)`,
+            glow: `0 0 0.15em ${c}, 0 0 0.15em ${c}, 0 0 0.3em ${c}`
+        }[s.subEdge] || 'none';
+    }
+    // One set of declarations for the cue text, wherever it is drawn
+    function subLook(px, s = settings) {
+        const [, , stack, variant] = SUB_FONTS.find(f => f[0] === s.subFont) || SUB_FONTS[0];
+        return `font-size: ${Math.round(px * s.subSize / 100)}px; font-family: ${stack}; font-weight: ${s.subBold ? 'bold' : 'normal'};`
+            + ` font-variant: ${variant || 'normal'}; color: ${rgba(s.subColor, s.subOpacity)};`
+            + ` background: ${rgba(s.subBgColor, s.subBgOpacity)}; text-shadow: ${subShadow(s)};`;
+    }
+    // ASS is drawn by libass, which never sees the CSS above: its dialogue styles get the same look written into
+    // the script. Dialogue = styles of lines that are neither placed (\pos, \move) nor karaoke; signs and songs keep theirs.
+    const assColour = (hex, pct) => '&H' + [Math.round(255 * (1 - pct / 100)), parseInt(hex.slice(5, 7), 16), parseInt(hex.slice(3, 5), 16), parseInt(hex.slice(1, 3), 16)]
+        .map(n => n.toString(16).padStart(2, '0')).join('').toUpperCase();
+    function styleAss(content) {
+        if (settings.subAss === 'original') return content;
+        const lines = content.split(/\r?\n/);
+        let sec = '', sFmt = null, eFmt = null;
+        const cols = (line) => line.slice(line.indexOf(':') + 1).split(',').map(x => x.trim().toLowerCase());
+        const uses = {}, fontOf = {};
+        for (const line of lines) {
+            const t = line.trim();
+            if (/^\[.*\]$/.test(t)) { sec = t.toLowerCase(); continue; }
+            if (/^format:/i.test(t) && sec.includes('styles')) sFmt = cols(t);
+            if (/^format:/i.test(t) && sec === '[events]') eFmt = cols(t);
+            if (/^style:/i.test(t) && sFmt) { const v = t.slice(t.indexOf(':') + 1).split(',').map(x => x.trim()); fontOf[v[sFmt.indexOf('name')]] = v[sFmt.indexOf('fontname')]; }
+            if (!eFmt || !/^dialogue:/i.test(t)) continue;
+            const parts = t.slice(t.indexOf(':') + 1).split(','), text = parts.slice(eFmt.length - 1).join(',');
+            if (/\\(pos|move)\(|\\[kK][fo]?\d/.test(text)) continue;
+            const st = (parts[eFmt.indexOf('style')] || '').trim().replace(/^\*/, '');
+            uses[st] = (uses[st] || 0) + 1;
+        }
+        // The release's dialogue font is the one of its most used style: Default, Internal, Flashback, Top... share it
+        const main = Object.keys(uses).sort((a, b) => uses[b] - uses[a])[0];
+        const dialogue = (name) => main !== undefined && fontOf[name] === fontOf[main];
+        const font = subFont()[2].split(',')[0].replace(/'/g, '').trim();
+        sec = ''; sFmt = null;
+        return lines.map(line => {
+            const t = line.trim();
+            if (/^\[.*\]$/.test(t)) { sec = t.toLowerCase(); return line; }
+            if (/^format:/i.test(t) && sec.includes('styles')) { sFmt = cols(t); return line; }
+            if (!/^style:/i.test(t) || !sFmt) return line;
+            const v = t.slice(t.indexOf(':') + 1).split(',').map(x => x.trim());
+            if (!dialogue(v[sFmt.indexOf('name')])) return line;
+            const set = (k, val) => { const i = sFmt.indexOf(k); if (i >= 0) v[i] = String(val); };
+            const fs = Math.round((+v[sFmt.indexOf('fontsize')] || 20) * settings.subSize / 100);
+            const r = (x) => Math.round(fs * x * 10) / 10;
+            set('fontname', font); set('fontsize', fs); set('bold', settings.subBold ? -1 : 0);
+            set('primarycolour', assColour(settings.subColor, settings.subOpacity));
+            set('secondarycolour', assColour(settings.subColor, settings.subOpacity));
+            const e = settings.subEdge, ec = settings.subEdgeColor;
+            if (settings.subBgOpacity) {   // an opaque box: libass paints it in the outline colour, padded by the outline width
+                set('borderstyle', 3); set('outlinecolour', assColour(settings.subBgColor, settings.subBgOpacity)); set('outline', r(0.12)); set('shadow', 0);
+            } else {
+                const [outline, shadow, alpha] = { none: [0, 0, 100], outline: [0.075, 0.03, 100], shadow: [0, 0.07, 90], raised: [0, 0.05, 100],
+                    depressed: [0.03, 0, 100], glow: [0.11, 0, 45] }[e] || [0, 0, 100];
+                set('borderstyle', 1); set('outline', r(outline)); set('shadow', r(shadow));
+                set('outlinecolour', assColour(ec, alpha)); set('backcolour', assColour(ec, e === 'outline' ? 60 : alpha));
+            }
+            return line.slice(0, line.indexOf(':') + 1) + ' ' + v.join(',');
+        }).join('\n');
+    }
+    // Reload the script and draw it now: while paused libass would only redraw on the next seek
+    // The picked font as bytes, once per renderer: libass in the worker cannot see installed fonts
+    const sysFont = (id) => (settings.subAss !== 'original' && desktop && api.systemFont ? api.systemFont(id).catch(() => []) : Promise.resolve([]));
+    var assFonts = new Set();
+    async function reloadAss() {
+        const id = settings.subFont;
+        if (assRenderer && !assFonts.has(id)) {
+            const r = assRenderer, bytes = await sysFont(id);
+            if (r !== assRenderer) return;
+            if (bytes.length) assFonts.add(id);
+            for (const b of bytes) assRenderer.addFont(new Uint8Array(b));
+        }
+        if (!assRenderer || !assBase) return;
+        assRenderer.setTrack(liftAss(styleAss(assBase.content), assBase.applied));
+        assRenderer.resize();   // forces a draw while paused
+    }
+    var assStyleTimer = 0;   // var: applySubStyle can run before this line is reached
     function applySubStyle() {
-        const bg = { none: 'transparent', half: 'rgba(0,0,0,0.5)', solid: 'rgba(0,0,0,0.9)' }[settings.subBg] || 'transparent';
-        const font = subFontStack();
-        const look = `font-size: ${Math.round(22 * settings.subSize / 100)}px; color: ${settings.subColor}; background: ${bg};${font ? ` font-family: ${font};` : ''}`;
+        const look = subLook(22);
         cueStyle.textContent = `::cue { ${look} } .enhance-cues span { ${look} }`;
+        if (subContent.style.display !== 'none') updateSubPreview();
+        clearTimeout(assStyleTimer);   // a slider fires this many times; reload the track once it stops
+        assStyleTimer = setTimeout(reloadAss, 120);
         document.documentElement.style.setProperty('--sub-scale', settings.subSize / 100);   // the mini player's size scales with it
         videoWrapper.classList.toggle('subs-hidden', !!settings.subHidden);
         videoWrapper.classList.toggle('subs-top', settings.subPos === 'top');
@@ -410,6 +515,78 @@
         if (announce) fb(on ? '<i class="ph-bold ph-eye-closed"></i> Altyazı gizlendi (V ile geri aç)' : '<i class="ph-bold ph-eye"></i> Altyazı görünür');
     }
     document.getElementById('subHideBtn').addEventListener('click', (e) => { e.stopPropagation(); setSubHidden(!settings.subHidden, true); });
+
+    // ------------------------------------------------------------------ Altyazı tab: every caption setting, like the browser's own
+    const swatches = (key, list) => `<div class="sw-row" role="group">${list.map(([c, n]) =>
+        `<button class="swatch${settings[key] === c ? ' active' : ''}" data-act="${key}:${c}" style="--sw:${c}" aria-label="${n}" aria-pressed="${settings[key] === c}" title="${n}"></button>`).join('')}</div>`;
+    const slider = (label, key, min, max, step) => `<div class="av-slider-row"><span>${label}</span><input type="range" min="${min}" max="${max}" step="${step}" value="${settings[key]}" data-sub="${key}" aria-label="${label}"><span class="av-val">%${settings[key]}</span></div>`;
+    const SAMPLE = 'Kaldığın yerden devam ediyoruz.<br>Hazır mısın?';
+    const head = (text, reset) => `<div class="av-sec-head"><span>${text}</span>${reset ? '<button class="av-reset" data-act="subReset">Sıfırla</button>' : ''}</div>`;
+    function renderSubTab() {
+        const scroll = subContent.scrollTop;
+        const preset = (p) => Object.entries(p).every(([k, v]) => settings[k] === v);
+        subContent.innerHTML = [
+            `<div class="sub-stage" aria-hidden="true"><span class="sub-sample">${SAMPLE}</span></div>`,
+            row('Altyazı' + hint('V'), btn('subshow', 'Görünür', !settings.subHidden) + btn('subhide', 'Gizli', settings.subHidden)),
+            row('Konum' + hint('U'), btn('posbottom', 'Alt', settings.subPos !== 'top') + btn('postop', 'Üst', settings.subPos === 'top')),
+            head('Hazır stiller', true),
+            `<div class="sub-presets">${SUB_PRESETS.map(([id, name, p]) => `<button class="sub-preset${preset(p) ? ' active' : ''}" data-act="preset:${id}" aria-pressed="${preset(p)}">`
+                + `<span class="sub-preset-pic"><span style="${subLook(15, { ...SUB_DEFAULTS, subSize: 100, subBgColor: '#000000', ...p }).replace(/"/g, '&quot;')}">Aa</span></span>${name}</button>`).join('')}</div>`,
+            head('Yazı tipi'),
+            `<div class="font-grid">${SUB_FONTS.map(([v, n, stack, variant]) => `<button class="font-tile${settings.subFont === v ? ' active' : ''}" data-act="font:${v}" aria-pressed="${settings.subFont === v}">`
+                + `<b style="font-family:${stack.replace(/"/g, '&quot;')};${variant ? 'font-variant:' + variant : ''}">Aa</b>${n}</button>`).join('')}</div>`,
+            slider('Boyut', 'subSize', 50, 300, 10),
+            row('Kalın', btn('bold:1', 'Açık', settings.subBold) + btn('bold:0', 'Kapalı', !settings.subBold)),
+            head('Yazı rengi'), swatches('subColor', SUB_COLORS), slider('Opaklık', 'subOpacity', 0, 100, 5),
+            head('Kenar'),
+            `<div class="seg seg-wrap">${SUB_EDGES.map(([v, n]) => btn('edge:' + v, n, settings.subEdge === v)).join('')}</div>`,
+            settings.subEdge !== 'none' ? swatches('subEdgeColor', SUB_COLORS) : '',
+            head('Arka plan kutusu'), swatches('subBgColor', SUB_COLORS), slider('Opaklık', 'subBgOpacity', 0, 100, 5),
+            head('ASS altyazılar'),
+            row('Stil', btn('ass:mine', 'Ayarlarım', settings.subAss !== 'original') + btn('ass:original', 'Orijinal', settings.subAss === 'original')),
+            '<p class="sub-note">Tabelalar ve şarkı sözleri her zaman orijinal kalır.</p>',
+            head('İkinci altyazı'),
+            row('Dosyadan', btn('sub2file', 'Dosya') + (sub2.length ? btn('sub2off', 'Kapat', true) : '')),
+            sub2Embedded().length ? row('Gömülüden', sub2Embedded().map(s => btn('sub2emb' + s.subtitleIndex, escapeHtml(s.language && s.language !== 'und' ? s.language.toUpperCase() : s.title.slice(0, 10)))).join('')) : ''
+        ].join('');
+        subContent.scrollTop = scroll;
+        updateSubPreview();
+    }
+    // The sample is drawn exactly like the real cue, at the menu's scale
+    function updateSubPreview() {
+        const s = subContent.querySelector('.sub-sample');
+        if (s) s.style.cssText = subLook(15);
+    }
+    subContent.addEventListener('input', (e) => {
+        const r = e.target.closest('[data-sub]');
+        if (!r) return;
+        const k = r.dataset.sub;
+        settings[k] = Math.max(+r.min, Math.min(+r.max, Number(r.value)));
+        r.nextElementSibling.textContent = '%' + settings[k];
+        applySubStyle();
+        drawSub2();   // the second subtitle only redraws on timeupdate (not while paused)
+    });
+    subContent.addEventListener('click', (e) => {
+        const b = e.target.closest('[data-act]');
+        if (!b) return;
+        e.stopPropagation();
+        const a = b.dataset.act, [k, v] = a.split(/:(.*)/);
+        if (a === 'subshow' || a === 'subhide') setSubHidden(a === 'subhide', true);
+        else if (a === 'posbottom' || a === 'postop') setSubPos(a === 'postop' ? 'top' : 'bottom', true);
+        else if (a === 'sub2file') sub2Input.click();
+        else if (a === 'sub2off') setSub2([], '');
+        else if (a.startsWith('sub2emb')) loadSub2Embedded(Number(a.slice(7)));
+        else if (a === 'subReset') { Object.assign(settings, SUB_DEFAULTS); applySubStyle(); }
+        else if (k === 'font') settings.subFont = v;
+        else if (k === 'bold') settings.subBold = v === '1';
+        else if (k === 'edge') settings.subEdge = v;
+        else if (/^sub(Color|EdgeColor|BgColor)$/.test(k)) settings[k] = v;
+        else if (k === 'ass') settings.subAss = v;
+        else if (k === 'preset') Object.assign(settings, SUB_PRESETS.find(p => p[0] === v)[2]);
+        applySubStyle();
+        drawSub2();
+        renderSubTab();
+    });
     applySubStyle();
 
     // ------------------------------------------------------------------ Resume + history
@@ -825,12 +1002,12 @@
     const skipBtn = document.createElement('button');
     skipBtn.id = 'skipSegmentBtn';
     skipBtn.style.display = 'none';
-    skipBtn.innerHTML = '<i class="ph-bold ph-skip-forward"></i><span class="skip-label"></span>'
+    skipBtn.innerHTML = '<span class="skip-close" role="button" tabindex="0" aria-label="Kapat" title="Bu bölüm için gizle"><i class="ph-bold ph-x"></i></span>'
+        + '<i class="ph-bold ph-skip-forward"></i><span class="skip-label"></span>'
         + '<span class="skip-ring" title="Atlamak için → tuşuna basılı tut">'
         + '<svg viewBox="0 0 24 24"><circle class="skip-ring-bg" cx="12" cy="12" r="9.5"/>'
         + '<circle class="skip-ring-fg" cx="12" cy="12" r="9.5"/></svg>'
-        + '<span class="skip-ring-key">→</span></span>'
-        + '<span class="skip-close" role="button" tabindex="0" aria-label="Kapat" title="Bu bölüm için gizle"><i class="ph-bold ph-x"></i></span>';
+        + '<span class="skip-ring-key">→</span></span>';
     videoWrapper.appendChild(skipBtn);
     const skipLabelEl = skipBtn.querySelector('.skip-label');
     const skipRingFg = skipBtn.querySelector('.skip-ring-fg');
@@ -1161,20 +1338,22 @@
             for (const t of video.textTracks) t.mode = 'disabled';
             // Desktop page is file://, where the worker can't fetch(); serve wasm/font over the local server
             const asset = async (name) => (desktop && api.assetUrl ? await api.assetUrl(name) : null) || 'vendor/jassub/' + name;
-            const [wasmUrl, modernWasmUrl, fontUrl] = await Promise.all([
+            const [wasmUrl, modernWasmUrl, fontUrl, own] = await Promise.all([
                 asset('jassub-worker.wasm'),
                 asset('jassub-worker-modern.wasm'),
-                asset('default.woff2')
+                asset('default.woff2'),
+                sysFont(settings.subFont)
             ]);
             if (gen !== assLoadGen) return;
+            assFonts = new Set(own.length ? [settings.subFont] : []);
             assRenderer = new JASSUB({
                 video,
-                subContent: content,
+                subContent: styleAss(content),
                 workerUrl: 'vendor/jassub/jassub-worker.js',
                 wasmUrl,
                 modernWasmUrl,
                 availableFonts: { 'liberation sans': fontUrl },
-                fonts
+                fonts: [...fonts, ...own.map(b => new Uint8Array(b))]
             });
             const resY = /^PlayResY:\s*(\d+)/mi.exec(content);
             assBase = { content, playResY: resY ? +resY[1] : 288, applied: 0 };
@@ -1186,6 +1365,7 @@
         },
         get active() { return !!assRenderer; },
         lift: liftAss,
+        style: styleAss,
         parse: parseAss
     };
 
@@ -1275,7 +1455,7 @@
         sub2 = cues;
         drawSub2();
         if (label) fb(cues.length ? `<i class="ph-bold ph-subtitles"></i> İkinci altyazı: ${escapeHtml(label)} (${cues.length} Diyalog)` : '<i class="ph-bold ph-warning"></i> Altyazı okunamadı');
-        if (toolsContent.style.display === 'block') renderTools();
+        if (subContent.style.display === 'block') renderSubTab();
     }
     function drawSub2() {
         const t = video.currentTime;
@@ -1283,9 +1463,7 @@
             .map(c => escapeHtml(c.text).replace(/&lt;(\/?[ibu])&gt;/g, '<$1>')).join('\n');
         // Compare with what was written, not innerHTML: the browser gives ' and " back unescaped
         if (sub2Html !== html) sub2Box.innerHTML = sub2Html = html;
-        sub2Box.style.fontSize = Math.round(18 * settings.subSize / 100) + 'px';
-        sub2Box.style.fontFamily = subFontStack();
-        sub2Box.style.background = html ? ({ none: 'transparent', half: 'rgba(0,0,0,0.5)', solid: 'rgba(0,0,0,0.9)' }[settings.subBg] || 'transparent') : 'transparent';
+        sub2Box.style.cssText += subLook(18) + (html ? '' : ' background: transparent;');
     }
     video.addEventListener('timeupdate', drawSub2);
     video.addEventListener('seeked', drawSub2);

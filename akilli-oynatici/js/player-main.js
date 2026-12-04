@@ -1704,12 +1704,12 @@
             list.appendChild(b);
             return b;
         };
-        const auto = add('Otomatik', -1, true);
+        const auto = add('Otomatik', -1, hls.manualLevel < 0);
         levels.map((l, i) => i)
             .sort((a, b) => (levels[b].height || 0) - (levels[a].height || 0) || levels[b].bitrate - levels[a].bitrate)
-            .forEach(i => add(label(levels[i]), i));
+            .forEach(i => add(label(levels[i]), i, hls.manualLevel === i));
         // Show what Otomatik is playing right now
-        hls.on(Hls.Events.LEVEL_SWITCHED, (e, d) => { auto.textContent = `Otomatik · ${label(levels[d.level])}`; });
+        hls.on(Hls.Events.LEVEL_SWITCHED, (e, d) => { auto.textContent = hls.manualLevel < 0 ? `Otomatik · ${label(levels[d.level])}` : 'Otomatik'; });
     }
 
     function onHlsManifest(event, data) {

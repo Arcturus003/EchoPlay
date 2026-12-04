@@ -82,6 +82,9 @@
         hls.loadSource(sourceUrl);
         hls.attachMedia(videoElement);
         hls.on(Hls.Events.MANIFEST_PARSED, function(event, data) {
+            // Always the best rendition (tallest, then highest bitrate), not ABR's cautious start; Kalite can change it
+            const best = data.levels.reduce((b, l, i) => ((l.height || 0) - (data.levels[b].height || 0) || l.bitrate - data.levels[b].bitrate) > 0 ? i : b, 0);
+            if (data.levels.length > 1) hls.currentLevel = best;
             onManifestParsed(data.levels, hls);
         });
         attachHlsErrorRecovery(hls, onFeedback);
