@@ -20,9 +20,9 @@
         speed: 1, volume: 1, muted: false, night: false, dialogSkip: false, autoSkip: false,
         zoom: 'fit', enhance: 'off', subSize: 100, subColor: '#ffffff', subBg: 'none',
         brightness: 100, contrast: 100, saturate: 100, rotate: 0, flipH: false,
-        eq: [0, 0, 0, 0, 0], eqPreset: 'normal'
+        eq: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], eqPreset: 'normal',
+        denoise: 'off', deband: false, look: 'none', upscale: 'standard', subFont: 'default'
     }, store.get('echoplay:settings', {}));
-    if (!Array.isArray(settings.eq) || settings.eq.length !== 5) settings.eq = [0, 0, 0, 0, 0];
     const saveSettings = () => store.set('echoplay:settings', settings);
     const mediaKey = () => currentLocalVideoPath || (currentMeta && currentMeta.displayTitle) || '';
 
@@ -86,6 +86,7 @@
             row('Altyazı konumu' + hint('U'), btn('posbottom', 'Alt', settings.subPos !== 'top') + btn('postop', 'Üst', settings.subPos === 'top')),
             row(`Altyazı boyutu %${settings.subSize}`, btn('size-', 'A−') + btn('size+', 'A+')),
             row('Altyazı rengi', [['#ffffff', 'Beyaz'], ['#ffeb3b', 'Sarı'], ['#80deea', 'Mavi']].map(([c, n]) => btn('color' + c, n, settings.subColor === c)).join('')),
+            row('Yazı tipi', SUB_FONTS.map(([v, n, stack]) => btn('font:' + v, `<span style="font-family:${stack || 'inherit'}">${n}</span>`, settings.subFont === v)).join('')),
             row('Altyazı arka planı', [['none', 'Yok'], ['half', 'Yarı'], ['solid', 'Dolu']].map(([v, n]) => btn('bg' + v, n, settings.subBg === v)).join(''))
         ].join('');
     }
@@ -113,10 +114,11 @@
         else if (a === 'size-' || a === 'size+') { settings.subSize = Math.max(60, Math.min(200, settings.subSize + (a === 'size+' ? 10 : -10))); applySubStyle(); }
         else if (a.startsWith('color')) { settings.subColor = a.slice(5); applySubStyle(); }
         else if (a.startsWith('bg')) { settings.subBg = a.slice(2); applySubStyle(); }
+        else if (a.startsWith('font:')) { settings.subFont = a.slice(5); applySubStyle(); }
         else if (a === 'subshow' || a === 'subhide') setSubHidden(a === 'subhide', true);
         else if (/^skip\d+$/.test(a)) setSkipSecs(Number(a.slice(4)));
         else if (a === 'posbottom' || a === 'postop') setSubPos(a === 'postop' ? 'top' : 'bottom', true);
-        if (/^(size|color|bg)/.test(a)) drawSub2();   // the second subtitle only redraws on timeupdate (not while paused)
+        if (/^(size|color|bg|font:)/.test(a)) drawSub2();   // the second subtitle only redraws on timeupdate (not while paused)
         renderTools();
     });
 
@@ -133,25 +135,48 @@
     function setEnhance(v, announce) {
         settings.enhance = ENHANCE.some(e => e[0] === v) ? v : 'off';
         saveSettings();
-        if (settings.enhance === 'off') VideoEnhancer.stop();
-        else if (!VideoEnhancer.start(video, settings.enhance === 'high' ? 0.8 : 0.4, () => fb('<i class="ph-bold ph-warning"></i> Görüntü iyileştirme bu videoda kullanılamıyor'))) {
-            fb('<i class="ph-bold ph-warning"></i> Ekran kartı WebGL desteklemiyor'); return;
-        }
-        applyPictureStyle();
+        applyFilters();
         if (announce) fb(`<i class="ph-bold ph-sparkle"></i> Görüntü iyileştirme: ${ENHANCE.find(e => e[0] === settings.enhance)[1]}`);
     }
+    // Sharpening, denoise, deep colours, colour look and Anime4K all run in the one WebGL pipeline
+    const DENOISE = [['off', 'Kapalı'], ['low', 'Hafif'], ['high', 'Güçlü']];
+    function applyFilters() {
+        const ok = VideoEnhancer.configure(video, {
+            sharp: { off: 0, low: 0.4, high: 0.8 }[settings.enhance] || 0,
+            denoise: { off: 0, low: 1, high: 2 }[settings.denoise] || 0,
+            deband: !!settings.deband,
+            look: VideoEnhancer.LOOKS[settings.look] ? settings.look : 'none',
+            anime4k: settings.upscale === 'anime4k'
+        }, () => fb('<i class="ph-bold ph-warning"></i> Görüntü filtreleri bu videoda kullanılamıyor'), (e) => {
+            settings.upscale = 'standard'; saveSettings();
+            fb(`<i class="ph-bold ph-warning"></i> Anime4K çalışmadı${/WebGPU/.test(e && e.message) ? ': ekran kartı WebGPU desteklemiyor' : ''}`);
+            if (avContent.style.display !== 'none') renderAvTab();
+        });
+        if (!ok) fb('<i class="ph-bold ph-warning"></i> Ekran kartı WebGL desteklemiyor');
+        applyPictureStyle();
+        return ok;
+    }
     setZoom(settings.zoom);
-    if (settings.enhance !== 'off') video.addEventListener('loadeddata', () => setEnhance(settings.enhance), { once: true });
+    // Every new video: one that refused the filters (cross-origin) stopped them, the next one gets them back
+    video.addEventListener('loadeddata', () => applyFilters());
     const cycle = (list, cur) => list[(list.findIndex(x => x[0] === cur) + 1) % list.length][0];
 
-    // ------------------------------------------------------------------ Picture adjustments & 5-band Audio EQ
-    const EQ_BANDS = ['60 Hz', '230 Hz', '910 Hz', '3.6 kHz', '14 kHz'];
+    // ------------------------------------------------------------------ Picture adjustments & 10-band Audio EQ
+    const EQ_BANDS = ['31', '62', '125', '250', '500', '1k', '2k', '4k', '8k', '16k'];
+    // Sound modes: a ready EQ curve each; moving a slider makes it "custom"
     const EQ_PRESETS = {
-        normal: ['Normal', [0, 0, 0, 0, 0]],
-        dialog: ['Diyalog', [-2, 0, 4, 5, 1]],
-        bass: ['Bas', [6, 4, 0, -1, 1]],
-        cinema: ['Sinema', [4, 2, 0, 2, 4]]
+        normal: ['Varsayılan', [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]],
+        action: ['Aksiyon & Vurgu', [5, 4, 2, 0, -1, 0, 2, 3, 3, 2]],
+        music: ['Müzik', [3, 2, 1, 0, -1, 0, 1, 2, 3, 3]],
+        cinema: ['Sinematik', [4, 3, 1, 0, 0, 1, 2, 2, 3, 3]],
+        dialog: ['Diyalog', [-3, -2, -1, 0, 2, 4, 4, 3, 1, 0]],
+        bass: ['Bas', [6, 5, 3, 1, 0, 0, 0, 0, 0, 0]]
     };
+    // Settings from the 5-band EQ: a named mode keeps its name, hand-set gains start flat
+    if (!Array.isArray(settings.eq) || settings.eq.length !== 10) {
+        if (!EQ_PRESETS[settings.eqPreset]) settings.eqPreset = 'normal';
+        settings.eq = [...EQ_PRESETS[settings.eqPreset][1]];
+    }
 
     function applyPictureStyle() {
         const b = settings.brightness, c = settings.contrast, s = settings.saturate;
@@ -184,9 +209,9 @@
 
     function renderAvTab() {
         const slider = (id, label, min, max, step, val, unit) =>
-            `<div class="av-slider-row"><span>${label}</span><input type="range" data-av="${id}" min="${min}" max="${max}" step="${step}" value="${val}"><span class="av-val" data-av-val="${id}">${val > 0 && unit === ' dB' ? '+' : ''}${val}${unit}</span></div>`;
-        const presetsHtml = Object.entries(EQ_PRESETS)
-            .map(([k, [name]]) => btn('eqp:' + k, name, settings.eqPreset === k)).join('');
+            `<div class="av-slider-row"><span>${label}</span><input type="range" data-av="${id}" min="${min}" max="${max}" step="${step}" value="${val}"><span class="av-val" data-av-val="${id}">${val}${unit}</span></div>`;
+        const eqVal = (g) => (g > 0 ? '+' : '') + g;
+        const gpu = VideoEnhancer.webgpuAvailable();
         avContent.innerHTML = [
             `<div class="av-sec-head"><span>Görüntü</span><button type="button" class="av-reset" data-av-act="resetPic">Sıfırla</button></div>`,
             slider('brightness', 'Parlaklık', 50, 150, 5, settings.brightness, '%'),
@@ -194,10 +219,32 @@
             slider('saturate', 'Doygunluk', 0, 200, 5, settings.saturate, '%'),
             row(`Döndür (${settings.rotate}°)`, btn('rot', '+90°') + btn('flip', 'Aynala', settings.flipH)),
             `<div class="av-divider"></div>`,
-            `<div class="av-sec-head"><span>Ses Ekolayzırı</span><button type="button" class="av-reset" data-av-act="resetEq">Sıfırla</button></div>`,
-            row('Profil', presetsHtml),
-            ...EQ_BANDS.map((lbl, i) => slider('eq' + i, lbl, -12, 12, 1, settings.eq[i] || 0, ' dB'))
+            `<div class="av-sec-head"><span>Video Filtreleri</span><button type="button" class="av-reset" data-av-act="resetFx">Sıfırla</button></div>`,
+            row('Büyütme', btn('up:standard', 'Standart', settings.upscale !== 'anime4k')
+                + `<button class="menu-btn${settings.upscale === 'anime4k' ? ' active' : ''}" data-act="up:anime4k"${gpu ? '' : ' disabled title="Ekran kartı WebGPU desteklemiyor"'}>Anime4K</button>`),
+            row('Netleştirme', ENHANCE.map(([v, n]) => btn('enh' + v, n, settings.enhance === v)).join('')),
+            row('Gürültü azaltma', DENOISE.map(([v, n]) => btn('dn:' + v, n, settings.denoise === v)).join('')),
+            row('Derin renkler', btn('deband', settings.deband ? 'Açık' : 'Kapalı', settings.deband)),
+            `<div class="av-sub-head">Renkler</div>`,
+            `<div class="look-grid">${Object.entries(VideoEnhancer.LOOKS).map(([k, l]) =>
+                `<button type="button" class="look-tile${settings.look === k ? ' active' : ''}" data-act="look:${k}" aria-pressed="${settings.look === k}"><span class="look-thumb" data-look="${k}"></span><span class="look-name">${l.name}</span></button>`).join('')}</div>`,
+            `<div class="av-divider"></div>`,
+            `<div class="av-sec-head"><span>Ses Modları</span><button type="button" class="av-reset" data-av-act="resetEq">Sıfırla</button></div>`,
+            `<div class="seg seg-wrap">${Object.entries(EQ_PRESETS).map(([k, [name]]) => btn('eqp:' + k, name, settings.eqPreset === k)).join('')}</div>`,
+            `<div class="eq-grid">${EQ_BANDS.map((lbl, i) => `<label class="eq-band"><span class="av-val" data-av-val="eq${i}">${eqVal(settings.eq[i] || 0)}</span>`
+                + `<input type="range" data-av="eq${i}" min="-12" max="12" step="1" value="${settings.eq[i] || 0}" aria-label="${lbl} Hz"><span class="eq-hz">${lbl}</span></label>`).join('')}</div>`
         ].join('');
+        drawLookThumbs();
+    }
+    // Each tile shows the paused/current frame through its look
+    function drawLookThumbs() {
+        const keys = Object.keys(VideoEnhancer.LOOKS);
+        const shots = VideoEnhancer.previewLooks(video, keys, 128, 72);
+        if (!shots) return;
+        keys.forEach((k, i) => {
+            const slot = avContent.querySelector(`.look-thumb[data-look="${k}"]`);
+            if (slot) slot.replaceChildren(shots[i]);
+        });
     }
 
     avContent.addEventListener('input', (e) => {
@@ -210,7 +257,7 @@
             const idx = Number(k.slice(2));
             settings.eq[idx] = val;
             settings.eqPreset = 'custom';
-            if (valEl) valEl.textContent = (val > 0 ? '+' : '') + val + ' dB';
+            if (valEl) valEl.textContent = (val > 0 ? '+' : '') + val;
             avContent.querySelectorAll('[data-act^="eqp:"]').forEach(b => b.classList.remove('active'));
             applyEQ();
         } else {
@@ -231,8 +278,18 @@
             settings.brightness = 100; settings.contrast = 100; settings.saturate = 100;
             settings.rotate = 0; settings.flipH = false;
             applyPictureStyle(); saveSettings(); renderAvTab();
+        } else if (avAct === 'resetFx') {
+            Object.assign(settings, { upscale: 'standard', enhance: 'off', denoise: 'off', deband: false, look: 'none' });
+            saveSettings(); applyFilters(); renderAvTab();
+        } else if (act && /^(up|dn|look):|^enh|^deband$/.test(act)) {
+            if (act.startsWith('up:')) settings.upscale = act.slice(3);
+            else if (act.startsWith('dn:')) settings.denoise = act.slice(3);
+            else if (act.startsWith('look:')) settings.look = act.slice(5);
+            else if (act.startsWith('enh')) settings.enhance = act.slice(3);
+            else settings.deband = !settings.deband;
+            saveSettings(); applyFilters(); renderAvTab();
         } else if (avAct === 'resetEq') {
-            settings.eq = [0, 0, 0, 0, 0]; settings.eqPreset = 'normal';
+            settings.eq = [...EQ_PRESETS.normal[1]]; settings.eqPreset = 'normal';
             applyEQ(); saveSettings(); renderAvTab();
         } else if (act === 'rot') {
             settings.rotate = (settings.rotate + 90) % 360;
@@ -308,9 +365,14 @@
     }
     const cueStyle = document.createElement('style');
     document.head.appendChild(cueStyle);
+    // Text subtitles only: ASS carries its own fonts. Fonts every Windows install has.
+    const SUB_FONTS = [['default', 'Varsayılan', ''], ['arial', 'Arial', 'Arial, Helvetica, sans-serif'], ['verdana', 'Verdana', 'Verdana, Geneva, sans-serif'],
+        ['trebuchet', 'Trebuchet', "'Trebuchet MS', sans-serif"], ['cambria', 'Cambria', 'Cambria, Georgia, serif']];
+    const subFontStack = () => (SUB_FONTS.find(f => f[0] === settings.subFont) || SUB_FONTS[0])[2];
     function applySubStyle() {
         const bg = { none: 'transparent', half: 'rgba(0,0,0,0.5)', solid: 'rgba(0,0,0,0.9)' }[settings.subBg] || 'transparent';
-        const look = `font-size: ${Math.round(22 * settings.subSize / 100)}px; color: ${settings.subColor}; background: ${bg};`;
+        const font = subFontStack();
+        const look = `font-size: ${Math.round(22 * settings.subSize / 100)}px; color: ${settings.subColor}; background: ${bg};${font ? ` font-family: ${font};` : ''}`;
         cueStyle.textContent = `::cue { ${look} } .enhance-cues span { ${look} }`;
         document.documentElement.style.setProperty('--sub-scale', settings.subSize / 100);   // the mini player's size scales with it
         videoWrapper.classList.toggle('subs-hidden', !!settings.subHidden);
@@ -453,7 +515,9 @@
         box.innerHTML = '';
         splash.classList.toggle('has-history', hist.length > 0 || folders.length > 0);
         box.classList.toggle('two', folders.length > 0 && hist.length > 0);
-        if (hist[0]) box.appendChild(resumeCard(hist[0], folders.find(f => f.dir === dirOf(hist[0].path))));
+        // Up to 5 recent shows, one per folder, switchable with the arrows/dots under the card
+        const seen = new Set(), recent = hist.filter(h => { const d = dirOf(h.path); return !seen.has(d) && seen.add(d); }).slice(0, 5);
+        if (recent.length) box.appendChild(resumeDeck(recent, folders));
         const shelf = (title) => {
             const sec = document.createElement('section');
             sec.innerHTML = `<h2 class="history-title">${title}</h2><div class="shelf"></div>`;
@@ -464,7 +528,7 @@
             const row = shelf('Klasörler');
             folders.forEach(f => row.appendChild(folderCard(f)));
         }
-        const loose = hist.slice(1).filter(h => !folders.some(f => f.dir === dirOf(h.path))).slice(0, 3);
+        const loose = hist.filter(h => !recent.some(r => dirOf(r.path) === dirOf(h.path)) && !folders.some(f => f.dir === dirOf(h.path))).slice(0, 3);
         if (loose.length) {
             const row = shelf('Son videolar');
             loose.forEach(h => {
@@ -477,6 +541,42 @@
         }
     }
     const dirName = (dir) => dir.split(/[\\/]/).pop();
+    let resumeIdx = 0;
+    function resumeDeck(recent, folders) {
+        const deck = document.createElement('section');
+        deck.className = 'resume-deck';
+        deck.setAttribute('aria-roledescription', 'carousel');
+        deck.setAttribute('aria-label', 'Son izlenenler');
+        const show = (i) => {
+            resumeIdx = (i + recent.length) % recent.length;
+            const h = recent[resumeIdx];
+            const card = resumeCard(h, folders.find(f => f.dir === dirOf(h.path)));
+            const old = deck.querySelector('.resume-card');
+            old ? old.replaceWith(card) : deck.prepend(card);
+            deck.querySelectorAll('.resume-dot').forEach((d, j) => d.setAttribute('aria-current', j === resumeIdx));
+        };
+        if (recent.length > 1) {
+            const nav = document.createElement('div');
+            nav.className = 'resume-nav';
+            nav.innerHTML = '<button class="resume-arrow" data-d="-1" aria-label="Önceki"><i class="ph-bold ph-caret-left"></i></button>'
+                + recent.map((h, j) => `<button class="resume-dot" data-i="${j}" aria-label="${escapeHtml(h.title)}"></button>`).join('')
+                + '<button class="resume-arrow" data-d="1" aria-label="Sonraki"><i class="ph-bold ph-caret-right"></i></button>';
+            nav.onclick = (e) => {
+                e.stopPropagation();
+                const b = e.target.closest('button');
+                if (b) show(b.dataset.i !== undefined ? +b.dataset.i : resumeIdx + +b.dataset.d);
+            };
+            deck.appendChild(nav);
+            deck.addEventListener('keydown', (e) => {
+                if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+                e.preventDefault(); e.stopPropagation();
+                show(resumeIdx + (e.key === 'ArrowRight' ? 1 : -1));
+                deck.querySelector('.resume-dot[aria-current="true"]').focus();
+            });
+        }
+        show(Math.min(resumeIdx, recent.length - 1));
+        return deck;
+    }
     // The last video watched: its episode code large, time left, and one amber way forward
     function resumeCard(h, folder) {
         const m = MediaName.parse(h.path.split(/[\\/]/).pop());
@@ -729,7 +829,8 @@
         + '<span class="skip-ring" title="Atlamak için → tuşuna basılı tut">'
         + '<svg viewBox="0 0 24 24"><circle class="skip-ring-bg" cx="12" cy="12" r="9.5"/>'
         + '<circle class="skip-ring-fg" cx="12" cy="12" r="9.5"/></svg>'
-        + '<span class="skip-ring-key">→</span></span>';
+        + '<span class="skip-ring-key">→</span></span>'
+        + '<span class="skip-close" role="button" tabindex="0" aria-label="Kapat" title="Bu bölüm için gizle"><i class="ph-bold ph-x"></i></span>';
     videoWrapper.appendChild(skipBtn);
     const skipLabelEl = skipBtn.querySelector('.skip-label');
     const skipRingFg = skipBtn.querySelector('.skip-ring-fg');
@@ -767,8 +868,21 @@
     // time range, because the list is fetched again for the same file and its times can shift a little.
     const autoSkipped = [];
     const wasSkipped = (s) => autoSkipped.some(k => k.file === mediaKey() && s.start < k.end && k.start < s.end);
+    // The X hides the button for this segment only; the next segment (or file) shows it again
+    let dismissedSeg = null;
+    const sameSeg = (a, b) => !!(a && b && b.file === mediaKey() && a.start === b.start && a.end === b.end && a.type === b.type);
+    function dismissSkip() {
+        dismissedSeg = activeSegment && { ...activeSegment, file: mediaKey() };
+        activeSegment = null;
+        skipBtn.style.display = 'none';
+        resetSkipHold();
+    }
+    skipBtn.querySelector('.skip-close').addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); dismissSkip(); }
+    });
     skipBtn.addEventListener('click', (e) => {
         e.stopPropagation();
+        if (e.target.closest('.skip-close')) { dismissSkip(); return; }
         if (activeSegment) {
             video.currentTime = activeSegment.end;
             activeSegment = null;
@@ -780,6 +894,7 @@
     video.addEventListener('timeupdate', () => {
         const t = video.currentTime;
         activeSegment = skipSegments.find(s => t >= s.start && t < s.end - 1) || null;
+        if (sameSeg(activeSegment, dismissedSeg)) activeSegment = null;
         if (activeSegment && settings.autoSkip && !wasSkipped(activeSegment) && !video.paused) {
             autoSkipped.push({ file: mediaKey(), start: activeSegment.start, end: activeSegment.end });
             video.currentTime = activeSegment.end;
@@ -1169,6 +1284,7 @@
         // Compare with what was written, not innerHTML: the browser gives ' and " back unescaped
         if (sub2Html !== html) sub2Box.innerHTML = sub2Html = html;
         sub2Box.style.fontSize = Math.round(18 * settings.subSize / 100) + 'px';
+        sub2Box.style.fontFamily = subFontStack();
         sub2Box.style.background = html ? ({ none: 'transparent', half: 'rgba(0,0,0,0.5)', solid: 'rgba(0,0,0,0.9)' }[settings.subBg] || 'transparent') : 'transparent';
     }
     video.addEventListener('timeupdate', drawSub2);

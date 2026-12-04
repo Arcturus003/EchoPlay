@@ -23,6 +23,9 @@ for (const weight of ['bold', 'fill', 'light', 'duotone']) {
 for (const f of ['jassub.umd.js', 'jassub-worker.js', 'jassub-worker.wasm', 'jassub-worker-modern.wasm', 'default.woff2']) {
     copy(nm('jassub', 'dist', f), path.join(vendor, 'jassub', f));
 }
+// Anime4K for WebGPU (MIT). UMD build, loaded only when the user picks it.
+copy(nm('anime4k-webgpu', 'lib', 'index.js'), path.join(vendor, 'anime4k', 'anime4k-webgpu.js'));
+copy(nm('anime4k-webgpu', 'LICENSE.md'), path.join(vendor, 'anime4k', 'LICENSE.md'));
 console.log('vendor/ updated');
 
 if (process.argv.includes('--web')) {

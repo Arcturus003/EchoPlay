@@ -7,6 +7,14 @@ async function open(tab, url, type, sub) {
   window.close();
 }
 
+// The protocol hand-off can't report back: say what happens next, and what it needs
+function sentToDesktop() {
+  statusDiv.className = 'info';
+  statusDiv.textContent = "EchoPlay'e gönderildi. Chrome sorarsa \"EchoPlay'i aç\" de. Açılmazsa masaüstü uygulamasının kurulu olması gerekir.";
+  statusDiv.hidden = false;
+}
+const showError = (text) => { statusDiv.className = ''; statusDiv.textContent = text; statusDiv.hidden = false; };
+
 const findBtn = document.getElementById('findVideoBtn');
 const deskBtn = document.getElementById('openDesktopBtn');
 async function triggerOpen(target) {
@@ -15,10 +23,10 @@ async function triggerOpen(target) {
   statusDiv.hidden = true;
   try {
     const tab = await activeTab;
-    if (!tab) { statusDiv.textContent = 'Aktif sekme bulunamadı.'; statusDiv.hidden = false; return; }
+    if (!tab) return showError('Aktif sekme bulunamadı.');
     const r = await chrome.runtime.sendMessage({ action: 'openFromTab', tabId: tab.id, target });
-    if (r && r.error) { statusDiv.textContent = r.error; statusDiv.hidden = false; return; }
-    window.close();
+    if (r && r.error) return showError(r.error);
+    if (target === 'desktop') sentToDesktop(); else window.close();
   } finally {
     findBtn.disabled = deskBtn.disabled = false;
   }
@@ -53,8 +61,9 @@ const sizeLabel = (b) => (b >= 1e9 ? (b / 1e9).toFixed(1) + ' GB' : b >= 1e6 ? M
     const d = document.createElement('button');
     d.className = 'stream-desk';
     d.title = 'Masaüstü EchoPlay uygulamasında aç';
-    d.textContent = '🖥';
-    d.addEventListener('click', async () => { await openInDesktop(tab, s.url, s.type); window.close(); });
+    d.setAttribute('aria-label', d.title);
+    d.innerHTML = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>';
+    d.addEventListener('click', async () => { await openInDesktop(tab, s.url, s.type, null, s.referer); sentToDesktop(); });
     row.append(b, d);
     list.appendChild(row);
   }

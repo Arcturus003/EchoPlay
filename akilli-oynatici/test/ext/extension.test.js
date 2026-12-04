@@ -135,3 +135,25 @@ test('the page button shows why it could not open a video', async () => {
     await bg.ev(`await chrome.tabs.remove(${tabId})`);
     assert.match(texts, /Sayfada video bulunamadı/);
 });
+
+test('"Masaüstünde Aç" keeps the page and opens no helper tab; the stream remembers who loaded it', async () => {
+    const player = await listen((q, res) => {
+        if (q.url.startsWith('/v.m3u8')) { res.writeHead(200, { 'Content-Type': 'application/vnd.apple.mpegurl', 'Access-Control-Allow-Origin': '*' }); return res.end('#EXTM3U\n'); }
+        res.writeHead(200, { 'Content-Type': 'text/html' }); res.end(`<script>fetch('/v.m3u8')</script>`);
+    });
+    const site = await listen((q, res) => { res.writeHead(200, { 'Content-Type': 'text/html' }); res.end(`<title>Bölüm</title><iframe src="${player}/"></iframe>`); });
+    const tabId = await bg.ev(`(await chrome.tabs.create({ url: ${JSON.stringify(site + '/')} })).id`);
+    await W(2500);
+    // Top-level awaits (REPL mode): the last expression is the value
+    const r = await bg.ev(`
+        var dTab = await chrome.tabs.get(${tabId});
+        var dBefore = (await chrome.tabs.query({})).length;
+        var dS = pickStream(await capturedStreams(dTab.id));
+        await openInDesktop(dTab, dS.url, dS.type, null, dS.referer);
+        await new Promise(r => setTimeout(r, 1500));
+        ({ referer: dS.referer, tabs: (await chrome.tabs.query({})).length - dBefore, url: (await chrome.tabs.get(dTab.id)).url })`);
+    await bg.ev(`await chrome.tabs.remove(${tabId})`);
+    assert.strictEqual(r.referer, player, JSON.stringify(r));
+    assert.strictEqual(r.tabs, 0, JSON.stringify(r));
+    assert.strictEqual(r.url, site + '/', JSON.stringify(r));
+});

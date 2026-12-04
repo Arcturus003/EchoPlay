@@ -14,7 +14,7 @@ let dir;
 before(() => { dir = tmp('app-feat'); });
 after(() => fs.rmSync(dir, { recursive: true, force: true }));
 const profile = (name) => path.join(dir, name);
-const withApp = (file, body, name = 'p' + Date.now()) => helpers.withApp(file, profile(name), body);
+const withApp = (file, body, name = 'p' + Date.now(), saved) => helpers.withApp(file, profile(name), body, saved);
 
 test('uploaded Windows-1254 subtitle shows Turkish letters correctly', async () => {
     const want = globalThis.SubtitleEngine.parseVttCues(globalThis.SubtitleEngine.srtToVtt(fs.readFileSync(media('02_Sintel (2010) 720p.tr.srt'), 'utf8').replace(/^﻿/, '')))
@@ -222,6 +222,41 @@ test('picture enhancement keeps the picture the right way up', async () => {
     assert.ok(r.top[0] > 200 && r.top[2] < 60 && r.bottom[2] > 200 && r.bottom[0] < 60, JSON.stringify(r));
 });
 
+test('deep colours smooth banding and denoise lowers noise, edges kept', async () => {
+    // Top: a ramp in steps of 2 luma levels every 16 px (real banding, under the deband threshold). Bottom: dark | light halves with grain, hard edge at x=320
+    const f = path.join(dir, 'fx.mp4');
+    ffmpeg('-f', 'lavfi', '-i', "color=gray:s=640x180,format=yuv420p,geq=lum='60+2*floor(X/16)':cb=128:cr=128",
+        '-f', 'lavfi', '-i', 'color=0x303030:s=320x180', '-f', 'lavfi', '-i', 'color=0xa0a0a0:s=320x180',
+        '-filter_complex', '[1][2]hstack,noise=alls=15:allf=t[n];[0][n]vstack', '-t', '6', '-r', '24', '-c:v', 'libx264', '-qp', '0', '-pix_fmt', 'yuv420p', f);
+    const r = await withApp(f, `
+        ${PAGE.waitFor('v.readyState >= 2 && v.currentTime > 0.5')} v.pause(); v.currentTime = 1; await W(800);
+        const src = (() => { const c = document.createElement('canvas'); c.width = v.videoWidth; c.height = v.videoHeight; const x = c.getContext('2d'); x.drawImage(v, 0, 0); return x.getImageData(0, 0, c.width, c.height); })();
+        const out = () => { const cv = document.querySelector('.enhance-canvas'), x = document.createElement('canvas').getContext('2d');
+            x.canvas.width = cv.width; x.canvas.height = cv.height; x.drawImage(cv, 0, 0);
+            const s = Math.min(cv.width / v.videoWidth, cv.height / v.videoHeight), d = x.getImageData(0, 0, cv.width, cv.height);
+            const x0 = (cv.width - v.videoWidth * s) / 2, y0 = (cv.height - v.videoHeight * s) / 2;
+            return (vx, vy) => d.data[(Math.round(y0 + (vy + 0.5) * s - 0.5) * d.width + Math.round(x0 + (vx + 0.5) * s - 0.5)) * 4 + 1]; };
+        const at = (img) => (x, y) => img.data[(y * img.width + x) * 4 + 1];
+        // ramp, each column averaged over 25 rows so the dither cancels: RMS distance from the straight line (steps far, smooth close)
+        const rms = (g) => { const a = []; for (let x = 40; x < 600; x++) { let t = 0; for (let y = 40; y < 140; y += 4) t += g(x, y); a.push(t / 25); }
+            const n = a.length, mx = (n - 1) / 2, my = a.reduce((s, q) => s + q, 0) / n; let sxy = 0, sxx = 0;
+            a.forEach((q, i) => { sxy += (i - mx) * (q - my); sxx += (i - mx) ** 2; }); const b = sxy / sxx;
+            return Math.sqrt(a.reduce((s, q, i) => s + (q - (my + b * (i - mx))) ** 2, 0) / n); };
+        const region = (g, x1, x2) => { const a = []; for (let y = 220; y < 330; y += 2) for (let x = x1; x < x2; x += 2) a.push(g(x, y));
+            const m = a.reduce((s, q) => s + q, 0) / a.length; return { m, sd: Math.sqrt(a.reduce((s, q) => s + (q - m) ** 2, 0) / a.length) }; };
+        const stats = (g) => ({ ramp: rms(g), dark: region(g, 80, 240), light: region(g, 400, 560), edge: region(g, 326, 340).m - region(g, 300, 314).m });
+        const before = stats(at(src));
+        VideoEnhancer.configure(v, { deband: true }); await W(150); const deband = stats(out());
+        VideoEnhancer.configure(v, { denoise: 2 }); await W(150); const denoise = stats(out());
+        return { before, deband, denoise };`);
+    const j = JSON.stringify(r);
+    assert.ok(r.before.ramp > 0.4, j);   // the clip really is banded
+    assert.ok(r.deband.ramp < r.before.ramp * 0.6, 'deband smooths the steps ' + j);
+    assert.ok(Math.abs(r.deband.dark.m - r.before.dark.m) < 3, 'deband keeps the brightness ' + j);
+    assert.ok(r.denoise.dark.sd < r.before.dark.sd * 0.7 && r.denoise.light.sd < r.before.light.sd * 0.7, 'denoise lowers grain ' + j);
+    assert.ok(r.denoise.edge > r.before.edge * 0.9, 'denoise keeps the hard edge ' + j);
+});
+
 test('chapters: marks on the seek bar, PageDown/PageUp jump, media keys name the film', async () => {
     const r = await withApp(media('02_Sintel (2010) 720p.mkv'), `
         const key = (code) => document.dispatchEvent(new KeyboardEvent('keydown', { code, bubbles: true }));
@@ -358,8 +393,7 @@ test('speed and volume are kept for the next video and after a restart', async (
         const s = document.getElementById('volumeSlider'); s.value = 0.4; s.dispatchEvent(new Event('input'));
         window.electronAPI.openPath(${JSON.stringify(b)});
         ${PAGE.waitFor("/S01E02/.test(currentLocalVideoPath) && v.currentTime > 1", 20000)}
-        await W(2000);   // let localStorage reach the disk
-        return { rate: v.playbackRate, vol: +v.volume.toFixed(2) };`, 'keep-settings');
+        return { rate: v.playbackRate, vol: +v.volume.toFixed(2) };`, 'keep-settings', '"speed":1.5');
     const again = await withApp(a, `return { rate: v.playbackRate, vol: +v.volume.toFixed(2), slider: document.getElementById('volumeSlider').value,
         active: document.querySelector('#speedTabContent .menu-btn.active').dataset.speed };`, 'keep-settings');
     assert.deepStrictEqual(first, { rate: 1.5, vol: 0.4 });
@@ -375,8 +409,8 @@ test('embedded audio and subtitle picked by hand are chosen again in the next fi
         await withApp(ep1, `
             document.querySelectorAll('#audioTracksList .menu-btn')[1].click(); await W(1500);
             [...document.querySelectorAll('#subtitleTracksList .menu-btn')].find(b => /Deutsch/.test(b.textContent)).click();
-            ${PAGE.waitFor('parsedDialogues.length > 0')} await W(2000);   // let localStorage reach the disk
-            return 0;`, 'tracks');
+            ${PAGE.waitFor('parsedDialogues.length > 0')}
+            return 0;`, 'tracks', '"subtitleTrack":');
         const r = await withApp(ep2, `${PAGE.waitFor('parsedDialogues.length > 0 && activeAudioTrackIndex === 1', 15000)}
             return { audio: currentMediaTracks.audioTracks[activeAudioTrackIndex].language,
                 sub: [...v.textTracks].filter(t => t.mode === 'showing').map(t => t.label)[0] };`, 'tracks');
@@ -540,7 +574,7 @@ test('ASS lift: bottom dialogue gets more margin, signs and top lines stay put',
     ]);
 });
 
-test('Picture & Audio tab applies brightness, rotation and 5-band EQ and persists them across restart', async () => {
+test('Picture & Audio tab applies brightness, rotation and the 10-band EQ and persists them across restart', async () => {
     const prof = profile('av-tab-persist');
     const first = await helpers.withApp(media(CLIP), prof, `
         document.getElementById('tabAv').click();
@@ -548,15 +582,134 @@ test('Picture & Audio tab applies brightness, rotation and 5-band EQ and persist
         b.value = '125'; b.dispatchEvent(new Event('input', { bubbles: true }));
         document.querySelector('#avTabContent [data-act="rot"]').click();
         document.querySelector('#avTabContent [data-act="eqp:dialog"]').click();
-        await W(2000);   // let localStorage reach the disk
-        return { filter: v.style.filter, transform: v.style.transform, eqVal: document.querySelector('#avTabContent [data-av-val="eq3"]').textContent };`);
+        return { filter: v.style.filter, transform: v.style.transform, eqVal: document.querySelector('#avTabContent [data-av-val="eq5"]').textContent };`, '"eqPreset":"dialog"');
     assert.match(first.filter, /brightness\(125%\)/, JSON.stringify(first));
     assert.match(first.transform, /rotate\(90deg\)/, JSON.stringify(first));
-    assert.strictEqual(first.eqVal, '+5 dB', JSON.stringify(first));
+    assert.strictEqual(first.eqVal, '+4', JSON.stringify(first));   // Diyalog lifts 1 kHz by 4 dB
     const second = await helpers.withApp(media(CLIP), prof, `
         document.getElementById('tabAv').click();
         return { filter: v.style.filter, transform: v.style.transform, presetActive: document.querySelector('#avTabContent [data-act="eqp:dialog"]').classList.contains('active') };`);
     assert.match(second.filter, /brightness\(125%\)/, JSON.stringify(second));
     assert.match(second.transform, /rotate\(90deg\)/, JSON.stringify(second));
     assert.strictEqual(second.presetActive, true, JSON.stringify(second));
+});
+
+test('new player settings: Space hold 2x, skip X, video filters with look previews, Anime4K, 10-band sound modes, subtitle font; kept across restart', async () => {
+    const meta = path.join(dir, 'chapters-new.txt'), f = path.join(dir, 'chaptered-new.mkv');
+    fs.writeFileSync(meta, ';FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=5000\ntitle=Cold open\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=5000\nEND=20000\ntitle=Opening\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=20000\nEND=60000\ntitle=Part A\n');
+    ffmpeg('-t', '60', '-i', media(CLIP), '-i', meta, '-map_metadata', '1', '-map_chapters', '1', '-map', '0:v', '-map', '0:a', '-c', 'copy', f);
+    const prof = profile('new-settings');
+    const first = await helpers.withApp(f, prof, `
+        const out = {};
+        const space = (t) => document.dispatchEvent(new KeyboardEvent(t, { code: 'Space', bubbles: true }));
+        const badge = () => !document.querySelector('.hold-badge').hidden;
+
+        // Skip button X: hides the Opening button for this segment, Enter no longer skips it
+        v.currentTime = 7; const btn = document.getElementById('skipSegmentBtn');
+        ${PAGE.waitFor("btn.style.display !== 'none'", 10000)}
+        btn.querySelector('.skip-close').click(); await W(1200);
+        const tBefore = v.currentTime;
+        document.dispatchEvent(new KeyboardEvent('keydown', { code: 'Enter', bubbles: true })); await W(300);
+        out.skip = { hidden: btn.style.display === 'none', notSkipped: v.currentTime < 19 && v.currentTime >= tBefore - 0.5 };
+
+        // Space held: 2x with a badge, released: the speed before; a paused video plays and pauses again
+        if (v.paused) await v.play();
+        space('keydown'); await W(600);
+        out.hold = { rate: v.playbackRate, badge: badge() };
+        space('keyup'); await W(300);
+        out.release = { rate: v.playbackRate, badge: badge(), paused: v.paused };
+        v.pause(); await W(200);
+        space('keydown'); await W(600);
+        out.pausedHold = { rate: v.playbackRate, paused: v.paused };
+        space('keyup'); await W(300);
+        out.pausedRelease = { rate: v.playbackRate, paused: v.paused };
+        await v.play();
+
+        // Picture & Audio tab: one preview per colour look, drawn from the current frame
+        document.getElementById('tabAv').click(); await W(300);
+        const thumbs = [...document.querySelectorAll('#avTabContent .look-thumb canvas')];
+        const px = (c) => [...c.getContext('2d').getImageData(c.width >> 1, c.height >> 1, 1, 1).data.slice(0, 3)];
+        out.thumbs = { count: thumbs.length, noirGrey: (([r, g, b]) => Math.max(r, g, b) - Math.min(r, g, b) <= 2)(px(thumbs[thumbs.length - 1])) };
+
+        const act = (a) => document.querySelector('#avTabContent [data-act="' + a + '"]').click();
+        for (const a of ['look:noir', 'deband', 'dn:high', 'enhlow']) { act(a); await W(200); }
+        await W(800);
+        const cv = document.querySelector('.enhance-canvas');
+        const frame = () => { const x = document.createElement('canvas').getContext('2d'); x.canvas.width = cv.width; x.canvas.height = cv.height; x.drawImage(cv, 0, 0);
+            const d = x.getImageData(0, 0, cv.width, cv.height).data; let lit = 0, colour = 0;
+            for (let i = 0; i < d.length; i += 4 * 101) { if (d[i] + d[i + 1] + d[i + 2] > 60) lit++; if (Math.max(d[i], d[i + 1], d[i + 2]) - Math.min(d[i], d[i + 1], d[i + 2]) > 6) colour++; }
+            return { lit, colour }; };
+        out.filters = { active: VideoEnhancer.active, ...frame(), msg: ${PAGE.feedback} };
+
+        // Anime4K needs WebGPU; without it the setting falls back to standard and says why
+        act('up:anime4k'); await W(5000);
+        out.a4k = { gpu: !!navigator.gpu, active: VideoEnhancer.anime4kActive, upscale: JSON.parse(localStorage.getItem('echoplay:settings')).upscale, ...frame() };
+
+        // Sound modes and the 10-band EQ
+        act('eqp:action'); await W(200);
+        // what the filters really do at each band centre, overlap between bands included
+        const want = JSON.parse(localStorage.getItem('echoplay:settings')).eq;
+        const heard = SpeechSyncEngine.eqResponse(SpeechSyncEngine.EQ_FREQS);
+        out.eqErr = Math.max(...heard.map((db, i) => Math.abs(db - want[i])));
+        out.eq = { bands: document.querySelectorAll('#avTabContent .eq-grid input').length, engine: SpeechSyncEngine.EQ_FREQS.length,
+            gains: JSON.parse(localStorage.getItem('echoplay:settings')).eq.join(','), shown: document.querySelector('#avTabContent [data-av-val="eq0"]').textContent };
+        const s9 = document.querySelector('#avTabContent input[data-av="eq9"]'); s9.value = '-6'; s9.dispatchEvent(new Event('input', { bubbles: true }));
+        out.eq.custom = JSON.parse(localStorage.getItem('echoplay:settings')).eqPreset;
+        act('eqp:dialog'); await W(200);
+
+        // Subtitle font
+        document.getElementById('tabTools').click(); await W(200);
+        document.querySelector('#toolsTabContent [data-act="font:verdana"]').click(); await W(200);
+        out.font = [...document.querySelectorAll('style')].some(s => /::cue[^}]*Verdana/.test(s.textContent));
+        return out;`, '"subFont":"verdana"', 90000);
+
+    assert.deepStrictEqual(first.skip, { hidden: true, notSkipped: true }, JSON.stringify(first.skip));
+    assert.deepStrictEqual(first.hold, { rate: 2, badge: true });
+    assert.deepStrictEqual(first.release, { rate: 1, badge: false, paused: false });
+    assert.deepStrictEqual(first.pausedHold, { rate: 2, paused: false });
+    assert.deepStrictEqual(first.pausedRelease, { rate: 1, paused: true });
+    assert.deepStrictEqual(first.thumbs, { count: 8, noirGrey: true });
+    assert.ok(first.filters.active && first.filters.lit > 50 && first.filters.colour === 0 && !first.filters.msg, 'filters: ' + JSON.stringify(first.filters));
+    if (first.a4k.gpu) assert.ok(first.a4k.active && first.a4k.upscale === 'anime4k' && first.a4k.lit > 50, 'Anime4K: ' + JSON.stringify(first.a4k));
+    else assert.strictEqual(first.a4k.upscale, 'standard', 'no WebGPU: falls back');
+    assert.ok(first.eqErr < 0.1, 'EQ response off by ' + first.eqErr + ' dB');
+    assert.deepStrictEqual(first.eq, { bands: 10, engine: 10, gains: '5,4,2,0,-1,0,2,3,3,2', shown: '+5', custom: 'custom' });
+    assert.strictEqual(first.font, true);
+
+    // After a restart every choice is back and the filter pipeline runs again on its own
+    const second = await helpers.withApp(f, prof, `
+        await W(1500);
+        const s = JSON.parse(localStorage.getItem('echoplay:settings'));
+        document.getElementById('tabAv').click(); await W(300);
+        const on = (a) => document.querySelector('#avTabContent [data-act="' + a + '"]').classList.contains('active');
+        return { look: s.look, deband: s.deband, denoise: s.denoise, enhance: s.enhance, eqPreset: s.eqPreset, subFont: s.subFont,
+            active: VideoEnhancer.active, tiles: on('look:noir') && on('dn:high') && on('deband') && on('eqp:dialog'),
+            font: [...document.querySelectorAll('style')].some(st => /::cue[^}]*Verdana/.test(st.textContent)) };`);
+    assert.deepStrictEqual(second, { look: 'noir', deband: true, denoise: 'high', enhance: 'low', eqPreset: 'dialog', subFont: 'verdana', active: true, tiles: true, font: true }, JSON.stringify(second));
+});
+
+test('echoplay:// from the extension: an HLS stream without .m3u8 plays, with the embed\'s Referer', async () => {
+    const hlsDir = media('09_HLS coklu kalite');
+    const referers = [];
+    const server = require('node:http').createServer((req, res) => {
+        referers.push(req.headers.referer || '');
+        // A host that checks Referer, like protected anime CDNs
+        if (req.headers.referer !== 'https://player.example/') { res.writeHead(403); return res.end(); }
+        const name = req.url.startsWith('/stream') ? 'master.m3u8' : decodeURIComponent(req.url.slice(1).split('?')[0]);
+        const p = path.join(hlsDir, name);
+        if (!p.startsWith(hlsDir) || !fs.existsSync(p)) { res.writeHead(404); return res.end(); }
+        res.writeHead(200, { 'Content-Type': name.endsWith('.m3u8') ? 'application/vnd.apple.mpegurl' : 'video/mp2t', 'Access-Control-Allow-Origin': '*' });
+        fs.createReadStream(p).pipe(res);
+    });
+    await new Promise(r => server.listen(0, '127.0.0.1', r));
+    try {
+        const stream = `http://127.0.0.1:${server.address().port}/stream?id=7`;
+        const proto = 'echoplay://open?' + new URLSearchParams({ url: stream, type: 'hls', title: 'EchoTest 3. Bölüm', referer: 'https://player.example' });
+        const r = await withApp(proto, `
+            ${PAGE.waitFor('v.currentTime > 1', 20000)}
+            return { t: v.currentTime, hls: !!window.hlsInstance, title: document.getElementById('videoTitle').textContent };`);
+        assert.ok(r.t > 1 && r.hls, JSON.stringify(r));
+        assert.match(r.title, /EchoTest/);
+        assert.ok(referers.length && referers.every(x => x === 'https://player.example/'), JSON.stringify([...new Set(referers)]));
+    } finally { server.close(); }
 });

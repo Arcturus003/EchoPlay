@@ -14,8 +14,8 @@
     let nightMode = false;
     let boost = 1;          // volume above 100%, applied on top of the night-mode makeup gain
     let limiter = null;
-    const EQ_FREQS = [60, 230, 910, 3600, 14000];
-    let eqGains = [0, 0, 0, 0, 0];
+    const EQ_FREQS = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
+    let eqGains = EQ_FREQS.map(() => 0);
     let eqFilters = [];
     let audioAnalyser = null;
     let isAudioEngineInitialized = false;
@@ -60,12 +60,13 @@
                 nightCompressor.attack.value = 0.005;
                 nightCompressor.release.value = 0.25;
 
-                // 5-band peaking equalizer (60Hz, 230Hz, 910Hz, 3.6kHz, 14kHz)
+                // 10-band octave equalizer (31 Hz .. 16 kHz), all peaking: a shelf only reaches half its gain
+                // at its own frequency, so the end sliders would read +12 and give +6
                 eqFilters = EQ_FREQS.map((freq, i) => {
                     const f = audioCtx.createBiquadFilter();
                     f.type = 'peaking';
                     f.frequency.value = freq;
-                    f.Q.value = 1.0;
+                    f.Q.value = 1.4;
                     f.gain.value = eqGains[i] || 0;
                     return f;
                 });
@@ -252,11 +253,44 @@
         }
         if (!init(videoElement)) return false;
         eqGains = next;
-        for (let i = 0; i < eqFilters.length; i++) eqFilters[i].gain.value = eqGains[i];
+        applyEqGains();
         return true;
     }
 
+    // Neighbouring octave bands overlap (a +12 dB band adds ~2.5 dB to the next one), so the filters get
+    // corrected gains: a few Jacobi steps until the summed response at every band centre is what the
+    // sliders say. Limited to ±18 dB per filter.
+    function applyEqGains() {
+        const set = eqGains.slice();
+        for (let i = 0; i < eqFilters.length; i++) eqFilters[i].gain.value = set[i];
+        if (!eqGains.some(g => g !== 0)) return;
+        for (let step = 0; step < 12; step++) {
+            const got = eqResponse(EQ_FREQS);
+            let worst = 0;
+            for (let i = 0; i < set.length; i++) {
+                const err = eqGains[i] - got[i];
+                worst = Math.max(worst, Math.abs(err));
+                set[i] = Math.max(-18, Math.min(18, set[i] + err));
+                eqFilters[i].gain.value = set[i];
+            }
+            if (worst < 0.05) break;
+        }
+    }
+
+    // Combined EQ gain in dB at each frequency, from the live filters (null before the engine starts)
+    function eqResponse(freqs) {
+        if (!eqFilters.length) return null;
+        const f = Float32Array.from(freqs), mag = new Float32Array(f.length), ph = new Float32Array(f.length);
+        const db = new Float64Array(f.length);
+        for (const flt of eqFilters) {
+            flt.getFrequencyResponse(f, mag, ph);
+            for (let i = 0; i < f.length; i++) db[i] += 20 * Math.log10(mag[i]);
+        }
+        return Array.from(db);
+    }
+
     window.SpeechSyncEngine = {
+        eqResponse,
         init,
         getInstantAudioEnergy,
         setMuted,

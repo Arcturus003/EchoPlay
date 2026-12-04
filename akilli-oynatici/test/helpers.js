@@ -161,17 +161,32 @@ const PAGE = {
     waitFor: (cond, ms = 15000) => `{ const t0 = Date.now(); while (!(${cond}) && Date.now() - t0 < ${ms}) await new Promise(r => setTimeout(r, 200)); }`
 };
 
+// Chromium writes localStorage to disk seconds after a change; tests kill the app, so a restart test
+// first waits until `needle` (part of the saved JSON) is in the profile's storage files
+async function storedOnDisk(profile, needle, ms = 20000) {
+    const dir = path.join(profile, 'Local Storage', 'leveldb');
+    const has = () => fs.existsSync(dir) && fs.readdirSync(dir).some(f => {
+        try { return fs.readFileSync(path.join(dir, f), 'latin1').includes(needle); } catch (e) { return false; }   // LOCK is held
+    });
+    for (const t0 = Date.now(); Date.now() - t0 < ms; await wait(200)) if (has()) return true;
+    return has();
+}
+
 // Opens `file` in the app on `profile`, waits until it plays, then runs `body`: the body of an async
 // function in the page, where `v` is the video and `W(ms)` waits. Returns what `body` returns.
-async function withApp(file, profile, body) {
+// `saved`: wait until this text is in localStorage on disk before closing (for restart tests);
+// `savedMs`: how long to wait for it (Chromium delays commits after many writes).
+async function withApp(file, profile, body, saved, savedMs) {
     const app = await launchApp(file, profile);
     try {
-        return await app.evaluate(`await (async () => { const W = ms => new Promise(r => setTimeout(r, ms));
+        const r = await app.evaluate(`await (async () => { const W = ms => new Promise(r => setTimeout(r, ms));
             ${PAGE.waitFor(PAGE.video)}
             const v = ${PAGE.video};
             ${PAGE.waitFor('v.currentTime > 1 || v.error')}
             ${body} })()`);
+        if (saved && !(await storedOnDisk(profile, saved, savedMs))) throw new Error('not saved to disk: ' + saved);
+        return r;
     } finally { await app.close(); }
 }
 
-module.exports = { withApp, APP, TV, media, tmp, ffmpeg, mkvmerge, wait, ffmpegCount, serve, launchApp, launchPage, PAGE };
+module.exports = { withApp, storedOnDisk, APP, TV, media, tmp, ffmpeg, mkvmerge, wait, ffmpegCount, serve, launchApp, launchPage, PAGE };
