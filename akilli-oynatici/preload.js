@@ -21,6 +21,9 @@ contextBridge.exposeInMainWorld('electronAPI', {
   onOpenExternalFile: (callback) => {
     ipcRenderer.on('open-external-file', (_event, filePath) => callback(filePath));
   },
+  onOpenExternalUrl: (callback) => {
+    ipcRenderer.on('open-external-url', (_event, data) => callback(data));
+  },
   toFileUrl: (filePath) => {
     try {
       return pathToFileURL(filePath).href;

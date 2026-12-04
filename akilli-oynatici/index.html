@@ -229,18 +229,29 @@
         .icon-btn:hover { background: var(--accent-fill-hover); }
         .ghost-btn { width: auto; flex: none; border: 1px solid var(--line-strong); font-size: 12.5px; padding: 6px 10px; color: var(--text); }
 
-        #settingsMenu { width: 320px; padding: 0; }
+        #settingsMenu { width: 356px; padding: 0; }
         .menu-tabs { display: flex; padding: 4px 6px 0; border-bottom: 1px solid var(--line); }
         .menu-tab {
             background: none; border: 0; font: inherit;
-            flex: 1; text-align: center; padding: 11px 5px 10px; cursor: pointer; color: var(--text-3);
-            font-weight: 600; font-size: 13.5px; border-bottom: 2px solid transparent; margin-bottom: -1px;
+            flex: 1; text-align: center; padding: 11px 4px 10px; cursor: pointer; color: var(--text-3);
+            font-weight: 600; font-size: 12.5px; white-space: nowrap; border-bottom: 2px solid transparent; margin-bottom: -1px;
             transition: color 0.15s, border-color 0.15s;
         }
         .menu-tab:hover { color: var(--text); }
         .menu-tab.active { color: var(--accent-text); border-bottom-color: var(--accent); }
         .menu-body { padding: 8px; }
-        #toolsTabContent { max-height: 340px; overflow-x: hidden; overflow-y: auto; }
+        #toolsTabContent, #avTabContent { max-height: 360px; overflow-x: hidden; overflow-y: auto; }
+        .av-sec-head {
+            display: flex; align-items: center; justify-content: space-between;
+            font-size: 11.5px; font-weight: 700; color: var(--text-3); text-transform: uppercase; letter-spacing: 0.04em;
+            margin: 6px 4px 4px;
+        }
+        .av-reset { background: none; border: 0; color: var(--accent-text); font-size: 11.5px; font-weight: 600; cursor: pointer; padding: 2px 4px; }
+        .av-reset:hover { text-decoration: underline; }
+        .av-slider-row { display: grid; grid-template-columns: 78px 1fr 44px; align-items: center; gap: 8px; padding: 4px 4px; font-size: 12.5px; color: var(--text-2); }
+        .av-slider-row input[type="range"] { width: 100%; accent-color: var(--accent); cursor: pointer; height: 4px; }
+        .av-slider-row .av-val { text-align: right; font-variant-numeric: tabular-nums; color: var(--text-3); font-size: 12px; }
+        .av-divider { border-top: 1px solid var(--line); margin: 8px 0 4px; }
         .tool-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 7px 4px; font-size: 12.5px; color: var(--text-2); }
         .tool-row + .tool-row { border-top: 1px solid var(--line); }
         .tool-row > span:first-child { min-width: 0; }

@@ -3,7 +3,7 @@ const { test } = require('node:test');
 const assert = require('node:assert');
 const { spawn } = require('node:child_process');
 const path = require('node:path');
-const { pickStream, rootDomain, isYouTubeVideo } = require('../../../video-aggregator-extension/shared.js');
+const { pickStream, rootDomain, isYouTubeVideo, buildDesktopUrl } = require('../../../video-aggregator-extension/shared.js');
 const HOST = path.resolve(__dirname, '../../../video-aggregator-extension/native-host/host.js');
 const { pick } = require(HOST);
 
@@ -78,4 +78,20 @@ function ask(message, env) {
 test('YouTube helper answers over native messaging and runs yt-dlp only for YouTube', async () => {
     assert.match((await ask({ url: 'https://evil.example/watch?v=abc' })).error, /YouTube/);
     assert.match((await ask({ url: 'https://www.youtube.com/watch?v=abc' }, { ECHOPLAY_YTDLP: path.join(__dirname, 'no-such-ytdlp') })).error, /yt-dlp bulunamad/);
+});
+
+test('buildDesktopUrl encodes stream URL, site referer, title and YouTube subtitle into echoplay://', () => {
+    const u = new URL(buildDesktopUrl(
+        { url: 'https://anime.example/ep/1', title: 'Dr. Stone 1. Bölüm' },
+        'https://cdn.example/master.m3u8?t=1',
+        'hls',
+        { url: 'https://www.youtube.com/api/timedtext?fmt=json3', label: 'Türkçe' }
+    ));
+    assert.strictEqual(u.protocol, 'echoplay:');
+    assert.strictEqual(u.searchParams.get('url'), 'https://cdn.example/master.m3u8?t=1');
+    assert.strictEqual(u.searchParams.get('type'), 'hls');
+    assert.strictEqual(u.searchParams.get('referer'), 'https://anime.example');
+    assert.strictEqual(u.searchParams.get('title'), 'Dr. Stone 1. Bölüm');
+    assert.strictEqual(u.searchParams.get('ytSub'), 'https://www.youtube.com/api/timedtext?fmt=json3');
+    assert.strictEqual(u.searchParams.get('ytSubLabel'), 'Türkçe');
 });

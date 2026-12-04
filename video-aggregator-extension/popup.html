@@ -18,11 +18,23 @@
     h1 img { width: 20px; height: 20px; }
     p { margin: 0 0 12px; color: var(--text-2); }
     button { font: inherit; cursor: pointer; }
-    #findVideoBtn {
-      width: 100%; padding: 10px 14px; border: 0; border-radius: 8px;
-      background: var(--accent-fill); color: #fff; font-weight: 600; transition: background 0.15s;
+    .btn-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    #findVideoBtn, #openDesktopBtn {
+      width: 100%; padding: 10px 10px; border: 0; border-radius: 8px;
+      font-weight: 600; transition: background 0.15s;
     }
+    #findVideoBtn { background: var(--accent-fill); color: #fff; }
     #findVideoBtn:hover { background: var(--accent-fill-hover); }
+    #openDesktopBtn { background: var(--surface-2); color: var(--text); border: 1px solid var(--line); }
+    #openDesktopBtn:hover { background: #333342; }
+    button:disabled { opacity: 0.6; cursor: wait; }
+    .stream-row { display: flex; gap: 4px; align-items: stretch; }
+    .stream-row .stream { flex: 1; min-width: 0; }
+    .stream-desk {
+      flex: none; padding: 0 9px; border: 1px solid var(--line); border-radius: 8px;
+      background: var(--surface); color: var(--text-2); font-size: 13px;
+    }
+    .stream-desk:hover { background: var(--surface-2); color: #fff; }
     button:focus-visible { outline: 2px solid var(--accent-text); outline-offset: 2px; }
     .kbd { color: var(--text-3); font-size: 12px; text-align: center; margin-top: 6px; }
     #status { margin-top: 10px; padding: 8px 10px; border-radius: 8px; background: rgba(244,67,54,0.12); color: #ff8a80; font-size: 12px; }
@@ -44,7 +56,10 @@
 <body>
   <h1><img src="icon.png" alt=""> Benim Oynatıcım</h1>
   <p>Sayfadaki videoyu bulup kendi oynatıcında açar.</p>
-  <button id="findVideoBtn">Oynatıcımla Aç</button>
+  <div class="btn-row">
+    <button id="findVideoBtn">Tarayıcıda Aç</button>
+    <button id="openDesktopBtn" title="Kurulu EchoPlay masaüstü uygulamasında aç">Masaüstünde Aç</button>
+  </div>
   <div class="kbd">Doğrudan açmak için: Alt+Shift+V</div>
   <div id="status" role="alert" hidden></div>
   <div id="streamsHead" hidden>Bu sekmede yakalanan videolar</div>

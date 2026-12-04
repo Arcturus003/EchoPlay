@@ -14,6 +14,9 @@
     let nightMode = false;
     let boost = 1;          // volume above 100%, applied on top of the night-mode makeup gain
     let limiter = null;
+    const EQ_FREQS = [60, 230, 910, 3600, 14000];
+    let eqGains = [0, 0, 0, 0, 0];
+    let eqFilters = [];
     let audioAnalyser = null;
     let isAudioEngineInitialized = false;
 
@@ -57,6 +60,16 @@
                 nightCompressor.attack.value = 0.005;
                 nightCompressor.release.value = 0.25;
 
+                // 5-band peaking equalizer (60Hz, 230Hz, 910Hz, 3.6kHz, 14kHz)
+                eqFilters = EQ_FREQS.map((freq, i) => {
+                    const f = audioCtx.createBiquadFilter();
+                    f.type = 'peaking';
+                    f.frequency.value = freq;
+                    f.Q.value = 1.0;
+                    f.gain.value = eqGains[i] || 0;
+                    return f;
+                });
+
                 // Bağlantılar
                 // Limiter after the gain: a boosted or night-mode signal stays below clipping
                 limiter = audioCtx.createDynamicsCompressor();
@@ -66,7 +79,9 @@
                 limiter.attack.value = 0.002;
                 limiter.release.value = 0.1;
 
-                audioSourceNode.connect(speakerGainNode);
+                let node = audioSourceNode;
+                for (const f of eqFilters) { node.connect(f); node = f; }
+                node.connect(speakerGainNode);
                 speakerGainNode.connect(limiter);
                 limiter.connect(audioCtx.destination);
 
@@ -214,16 +229,30 @@
     function setNightMode(videoElement, on) {
         if (!init(videoElement)) return false;
         nightMode = on;
-        try { audioSourceNode.disconnect(speakerGainNode); } catch (e) {}
-        try { audioSourceNode.disconnect(nightCompressor); } catch (e) {}
+        const eqOut = eqFilters.length ? eqFilters[eqFilters.length - 1] : audioSourceNode;
+        try { eqOut.disconnect(speakerGainNode); } catch (e) {}
+        try { eqOut.disconnect(nightCompressor); } catch (e) {}
         try { nightCompressor.disconnect(); } catch (e) {}
         if (on) {
-            audioSourceNode.connect(nightCompressor);
+            eqOut.connect(nightCompressor);
             nightCompressor.connect(speakerGainNode);
         } else {
-            audioSourceNode.connect(speakerGainNode);
+            eqOut.connect(speakerGainNode);
         }
         setMuted(false);
+        return true;
+    }
+
+    function setEQ(videoElement, gains) {
+        const next = EQ_FREQS.map((_, i) => Math.max(-12, Math.min(12, Number(gains && gains[i]) || 0)));
+        const active = next.some(g => g !== 0);
+        if (!active && !isAudioEngineInitialized) {
+            eqGains = next;
+            return true;
+        }
+        if (!init(videoElement)) return false;
+        eqGains = next;
+        for (let i = 0; i < eqFilters.length; i++) eqFilters[i].gain.value = eqGains[i];
         return true;
     }
 
@@ -233,6 +262,8 @@
         setMuted,
         setBoost,
         setNightMode,
+        setEQ,
+        EQ_FREQS,
         startVAD,
         stopVAD,
         findSpeech,

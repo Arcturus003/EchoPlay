@@ -117,3 +117,21 @@ test('a page that loads a stream gets an "EchoPlay\'de aç" button that opens th
     assert.ok(player, 'player opened with the stream');
     await bg.ev(`await chrome.tabs.remove(${tabId})`);
 });
+
+test('the page button shows why it could not open a video', async () => {
+    const site = await listen((q, res) => { res.writeHead(200, { 'Content-Type': 'text/html' }); res.end('<title>Boş</title><p>video yok</p>'); });
+    const tabId = await bg.ev(`(await chrome.tabs.create({ url: ${JSON.stringify(site + '/')} })).id`);
+    await W(1500);
+    await bg.ev(`await chrome.scripting.executeScript({ target: { tabId: ${tabId} }, func: injectOpenButton }); true`);
+    const page = await connect((await targets()).find(t => t.type === 'page' && t.url.startsWith(site)));
+    const box = await page.ev(`(() => { const r = [...document.documentElement.querySelectorAll('div')].find(e => e.style.zIndex === '2147483647').getBoundingClientRect();
+        return { x: r.left + 30, y: r.top + r.height / 2 }; })()`);
+    for (const type of ['mousePressed', 'mouseReleased']) await page.send('Input.dispatchMouseEvent', { type, ...box, button: 'left', clickCount: 1 });
+    await W(1500);
+    // The shadow root is closed: read the label through the accessibility tree
+    const { result } = await page.send('Accessibility.getFullAXTree', {});
+    const texts = result.nodes.map(n => n.name && n.name.value).filter(Boolean).join(' | ');
+    page.close();
+    await bg.ev(`await chrome.tabs.remove(${tabId})`);
+    assert.match(texts, /Sayfada video bulunamadı/);
+});

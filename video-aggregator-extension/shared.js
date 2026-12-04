@@ -72,4 +72,34 @@ function openPlayer(tab, url, type, sub) {
   return chrome.tabs.create({ url: chrome.runtime.getURL('player.html?' + q), index: tab.index + 1 });
 }
 
-if (typeof module !== 'undefined') module.exports = { pickStream, rootDomain, isYouTubeVideo };
+function buildDesktopUrl(tab, url, type, sub) {
+  let referer = '';
+  try {
+    if (tab && tab.url && /^https?:/i.test(tab.url)) referer = new URL(tab.url).origin;
+  } catch {}
+  const params = new URLSearchParams({ url, type: type || 'video', title: (tab && tab.title) || '' });
+  if (referer) params.set('referer', referer);
+  if (sub && sub.url) {
+    params.set('ytSub', sub.url);
+    params.set('ytSubLabel', sub.label || 'Türkçe');
+  }
+  return 'echoplay://open?' + params.toString();
+}
+
+async function openInDesktop(tab, url, type, sub) {
+  const protoUrl = buildDesktopUrl(tab, url, type, sub);
+  const created = await chrome.tabs.create({ url: protoUrl, active: true, index: (tab && typeof tab.index === 'number') ? tab.index + 1 : undefined });
+  // Close the temporary protocol-launcher tab once Windows hands off to EchoPlay
+  if (created && created.id) {
+    setTimeout(() => {
+      chrome.tabs.get(created.id).then(t => {
+        if (t && (!t.url || t.url === 'about:blank' || t.url.startsWith('echoplay://'))) {
+          chrome.tabs.remove(created.id).catch(() => {});
+        }
+      }).catch(() => {});
+    }, 3000);
+  }
+  return created;
+}
+
+if (typeof module !== 'undefined') module.exports = { pickStream, rootDomain, isYouTubeVideo, buildDesktopUrl };
