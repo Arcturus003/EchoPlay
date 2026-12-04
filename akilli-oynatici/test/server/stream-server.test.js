@@ -29,7 +29,7 @@ test('conversion decisions for each codec mix', async () => {
         ['02_Sintel (2010) 720p.mkv', true, false, 1, 10],             // AC3: audio only
         [CLIP, true, false, 1, 3],
         ['04_ToS klip - HEVC 10bit + EAC3.mkv', true, true, 1, 0],
-        ['05_ToS klip - AV1 + Opus.webm', false, true, 1, 0],          // plays directly; transcode flag only used if streamed
+        ['05_ToS klip - AV1 + Opus.webm', false, false, 1, 0],         // plays directly; streamed, AV1 is copied, not re-encoded
         ['06_ToS klip - VP9 + AC3.mkv', true, true, 1, 0],
         ['07_ToS klip - iki ses DTS + AAC.mkv', true, false, 2, 0],   // first track DTS
     ];

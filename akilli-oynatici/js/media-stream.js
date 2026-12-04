@@ -130,18 +130,20 @@
     }
 
     // getUrl(startSeconds, audioIndex) -> Promise<string>
-    function loadTransmux(videoElement, { duration, audioIndex = 0, audioOnly = false, getUrl, onError }) {
+    function loadTransmux(videoElement, { duration, audioIndex = 0, audioOnly = false, start = 0, videoType = 'video/mp4; codecs="avc1.640028, mp4a.40.2"', getUrl, onError }) {
         stopTransmux();
         if (window.hlsInstance) { window.hlsInstance.destroy(); window.hlsInstance = null; }
 
         const ms = new MediaSource();
         const objectUrl = URL.createObjectURL(ms);
-        const state = { video: videoElement, audioIndex, controller: null, sb: null, resume: null, generation: 0, objectUrl };
+        // pending: the start of a request whose data hasn't arrived yet
+        const state = { video: videoElement, audioIndex, controller: null, sb: null, resume: null, generation: 0, objectUrl, pending: null };
         transmux = state;
         videoElement.src = objectUrl;
 
         async function feed(start) {
             const gen = ++state.generation;
+            state.pending = start;
             if (state.controller) state.controller.abort();
             if (state.resume) { state.resume(); state.resume = null; }
             state.controller = new AbortController();
@@ -168,6 +170,7 @@
                 for (;;) {
                     const { done, value } = await reader.read();
                     if (done || gen !== state.generation) break;
+                    if (sb.buffered.length) state.pending = null;   // media, not only the init segment, is in
                     await waitIdle(sb);
                     // Throttle: don't decode the whole file into memory
                     while (gen === state.generation && bufferedAhead(sb, videoElement.currentTime) > AHEAD_MAX) {
@@ -196,6 +199,7 @@
                     ms.endOfStream();
                 }
             } catch (e) {
+                if (gen === state.generation) state.pending = null;
                 if (e.name !== 'AbortError' && gen === state.generation) {
                     console.warn('[MediaStreamAdapter] Transmux akış hatası:', e);
                     onError && onError(e);
@@ -205,7 +209,11 @@
 
         state.onSeeking = () => {
             if (state.resume) { state.resume(); state.resume = null; }
-            if (!isBuffered(state.sb, videoElement.currentTime)) feed(videoElement.currentTime);
+            const t = videoElement.currentTime;
+            // A request for about this spot is still coming: a second seek there (resume + audio switch both seek
+            // on load) would only restart ffmpeg. Its first keyframe can land a little after its start.
+            if (state.pending !== null && t > state.pending - 1 && t < state.pending + 3) return;
+            if (!isBuffered(state.sb, t)) feed(t);
         };
         state.onTimeUpdate = () => {
             if (state.resume) { state.resume(); state.resume = null; }
@@ -213,10 +221,10 @@
 
         ms.addEventListener('sourceopen', () => {
             if (duration > 0) ms.duration = duration;
-            state.sb = ms.addSourceBuffer(audioOnly ? 'audio/mp4; codecs="mp4a.40.2"' : 'video/mp4; codecs="avc1.640028, mp4a.40.2"');
+            state.sb = ms.addSourceBuffer(audioOnly ? 'audio/mp4; codecs="mp4a.40.2"' : videoType);
             videoElement.addEventListener('seeking', state.onSeeking);
             videoElement.addEventListener('timeupdate', state.onTimeUpdate);
-            feed(0);
+            feed(start);
             videoElement.play().catch(() => {});
         }, { once: true });
 
