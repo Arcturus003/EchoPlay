@@ -1,7 +1,7 @@
 // File name -> title / season / episode, as used for the title bar and the subtitle search.
 const test = require('node:test');
 const assert = require('node:assert');
-const { parse, burnedInSubs } = require('../../js/metadata.js');
+const { parse, burnedInSubs, aniSkip } = require('../../js/metadata.js');
 
 const cases = {
     'anime fansub releases': [
@@ -97,4 +97,18 @@ test('remembered audio/subtitle choice picks the matching track in the next file
     assert.strictEqual(pickTrack(tracks, { language: 'und', title: 'Türkçe Dublaj' }), tracks[1]); // untagged: by title
     assert.strictEqual(pickTrack(tracks, { language: 'fre', title: 'Français' }), null);
     assert.strictEqual(pickTrack(tracks, null), null);
+});
+
+test('aniSkip: AniList id, then AniSkip times as skip segments; nothing on a miss', async () => {
+    const reply = (mal, skip) => async (url) => (url.includes('anilist') ? { data: { Media: { idMal: mal } } } : skip);
+    const found = { found: true, results: [
+        { skipType: 'op', interval: { startTime: 153.3, endTime: 243.3 } },
+        { skipType: 'ed', interval: { startTime: 1370, endTime: 1460 } }] };
+    assert.deepStrictEqual(await aniSkip(reply(52991, found), 'Sousou no Frieren', 5, 1470), [
+        { type: 'op', start: 153.3, end: 243.3, source: 'AniSkip' },
+        { type: 'ed', start: 1370, end: 1460, source: 'AniSkip' }]);
+    assert.deepStrictEqual(await aniSkip(reply(null, found), 'Breaking Bad', 5, 2800), []);   // not an anime
+    assert.deepStrictEqual(await aniSkip(reply(52991, { found: false, results: [] }), 'Frieren', 5, 1200), []);
+    assert.deepStrictEqual(await aniSkip(async () => { throw new Error('offline'); }, 'Frieren', 5, 1470), []);
+    assert.deepStrictEqual(await aniSkip(reply(52991, found), 'Frieren', 0, 1470), []);   // no episode number
 });

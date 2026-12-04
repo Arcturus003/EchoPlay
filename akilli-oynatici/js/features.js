@@ -15,11 +15,18 @@
         get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
         set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
     };
-    const settings = Object.assign({ autoNext: true, autoSubs: true, subHidden: false, subPos: 'bottom', skipSecs: 10, speed: 1, volume: 1, muted: false, night: false, dialogSkip: false, autoSkip: false, zoom: 'fit', enhance: 'off', subSize: 100, subColor: '#ffffff', subBg: 'none' }, store.get('echoplay:settings', {}));
+    const settings = Object.assign({
+        autoNext: true, autoSubs: true, subHidden: false, subPos: 'bottom', skipSecs: 10,
+        speed: 1, volume: 1, muted: false, night: false, dialogSkip: false, autoSkip: false,
+        zoom: 'fit', enhance: 'off', subSize: 100, subColor: '#ffffff', subBg: 'none',
+        brightness: 100, contrast: 100, saturate: 100, rotate: 0, flipH: false,
+        eq: [0, 0, 0, 0, 0], eqPreset: 'normal'
+    }, store.get('echoplay:settings', {}));
+    if (!Array.isArray(settings.eq) || settings.eq.length !== 5) settings.eq = [0, 0, 0, 0, 0];
     const saveSettings = () => store.set('echoplay:settings', settings);
     const mediaKey = () => currentLocalVideoPath || (currentMeta && currentMeta.displayTitle) || '';
 
-    // ------------------------------------------------------------------ Tools tab
+    // ------------------------------------------------------------------ Tools & Picture/Audio tabs
     const tabTools = document.createElement('button');
     tabTools.id = 'tabTools';
     tabTools.textContent = 'Araçlar';
@@ -30,14 +37,25 @@
     toolsContent.style.display = 'none';
     speedTabContent.parentNode.appendChild(toolsContent);
 
+    const tabAv = document.createElement('button');
+    tabAv.id = 'tabAv';
+    tabAv.textContent = 'Görüntü & Ses';
+    tabAv.className = 'menu-tab';
+    tabSpeed.parentNode.appendChild(tabAv);
+    const avContent = document.createElement('div');
+    avContent.id = 'avTabContent';
+    avContent.style.display = 'none';
+    speedTabContent.parentNode.appendChild(avContent);
+
     const setTab = (active) => {
-        for (const [tab, content] of [[tabQuality, qualityTabContent], [tabSpeed, speedTabContent], [tabTools, toolsContent]]) {
+        for (const [tab, content] of [[tabQuality, qualityTabContent], [tabSpeed, speedTabContent], [tabTools, toolsContent], [tabAv, avContent]]) {
             const on = tab === active;
             tab.classList.toggle('active', on);
             content.style.display = on ? 'block' : 'none';
         }
     };
     tabTools.addEventListener('click', (e) => { e.stopPropagation(); setTab(tabTools); renderTools(); });
+    tabAv.addEventListener('click', (e) => { e.stopPropagation(); setTab(tabAv); renderAvTab(); });
     tabQuality.addEventListener('click', () => setTab(tabQuality));
     tabSpeed.addEventListener('click', () => setTab(tabSpeed));
 
@@ -119,11 +137,118 @@
         else if (!VideoEnhancer.start(video, settings.enhance === 'high' ? 0.8 : 0.4, () => fb('<i class="ph-bold ph-warning"></i> Görüntü iyileştirme bu videoda kullanılamıyor'))) {
             fb('<i class="ph-bold ph-warning"></i> Ekran kartı WebGL desteklemiyor'); return;
         }
+        applyPictureStyle();
         if (announce) fb(`<i class="ph-bold ph-sparkle"></i> Görüntü iyileştirme: ${ENHANCE.find(e => e[0] === settings.enhance)[1]}`);
     }
     setZoom(settings.zoom);
     if (settings.enhance !== 'off') video.addEventListener('loadeddata', () => setEnhance(settings.enhance), { once: true });
     const cycle = (list, cur) => list[(list.findIndex(x => x[0] === cur) + 1) % list.length][0];
+
+    // ------------------------------------------------------------------ Picture adjustments & 5-band Audio EQ
+    const EQ_BANDS = ['60 Hz', '230 Hz', '910 Hz', '3.6 kHz', '14 kHz'];
+    const EQ_PRESETS = {
+        normal: ['Normal', [0, 0, 0, 0, 0]],
+        dialog: ['Diyalog', [-2, 0, 4, 5, 1]],
+        bass: ['Bas', [6, 4, 0, -1, 1]],
+        cinema: ['Sinema', [4, 2, 0, 2, 4]]
+    };
+
+    function applyPictureStyle() {
+        const b = settings.brightness, c = settings.contrast, s = settings.saturate;
+        const filter = (b !== 100 || c !== 100 || s !== 100) ? `brightness(${b}%) contrast(${c}%) saturate(${s}%)` : '';
+        const rot = ((Number(settings.rotate) || 0) % 360 + 360) % 360;
+        const parts = [];
+        if (rot) {
+            parts.push(`rotate(${rot}deg)`);
+            if (rot === 90 || rot === 270) {
+                const w = video.clientWidth || 16, h = video.clientHeight || 9;
+                parts.push(`scale(${Math.min(w / h, h / w).toFixed(4)})`);
+            }
+        }
+        if (settings.flipH) parts.push('scaleX(-1)');
+        const transform = parts.join(' ');
+        for (const el of [video, videoWrapper.querySelector('.enhance-canvas')]) {
+            if (!el) continue;
+            el.style.filter = filter;
+            el.style.transform = transform;
+        }
+    }
+    window.addEventListener('resize', applyPictureStyle);
+    applyPictureStyle();
+
+    function applyEQ(quiet) {
+        const ok = SpeechSyncEngine.setEQ(video, settings.eq);
+        if (!ok && !quiet) fb('<i class="ph-bold ph-warning"></i> Ses ekolayzırı bu videoda kullanılamıyor');
+        return ok;
+    }
+
+    function renderAvTab() {
+        const slider = (id, label, min, max, step, val, unit) =>
+            `<div class="av-slider-row"><span>${label}</span><input type="range" data-av="${id}" min="${min}" max="${max}" step="${step}" value="${val}"><span class="av-val" data-av-val="${id}">${val > 0 && unit === ' dB' ? '+' : ''}${val}${unit}</span></div>`;
+        const presetsHtml = Object.entries(EQ_PRESETS)
+            .map(([k, [name]]) => btn('eqp:' + k, name, settings.eqPreset === k)).join('');
+        avContent.innerHTML = [
+            `<div class="av-sec-head"><span>Görüntü</span><button type="button" class="av-reset" data-av-act="resetPic">Sıfırla</button></div>`,
+            slider('brightness', 'Parlaklık', 50, 150, 5, settings.brightness, '%'),
+            slider('contrast', 'Kontrast', 50, 150, 5, settings.contrast, '%'),
+            slider('saturate', 'Doygunluk', 0, 200, 5, settings.saturate, '%'),
+            row(`Döndür (${settings.rotate}°)`, btn('rot', '+90°') + btn('flip', 'Aynala', settings.flipH)),
+            `<div class="av-divider"></div>`,
+            `<div class="av-sec-head"><span>Ses Ekolayzırı</span><button type="button" class="av-reset" data-av-act="resetEq">Sıfırla</button></div>`,
+            row('Profil', presetsHtml),
+            ...EQ_BANDS.map((lbl, i) => slider('eq' + i, lbl, -12, 12, 1, settings.eq[i] || 0, ' dB'))
+        ].join('');
+    }
+
+    avContent.addEventListener('input', (e) => {
+        const inp = e.target.closest('input[data-av]');
+        if (!inp) return;
+        e.stopPropagation();
+        const k = inp.dataset.av, val = Number(inp.value);
+        const valEl = avContent.querySelector(`[data-av-val="${k}"]`);
+        if (k.startsWith('eq')) {
+            const idx = Number(k.slice(2));
+            settings.eq[idx] = val;
+            settings.eqPreset = 'custom';
+            if (valEl) valEl.textContent = (val > 0 ? '+' : '') + val + ' dB';
+            avContent.querySelectorAll('[data-act^="eqp:"]').forEach(b => b.classList.remove('active'));
+            applyEQ();
+        } else {
+            settings[k] = val;
+            if (valEl) valEl.textContent = val + '%';
+            applyPictureStyle();
+        }
+        saveSettings();
+    });
+
+    avContent.addEventListener('click', (e) => {
+        const actBtn = e.target.closest('[data-av-act], [data-act]');
+        if (!actBtn) return;
+        e.stopPropagation();
+        const avAct = actBtn.dataset.avAct;
+        const act = actBtn.dataset.act;
+        if (avAct === 'resetPic') {
+            settings.brightness = 100; settings.contrast = 100; settings.saturate = 100;
+            settings.rotate = 0; settings.flipH = false;
+            applyPictureStyle(); saveSettings(); renderAvTab();
+        } else if (avAct === 'resetEq') {
+            settings.eq = [0, 0, 0, 0, 0]; settings.eqPreset = 'normal';
+            applyEQ(); saveSettings(); renderAvTab();
+        } else if (act === 'rot') {
+            settings.rotate = (settings.rotate + 90) % 360;
+            applyPictureStyle(); saveSettings(); renderAvTab();
+        } else if (act === 'flip') {
+            settings.flipH = !settings.flipH;
+            applyPictureStyle(); saveSettings(); renderAvTab();
+        } else if (act && act.startsWith('eqp:')) {
+            const p = act.slice(4);
+            if (EQ_PRESETS[p]) {
+                settings.eqPreset = p;
+                settings.eq = [...EQ_PRESETS[p][1]];
+                applyEQ(); saveSettings(); renderAvTab();
+            }
+        }
+    });
 
     // ------------------------------------------------------------------ Subtitle style
     // JASSUB inserts its canvas box next to the video; the wrapper is a flex row, so overlay it
@@ -575,7 +700,8 @@
             const n = listItems.length;
             if (n < 2) return;
             endCard.className = 'season';
-            endCard.innerHTML = `<h3>Sezon tamamlandı</h3><p>${escapeHtml((currentMeta && currentMeta.title) || '')} · ${n}/${n} bölüm izlendi</p>`
+            // Which episodes were really watched isn't kept: say what is known, the last one is done
+            endCard.innerHTML = `<h3>Sezon tamamlandı</h3><p>${escapeHtml((currentMeta && currentMeta.title) || '')} · ${n} bölümün sonuncusunu bitirdin</p>`
                 + `<div class="ticks">${'<i class="w"></i>'.repeat(Math.min(n, 60))}</div>`
                 + '<div class="end-row"><button class="btn btn-secondary btn-sm" data-a="close">Kapat</button></div>';
             endCard.hidden = false;
@@ -838,6 +964,7 @@
     // Night mode and dialog skip need the audio engine, which wants a loaded video: turn them on at the first one
     video.addEventListener('loadedmetadata', () => {
         if (settings.night && !nightOn) toggleNight(true);
+        if (settings.eq.some(g => g !== 0)) applyEQ(true);
         if (settings.dialogSkip && !isDialogSkipMode) document.getElementById('dialogSkipToggle').click();
     }, { once: true });
     document.getElementById('dialogSkipToggle').addEventListener('click', () => { settings.dialogSkip = isDialogSkipMode; saveSettings(); });

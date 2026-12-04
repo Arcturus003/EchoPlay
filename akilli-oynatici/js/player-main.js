@@ -1581,6 +1581,33 @@
         });
     }
 
+    // Remote stream handed off from the Chrome extension via echoplay://open?url=...
+    if (window.electronAPI && typeof window.electronAPI.onOpenExternalUrl === 'function') {
+        window.electronAPI.onOpenExternalUrl(async (data) => {
+            if (!data || !data.url) return;
+            lightsDown();
+            document.getElementById('bigPlayBtn').style.display = 'none';
+            currentLocalVideoPath = '';
+            resetFreezeWatch();
+            videoSrc = data.url;
+            currentMeta = detectVideoMetadata(data.title || data.url);
+            document.getElementById('videoTitle').textContent = currentMeta.displayTitle;
+            updateTrackMenus(null, '');
+            resetSubtitles();
+            loadMediaSource(data.url, '');
+            showFeedback('<i class="ph-bold ph-globe"></i> Tarayıcıdan açıldı: ' + escapeHtml(currentMeta.displayTitle), window.innerWidth / 2);
+            if (data.ytSub) {
+                try {
+                    const vtt = SubtitleEngine.youtubeJson3ToVtt(await (await fetch(data.ytSub)).json());
+                    if (videoSrc === data.url && vtt) {
+                        applySubtitle(vtt, data.ytSubLabel || 'Türkçe');
+                        currentSubtitleMode = 'auto';
+                    }
+                } catch {}
+            }
+        });
+    }
+
     // Desktop: probe first, then either play the file directly or through the ffmpeg transmux stream
     let activeTransmux = null;
     function startTransmux(filePath, meta, audioIndex) {

@@ -154,7 +154,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       if (!tab) return sendResponse({ error: 'Aktif sekme bulunamadı.' });
       const r = await findVideo(tab);
       if (r.error) return sendResponse({ error: r.error });
-      await openPlayer(tab, r.url, r.type, r.sub);
+      if (msg.target === 'desktop') {
+        if (r.type === 'iframe') return sendResponse({ error: 'Bu sayfa yalnızca tarayıcı içi gömülü oynatıcı (iframe) destekliyor.' });
+        await openInDesktop(tab, r.url, r.type, r.sub);
+      } else {
+        await openPlayer(tab, r.url, r.type, r.sub);
+      }
       sendResponse({ ok: true });
     })();
     return true;
@@ -225,9 +230,24 @@ function injectOpenButton() {
     .play{width:22px;height:22px;border-radius:50%;background:#f2b544;display:grid;place-items:center}
     .play::after{content:"";margin-left:2px;border-left:8px solid #1a1008;border-top:5px solid transparent;border-bottom:5px solid transparent}
     .x{color:#a08f7d;font-size:18px;padding:0 4px}.x:hover{color:#f4efe6}
-  </style><div class="pill"><button class="open" type="button"><span class="play"></span>EchoPlay'de aç</button>
+    .label{max-width:320px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.err .label{color:#ff8a8f}
+    .open[aria-busy="true"]{cursor:progress;color:#c9bcab}
+  </style><div class="pill"><button class="open" type="button"><span class="play"></span><span class="label" role="status">EchoPlay'de aç</span></button>
   <button class="x" type="button" aria-label="Kapat">×</button></div>`;
-  root.querySelector('.open').onclick = () => chrome.runtime.sendMessage({ action: 'openFromTab' });
+  const open = root.querySelector('.open'), label = root.querySelector('.label'), pill = root.querySelector('.pill');
+  // yt-dlp takes seconds on YouTube: one request at a time, and the popup's errors shown here too
+  open.onclick = async () => {
+    if (open.getAttribute('aria-busy') === 'true') return;
+    open.setAttribute('aria-busy', 'true');
+    pill.classList.remove('err');
+    label.textContent = 'Açılıyor…';
+    const r = await chrome.runtime.sendMessage({ action: 'openFromTab' }).catch(e => ({ error: e.message }));
+    open.removeAttribute('aria-busy');
+    const error = r && r.error;
+    pill.classList.toggle('err', !!error);
+    label.textContent = error || "EchoPlay'de aç";
+    label.title = error || '';
+  };
   root.querySelector('.x').onclick = () => host.remove();
   (document.body || document.documentElement).appendChild(host);
 }

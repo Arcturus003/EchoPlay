@@ -512,3 +512,51 @@ test('a preferred audio language does not undo the resume: the file continues wh
         return { t: v.currentTime, track: activeAudioTrackIndex, mse: v.src.startsWith('blob:') };`);
     assert.ok(r.t > 99 && r.t < 125 && r.track === 1 && r.mse, JSON.stringify(r));
 });
+
+test('ASS lift: bottom dialogue gets more margin, signs and top lines stay put', async () => {
+    const ass = [
+        '[Script Info]', 'PlayResY: 720', '',
+        '[V4+ Styles]',
+        'Format: Name, Fontname, Fontsize, Alignment, MarginL, MarginR, MarginV',
+        'Style: Default,Arial,40,2,10,10,30',
+        'Style: Top,Arial,40,8,10,10,30',
+        '', '[Events]',
+        'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
+        'Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,alt satır, virgüllü',
+        'Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,50,,kendi marjı olan',
+        'Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\an8}üste alınmış',
+        'Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\pos(100,200)}tabela',
+        'Dialogue: 0,0:00:01.00,0:00:02.00,Top,,0,0,0,,üst stil'
+    ].join('\n');
+    const out = await withApp(media('08_ToS klip - ASS altyazi + gomulu font.mkv'),
+        // URI-encoded: the page body is a template string that would eat the backslashes
+        `return EchoAss.lift(decodeURIComponent('${encodeURIComponent(ass)}'), 40).split(String.fromCharCode(10)).filter(l => l.startsWith('Dialogue:'));`);
+    assert.deepStrictEqual(out, [
+        'Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,70,,alt satır, virgüllü',   // style margin 30 + 40
+        'Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,90,,kendi marjı olan',     // own margin 50 + 40
+        'Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\an8}üste alınmış',
+        'Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\pos(100,200)}tabela',
+        'Dialogue: 0,0:00:01.00,0:00:02.00,Top,,0,0,0,,üst stil'
+    ]);
+});
+
+test('Picture & Audio tab applies brightness, rotation and 5-band EQ and persists them across restart', async () => {
+    const prof = profile('av-tab-persist');
+    const first = await helpers.withApp(media(CLIP), prof, `
+        document.getElementById('tabAv').click();
+        const b = document.querySelector('#avTabContent input[data-av="brightness"]');
+        b.value = '125'; b.dispatchEvent(new Event('input', { bubbles: true }));
+        document.querySelector('#avTabContent [data-act="rot"]').click();
+        document.querySelector('#avTabContent [data-act="eqp:dialog"]').click();
+        await W(2000);   // let localStorage reach the disk
+        return { filter: v.style.filter, transform: v.style.transform, eqVal: document.querySelector('#avTabContent [data-av-val="eq3"]').textContent };`);
+    assert.match(first.filter, /brightness\(125%\)/, JSON.stringify(first));
+    assert.match(first.transform, /rotate\(90deg\)/, JSON.stringify(first));
+    assert.strictEqual(first.eqVal, '+5 dB', JSON.stringify(first));
+    const second = await helpers.withApp(media(CLIP), prof, `
+        document.getElementById('tabAv').click();
+        return { filter: v.style.filter, transform: v.style.transform, presetActive: document.querySelector('#avTabContent [data-act="eqp:dialog"]').classList.contains('active') };`);
+    assert.match(second.filter, /brightness\(125%\)/, JSON.stringify(second));
+    assert.match(second.transform, /rotate\(90deg\)/, JSON.stringify(second));
+    assert.strictEqual(second.presetActive, true, JSON.stringify(second));
+});

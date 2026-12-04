@@ -70,6 +70,14 @@
         "dir"
       ]
     },
+    "protocols": [
+      {
+        "name": "EchoPlay",
+        "schemes": [
+          "echoplay"
+        ]
+      }
+    ],
     "fileAssociations": [
       {
         "ext": "mp4",

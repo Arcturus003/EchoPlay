@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, screen } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, screen, session } = require('electron');
 const { autoUpdater } = require('electron-updater');
 const path = require('path');
 const fs = require('fs');
@@ -20,7 +20,54 @@ app.commandLine.appendSwitch('disable-background-media-suspend');
 // The installer's shortcuts carry this id; a file opened by double click starts without a shortcut, and
 // Windows would then give the process a made-up id: a second taskbar button next to the pinned one, and
 // no EchoPlay name/icon in the media flyout. Same value as build.appId in package.json.
-if (process.platform === 'win32' && app.isPackaged) app.setAppUserModelId('com.vega.echoplay');
+if (process.platform === 'win32' && app.isPackaged) {
+  app.setAppUserModelId('com.vega.echoplay');
+  app.setAsDefaultProtocolClient('echoplay');
+}
+
+// Parse echoplay://open?url=...&type=...&title=...&referer=...&ytSub=...&ytSubLabel=...
+function parseProtocolUrl(raw) {
+  if (typeof raw !== 'string' || !/^echoplay:\/\//i.test(raw)) return null;
+  try {
+    const u = new URL(raw);
+    const mediaUrl = u.searchParams.get('url') || '';
+    const parsed = new URL(mediaUrl);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    const safeHttp = (v) => {
+      if (!v) return '';
+      try { const x = new URL(v); return (x.protocol === 'http:' || x.protocol === 'https:') ? x.href : ''; } catch { return ''; }
+    };
+    const refererHref = safeHttp(u.searchParams.get('referer'));
+    return {
+      url: parsed.href,
+      host: parsed.hostname.toLowerCase(),
+      type: u.searchParams.get('type') || 'video',
+      title: u.searchParams.get('title') || '',
+      referer: refererHref ? new URL(refererHref).origin : '',
+      ytSub: safeHttp(u.searchParams.get('ytSub')),
+      ytSubLabel: u.searchParams.get('ytSubLabel') || 'Türkçe'
+    };
+  } catch { return null; }
+}
+
+function extractProtocolUrl(args) {
+  if (!Array.isArray(args)) return null;
+  for (let i = 1; i < args.length; i++) {
+    const parsed = parseProtocolUrl(args[i]);
+    if (parsed) return parsed;
+  }
+  return null;
+}
+
+const remoteReferers = new Map();
+function dispatchExternalUrl(win, parsed) {
+  if (!win || !parsed) return;
+  if (parsed.referer && parsed.host) {
+    if (remoteReferers.size >= 50) remoteReferers.delete(remoteReferers.keys().next().value);
+    remoteReferers.set(parsed.host, parsed.referer);
+  }
+  win.webContents.send('open-external-url', parsed);
+}
 
 // Tekil Çalışma Kilidi (Single Instance Lock)
 const gotTheLock = app.requestSingleInstanceLock();
@@ -49,6 +96,11 @@ if (!gotTheLock) {
     if (mainWindow) {
       if (mainWindow.isMinimized()) mainWindow.restore();
       mainWindow.focus();
+      const proto = extractProtocolUrl(commandLine);
+      if (proto) {
+        dispatchExternalUrl(mainWindow, proto);
+        return;
+      }
       const filePath = extractVideoPath(commandLine);
       if (filePath) {
         mainWindow.webContents.send('open-external-file', filePath);
@@ -77,6 +129,11 @@ if (!gotTheLock) {
     mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     
     mainWindow.webContents.on('did-finish-load', () => {
+      const proto = extractProtocolUrl(process.argv);
+      if (proto) {
+        dispatchExternalUrl(mainWindow, proto);
+        return;
+      }
       const filePath = extractVideoPath(process.argv);
       if (filePath) {
         mainWindow.webContents.send('open-external-file', filePath);
@@ -203,6 +260,19 @@ if (!gotTheLock) {
   ipcMain.handle('set-pip', (_event, on, aspect) => setPip(!!on, Number(aspect)));
 
   app.whenReady().then(async () => {
+    // Attach Referer/Origin for streams handed off from the Chrome extension via echoplay://
+    session.defaultSession.webRequest.onBeforeSendHeaders({ urls: ['http://*/*', 'https://*/*'] }, (details, callback) => {
+      try {
+        const host = new URL(details.url).hostname.toLowerCase();
+        const ref = remoteReferers.get(host);
+        if (ref) {
+          details.requestHeaders.Referer = ref + '/';
+          details.requestHeaders.Origin = ref;
+        }
+      } catch {}
+      callback({ requestHeaders: details.requestHeaders });
+    });
+
     await streamServer.startServer();
     createWindow();
 
