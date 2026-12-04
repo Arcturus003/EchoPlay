@@ -92,8 +92,9 @@ function probeMedia(filePath) {
                 const isSupportedVideo = SUPPORTED_VIDEO_CODECS.has(videoCodec);
                 const hasUnsupportedAudio = audioTracks.length > 0 && !audioTracks[0].isSupported;
                 const needsTransmux = hasUnsupportedAudio || (!isSupportedVideo && !!videoCodec);
-                // The transmux stream is declared as H.264 to MSE, so any other video (VP9, AV1, HEVC) is re-encoded
-                const needsVideoTranscode = !!videoCodec && videoCodec !== 'h264';
+                // MSE takes H.264 and AV1 in fragmented MP4 as they are; any other video (VP9, HEVC...) is re-encoded.
+                // Re-encoding 1080p in real time costs seconds on every start and seek.
+                const needsVideoTranscode = !!videoCodec && videoCodec !== 'h264' && videoCodec !== 'av1';
                 // Chapter times on the player's timeline, which starts at 0 (see streamStarts)
                 const base = parseFloat(data.format?.start_time) || 0;
                 const chapters = (data.chapters || []).map(c => ({

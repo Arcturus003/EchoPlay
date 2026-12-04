@@ -516,7 +516,7 @@
                 await activeTransmux.setAudioIndex(track.audioIndex);
             } else {
                 // Natively playing file: switch to the transmux stream at the same position
-                startTransmux(currentLocalVideoPath, currentMediaTracks, track.audioIndex);
+                startTransmux(currentLocalVideoPath, currentMediaTracks, track.audioIndex, curTime);
                 video.addEventListener('loadedmetadata', () => {
                     video.currentTime = curTime;
                     if (wasPaused) video.pause();
@@ -930,7 +930,10 @@
     let codecCheckTimer = null;
     video.addEventListener('loadedmetadata', () => {
         if (codecCheckTimer) clearTimeout(codecCheckTimer);
+        const checkedSrc = video.currentSrc;
         codecCheckTimer = setTimeout(() => {
+            // Another source was loaded meanwhile (e.g. the ffmpeg stream for a remembered audio track): not loaded yet, not broken
+            if (video.currentSrc !== checkedSrc || video.readyState === 0) return;
             // Desktop knows from the probe; otherwise judge by the file name (a local file's src is a blob URL)
             const isAudioOnly = (!!currentLocalVideoPath && currentMediaTracks.duration > 0 && !currentMediaTracks.videoCodec)
                 || /\.(mp3|wav|ogg|oga|m4a|aac|flac|opus|mka|ac3|dts)$/i.test(currentLocalVideoPath || videoSrc || '');
@@ -1626,12 +1629,18 @@
 
     // Desktop: probe first, then either play the file directly or through the ffmpeg transmux stream
     let activeTransmux = null;
-    function startTransmux(filePath, meta, audioIndex) {
+    const AV1_STREAM = 'video/mp4; codecs="av01.0.08M.10, mp4a.40.2"';
+    function startTransmux(filePath, meta, audioIndex, start = 0) {
         setQualityLevels([]);
+        // AV1 is copied into the stream; where MSE can't take it, it is re-encoded like other codecs
+        const av1 = meta.videoCodec === 'av1' && !meta.needsVideoTranscode;
+        if (av1 && !(window.MediaSource && MediaSource.isTypeSupported(AV1_STREAM))) meta.needsVideoTranscode = true;
         activeTransmux = MediaStreamAdapter.loadTransmux(video, {
             duration: meta.duration,
             audioIndex,
             audioOnly: !meta.videoCodec,
+            start,
+            videoType: av1 && !meta.needsVideoTranscode ? AV1_STREAM : undefined,
             getUrl: (start, audio) => window.electronAPI.getTransmuxStreamUrl(filePath, audio, start, meta.needsVideoTranscode, window.echoAudioDelay || 0),
             onError: () => showFeedback('<i class="ph-bold ph-warning"></i> Canlı çözümleme durdu', window.innerWidth / 2)
         });
