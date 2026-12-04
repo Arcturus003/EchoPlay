@@ -120,3 +120,32 @@ test('converted stream: rapid seeks and pauses do not freeze video frames', asyn
         return { f0, f1, t0, t1, err: v.error && v.error.message };`);
     assert.ok(!s.err && s.t1 > s.t0 + 1 && s.f1 > s.f0 + 10, JSON.stringify(s));
 });
+
+// The freeze watchdog logs "Görüntü donması algılandı" with the time: count those
+const WATCH_WARN = `const freezes = []; const warn = console.warn;
+    console.warn = (...a) => { if (/donması/.test(a[0])) freezes.push(parseFloat(a[1])); warn(...a); };`;
+
+for (const file of ['01_Tears of Steel (2012) 720p.mov', '03_ToS klip - H264 + AC3 5.1 + 3 gomulu altyazi.mkv']) {
+    test(`freeze watchdog: picture stuck while sound goes on rebuilds playback at the same spot (${file})`, async () => {
+        const s = await withApp(media(file), `${WATCH_WARN}
+            v.currentTime = 30; await W(1500);
+            // Shown frames stop being reported, as with a stuck decoder; decoding itself goes on
+            const rvfc = v.requestVideoFrameCallback; v.requestVideoFrameCallback = () => 0;
+            const t0 = Date.now(); while (Date.now() - t0 < 8000 && !freezes.length) await W(100);
+            v.requestVideoFrameCallback = rvfc;
+            await W(4000);
+            return { freezes, t: v.currentTime, paused: v.paused, vis: document.visibilityState, err: v.error && v.error.message };`);
+        assert.ok(s.freezes.length >= 1 && s.freezes[0] > 30, JSON.stringify(s));
+        assert.ok(s.t > s.freezes[0] + 1 && s.t < s.freezes[0] + 10 && !s.paused && !s.err, JSON.stringify(s));
+    });
+}
+
+test('freeze watchdog: a still scene in a variable-frame-rate file is not taken for a freeze', async () => {
+    const f = path.join(dir, 'vfr.mp4');
+    ffmpeg('-f', 'lavfi', '-i', 'testsrc=d=14:r=10:s=320x240', '-f', 'lavfi', '-i', 'sine=d=14',
+        '-vf', "select='not(between(t,4,11))'", '-fps_mode', 'vfr', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', f);
+    const s = await withApp(f, `${WATCH_WARN}
+        const t0 = Date.now(); while (Date.now() - t0 < 16000 && v.currentTime < 12.5 && !v.ended) await W(200);
+        return { freezes, t: v.currentTime, vis: document.visibilityState, err: v.error && v.error.message };`);
+    assert.ok(s.t >= 12 && !s.freezes.length && !s.err && s.vis === 'visible', JSON.stringify(s));
+});

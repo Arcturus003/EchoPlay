@@ -98,3 +98,22 @@ test('each video host gets its own Referer rule, shared CDNs update cleanly, kep
     await bg.ev(`await clearRefererRules()`);
     assert.strictEqual(await bg.ev(`(await chrome.declarativeNetRequest.getDynamicRules()).length`), 0);
 });
+
+test('a page that loads a stream gets an "EchoPlay\'de aç" button that opens the player', async () => {
+    const site = await listen((q, res) => {
+        if (q.url.startsWith('/v.m3u8')) { res.writeHead(200, { 'Content-Type': 'application/vnd.apple.mpegurl' }); return res.end('#EXTM3U\n'); }
+        res.writeHead(200, { 'Content-Type': 'text/html' }); res.end(`<title>Dizi 1. Bölüm</title><script>fetch('/v.m3u8')</script>`);
+    });
+    const tabId = await bg.ev(`(await chrome.tabs.create({ url: ${JSON.stringify(site + '/')} })).id`);
+    await W(2500);
+    const page = await connect((await targets()).find(t => t.type === 'page' && t.url.startsWith(site)));
+    const box = await page.ev(`(() => { const h = [...document.documentElement.querySelectorAll('div')].find(e => e.style.zIndex === '2147483647');
+        if (!h) return null; const r = h.getBoundingClientRect(); return { x: r.left + 30, y: r.top + r.height / 2 }; })()`);
+    assert.ok(box, 'button injected');
+    for (const type of ['mousePressed', 'mouseReleased']) await page.send('Input.dispatchMouseEvent', { type, ...box, button: 'left', clickCount: 1 });
+    page.close();
+    await W(2000);
+    const player = (await targets()).find(t => t.type === 'page' && t.url.startsWith(`chrome-extension://${extId}/player.html`) && t.url.includes('v.m3u8'));
+    assert.ok(player, 'player opened with the stream');
+    await bg.ev(`await chrome.tabs.remove(${tabId})`);
+});

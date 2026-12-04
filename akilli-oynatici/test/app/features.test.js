@@ -428,3 +428,87 @@ test('a folder continues at the episode really watched, also from the start scre
         assert.ok(again.path === eps[0] && again.t > 295, JSON.stringify(again));
     } finally { await app.close(); }
 });
+
+test('a folder still continues at its episode after 16 other videos pushed it out of the recent list', async () => {
+    const d = path.join(dir, 'Uzun Dizi'); fs.mkdirSync(d);
+    const eps = [1, 2, 3].map(n => path.join(d, `Uzun Dizi - 0${n}.mkv`));
+    for (const e of eps) fs.copyFileSync(media('02_Sintel (2010) 720p.mkv'), e);
+    const prof = profile('folder-forgotten');
+    let app = await helpers.launchApp(null, prof);
+    try {
+        // The folder chosen like the picker does (that remembers it), then episode 2 watched to 300 s
+        await app.evaluate(`const fi = document.getElementById('folderInput'); fi.removeAttribute('webkitdirectory'); fi.multiple = true; true`);
+        const doc = await app.send('DOM.getDocument', {});
+        const q = await app.send('DOM.querySelector', { nodeId: doc.result.root.nodeId, selector: '#folderInput' });
+        await app.send('DOM.setFileInputFiles', { nodeId: q.result.nodeId, files: eps });
+        await app.evaluate(`document.getElementById('folderInput').dispatchEvent(new Event('change'));
+            const v = document.querySelector('video'); ${PAGE.waitFor('v.currentTime > 1 && currentLocalVideoPath')}
+            v.pause(); window.electronAPI.openPath(${JSON.stringify(eps[1])}); true`);
+        await app.evaluate(`const v = document.querySelector('video'); ${PAGE.waitFor(`currentLocalVideoPath === ${JSON.stringify(eps[1])} && v.currentTime > 1`)}
+            v.currentTime = 300; await new Promise(r => setTimeout(r, 1500)); v.pause(); await new Promise(r => setTimeout(r, 500)); true`);
+    } finally { await app.close(); }
+    // 16 other videos watched since: the 15-entry history no longer has this folder
+    const stateFile = path.join(prof, 'watch-state.json');
+    const st = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+    assert.ok((st.folders || []).some(f => f.dir === d && f.last), JSON.stringify(st.folders));
+    const others = Array.from({ length: 16 }, (_, i) => ({ key: `C:/Baska/Video ${i}.mkv`, path: `C:/Baska/Video ${i}.mkv`, title: `Video ${i}`, t: 500, dur: 1400, done: false, ts: Date.now() }));
+    st.history = others.concat(st.history).slice(0, 15);
+    fs.writeFileSync(stateFile, JSON.stringify(st));
+    app = await helpers.launchApp(null, prof);
+    try {
+        const r = await app.evaluate(`${PAGE.waitFor("document.querySelector('#historyList .folder')")}
+            document.querySelector('#historyList .folder').click();
+            const v = document.querySelector('video'); ${PAGE.waitFor('v.currentTime > 1 && currentLocalVideoPath')}
+            await new Promise(r => setTimeout(r, 1000)); ({ path: currentLocalVideoPath, t: v.currentTime })`);
+        assert.ok(r.path === eps[1] && r.t > 295, JSON.stringify(r));
+    } finally { await app.close(); }
+});
+
+test('headphone skip (next track / seek forward) presses the opening skip button at once', async () => {
+    const meta = path.join(dir, 'chapters-ms.txt'), f = path.join(dir, 'chaptered-ms.mkv');
+    fs.writeFileSync(meta, ';FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=5000\ntitle=Cold open\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=5000\nEND=20000\ntitle=Opening\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=20000\nEND=60000\ntitle=Part A\n');
+    ffmpeg('-t', '60', '-i', media(CLIP), '-i', meta, '-map_metadata', '1', '-map_chapters', '1', '-map', '0:v', '-map', '0:a', '-c', 'copy', f);
+    const app = await helpers.launchApp(f, profile('media-session-skip'));
+    try {
+        // The page can't fire Media Session actions itself: record the handlers it registers, then reload
+        await app.send('Page.enable', {});
+        await app.send('Page.addScriptToEvaluateOnNewDocument', { source: `window.__ms = {};
+            const set = navigator.mediaSession.setActionHandler.bind(navigator.mediaSession);
+            navigator.mediaSession.setActionHandler = (a, fn) => { window.__ms[a] = fn; return set(a, fn); };` });
+        await app.evaluate('location.reload(); true');
+        await helpers.wait(2000);
+        const r = await app.evaluate(`await (async () => { const W = ms => new Promise(r => setTimeout(r, ms));
+            ${PAGE.waitFor('window.__ms && window.__ms.nexttrack')} ${PAGE.waitFor(PAGE.video)} const v = ${PAGE.video}; ${PAGE.waitFor('v.currentTime > 1')}
+            const btn = document.getElementById('skipSegmentBtn'); let clicks = 0; btn.addEventListener('click', () => clicks++);
+            const run = async (action) => {
+                v.currentTime = 7; ${PAGE.waitFor("btn.style.display !== 'none'", 10000)}
+                const c0 = clicks; window.__ms[action]({ action }); await W(600);
+                return { pressed: clicks - c0, t: v.currentTime };
+            };
+            const next = await run('nexttrack'), fwd = await run('seekforward');
+            // No button: seek forward is the plain 10 s jump again
+            v.currentTime = 30; await W(500); window.__ms.seekforward({ action: 'seekforward' }); await W(600);
+            return { next, fwd, plain: v.currentTime };
+        })()`);
+        for (const k of ['next', 'fwd']) assert.ok(r[k].pressed === 1 && r[k].t >= 19.5 && r[k].t < 24, k + ': ' + JSON.stringify(r));
+        assert.ok(r.plain >= 39.5 && r.plain < 43, JSON.stringify(r));
+    } finally { await app.close(); }
+});
+
+test('a preferred audio language does not undo the resume: the file continues where it was left', async () => {
+    // Played directly (H.264 + AAC): the language switch moves it to the ffmpeg stream, which reloads the video
+    const f = path.join(dir, 'two-audio.mp4');
+    ffmpeg('-t', '200', '-i', media('01_Tears of Steel (2012) 720p.mov'), '-map', '0:v', '-map', '0:a', '-map', '0:a', '-c:v', 'copy', '-c:a', 'aac',
+        '-metadata:s:a:0', 'language=eng', '-metadata:s:a:1', 'language=tur', f);
+    const r = await withApp(f, `
+        // Left at 100 s with the second audio track picked by hand (remembered as the series' language)
+        v.currentTime = 100; await W(1500); v.pause(); await W(300);
+        window.rememberTrack('audio', currentMediaTracks.audioTracks[1]);
+        window.electronAPI.openPath(${JSON.stringify(media(CLIP))});
+        ${PAGE.waitFor(`currentLocalVideoPath === ${JSON.stringify(media(CLIP))} && v.currentTime > 1`)}
+        window.electronAPI.openPath(${JSON.stringify(f)});
+        ${PAGE.waitFor(`currentLocalVideoPath === ${JSON.stringify(f)} && activeAudioTrackIndex === 1`)}
+        await W(3000);
+        return { t: v.currentTime, track: activeAudioTrackIndex, mse: v.src.startsWith('blob:') };`);
+    assert.ok(r.t > 99 && r.t < 125 && r.track === 1 && r.mse, JSON.stringify(r));
+});

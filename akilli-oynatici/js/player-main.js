@@ -864,45 +864,67 @@
         }
     });
 
-    // Video freeze watchdog: if currentTime (audio/subtitles) keeps advancing while decoded video frames
-    // stay stuck for >= 1.8 s after rapid seeks/pauses, flush the decoder/MSE buffer automatically.
-    let freezeSnap = null, lastFreezeRecoverAt = 0, directFreezeCount = 0;
-    const resetFreezeWatch = (clearCount) => {
-        freezeSnap = null;
-        if (clearCount) directFreezeCount = 0;
-    };
-    for (const ev of ['pause', 'seeking', 'seeked', 'emptied', 'loadedmetadata']) video.addEventListener(ev, () => resetFreezeWatch(false));
-    setInterval(() => {
-        if (video.paused || video.ended || video.readyState < 2 || !video.videoWidth || isDraggingProgress || isScanningAudio) {
-            freezeSnap = null;
+    // Video freeze watchdog. After many rapid seeks/pauses the GPU video decoder can get stuck: sound and
+    // subtitles go on, the picture stays. Seeking only flushes that same decoder, so the freeze comes back at
+    // the same scene; only a new media pipeline (what closing and reopening the file does) clears it.
+    // Counted are frames actually shown (requestVideoFrameCallback), not decoded ones: a stuck decoder can
+    // keep "decoding" frames that are all dropped or never reach the screen.
+    let freezeSnap = null, lastFreezeRecoverAt = 0, shownFrames = 0, frameCbHandle = 0;
+    const resetFreezeWatch = () => { freezeSnap = null; };
+    function watchShownFrames() {
+        if (!video.requestVideoFrameCallback) return;
+        if (frameCbHandle) video.cancelVideoFrameCallback(frameCbHandle);
+        const onFrame = () => { shownFrames++; frameCbHandle = video.requestVideoFrameCallback(onFrame); };
+        frameCbHandle = video.requestVideoFrameCallback(onFrame);
+    }
+    watchShownFrames();
+    for (const ev of ['pause', 'seeking', 'seeked', 'emptied', 'loadedmetadata']) video.addEventListener(ev, resetFreezeWatch);
+    video.addEventListener('loadeddata', watchShownFrames);   // a new source must not leave the counter unarmed
+
+    function rebuildPipeline(t) {
+        if (window.hlsInstance) { window.hlsInstance.recoverMediaError(); return; }
+        if (activeTransmux) {
+            const track = (currentMediaTracks.audioTracks || [])[activeAudioTrackIndex];
+            startTransmux(currentLocalVideoPath, currentMediaTracks, track ? track.audioIndex : 0);
+        } else {
+            video.load();
+        }
+        video.addEventListener('loadedmetadata', () => { video.currentTime = t; video.play().catch(() => {}); }, { once: true });
+    }
+
+    let freezeCheckBusy = false;
+    setInterval(async () => {
+        // Hidden/minimized windows present no frames at all: not a freeze
+        if (freezeCheckBusy || video.paused || video.ended || video.readyState < 2 || !video.videoWidth || isDraggingProgress
+            || isScanningAudio || document.visibilityState !== 'visible') {
+            if (!freezeCheckBusy) freezeSnap = null;
             return;
         }
         const q = video.getVideoPlaybackQuality && video.getVideoPlaybackQuality();
-        if (!q || typeof q.totalVideoFrames !== 'number') return;
-        const t = video.currentTime, frames = q.totalVideoFrames;
-        if (!freezeSnap || frames > freezeSnap.frames || t < freezeSnap.t) {
-            freezeSnap = { t, frames };
+        const decoded = q ? q.totalVideoFrames : 0;
+        const frames = video.requestVideoFrameCallback ? shownFrames : (q ? q.totalVideoFrames - q.droppedVideoFrames : 0);
+        const t = video.currentTime;
+        if (!freezeSnap || frames !== freezeSnap.frames || t < freezeSnap.t) {
+            freezeSnap = { t, frames, decoded };
             return;
         }
-        if (t - freezeSnap.t < 1.8 || Date.now() - lastFreezeRecoverAt < 4000) return;
+        if (t - freezeSnap.t < 2 || Date.now() - lastFreezeRecoverAt < 4000) return;
+        // Frames decoded but none shown: certainly stuck. Nothing decoded either: maybe a still scene in a
+        // variable-frame-rate file, which has no frames there; ask the file whether it has any.
+        const snap = freezeSnap, path = currentLocalVideoPath;
+        if (decoded === snap.decoded && path && window.electronAPI && window.electronAPI.hasVideoFrames) {
+            freezeCheckBusy = true;
+            const stuck = await window.electronAPI.hasVideoFrames(path, snap.t, t).catch(() => true);
+            freezeCheckBusy = false;
+            // moved on meanwhile: seeked, paused, another file, or the picture came back
+            if (freezeSnap !== snap || path !== currentLocalVideoPath || video.paused
+                || (video.requestVideoFrameCallback && shownFrames !== snap.frames)) return;
+            if (!stuck) { freezeSnap = { t: video.currentTime, frames: shownFrames, decoded }; return; }
+        }
         lastFreezeRecoverAt = Date.now();
         freezeSnap = null;
-        console.warn('[EchoPlay] Görüntü donması algılandı, çözücü yenileniyor:', t.toFixed(2));
-        if (activeTransmux && typeof activeTransmux.recover === 'function') {
-            activeTransmux.recover(t);
-        } else if (currentLocalVideoPath && currentMediaTracks && currentMediaTracks.duration > 0) {
-            directFreezeCount++;
-            if (directFreezeCount >= 2 && window.electronAPI && typeof window.electronAPI.getTransmuxStreamUrl === 'function') {
-                const metaCopy = { ...currentMediaTracks, needsVideoTranscode: true };
-                startTransmux(currentLocalVideoPath, metaCopy, activeAudioTrackIndex);
-                video.addEventListener('loadedmetadata', () => { video.currentTime = t; video.play().catch(() => {}); }, { once: true });
-            } else {
-                video.load();
-                video.addEventListener('loadedmetadata', () => { video.currentTime = t; video.play().catch(() => {}); }, { once: true });
-            }
-        } else {
-            video.currentTime = Math.max(0, t - 0.05);
-        }
+        console.warn('[EchoPlay] Görüntü donması algılandı, oynatma hattı yeniden kuruluyor:', t.toFixed(2));
+        rebuildPipeline(t);
     }, 700);
 
     let codecCheckTimer = null;
@@ -1458,12 +1480,10 @@
         });
     });
 
-    ['dragleave', 'drop'].forEach(eventType => {
-        window.addEventListener(eventType, (e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            videoWrapper.classList.remove('drag-over');
-        });
+    window.addEventListener('dragleave', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        videoWrapper.classList.remove('drag-over');
     });
 
     window.addEventListener("drop", (e) => {
@@ -1475,7 +1495,7 @@
 
         const name = (file.name || '').toLowerCase();
         const isVideo = (file.type && file.type.startsWith("video/")) || 
-            ['.mp4', '.mkv', '.webm', '.m3u8', '.avi', '.mov', '.ts', '.flv', '.m4v'].some(ext => name.endsWith(ext));
+            MediaName.VIDEO_EXT.test(name) || name.endsWith('.m3u8');
         const isSub = ['.srt', '.vtt', '.ass', '.ssa'].some(ext => name.endsWith(ext));
 
         if (isVideo) {
@@ -1488,10 +1508,19 @@
         }
     });
 
+    // The start screen leaves like house lights before a film: lamps out, then the room goes dark
+    function lightsDown() {
+        const splash = document.getElementById('splashScreen');
+        if (splash.style.display === 'none' || splash.classList.contains('dim')) return;
+        if (matchMedia('(prefers-reduced-motion: reduce)').matches) { splash.style.display = 'none'; return; }
+        splash.classList.add('dim');
+        setTimeout(() => { splash.style.display = 'none'; splash.classList.remove('dim'); }, 760);
+    }
+
     let activeUserVideoUrl = null;
     function loadUserVideo(file) {
         window.echoHooks.onLoadUserVideo && window.echoHooks.onLoadUserVideo(file);
-        document.getElementById("splashScreen").style.display = "none";
+        lightsDown();
         document.getElementById("bigPlayBtn").style.display = "none";
         
         const rawPath = (window.electronAPI && typeof window.electronAPI.getPathForFile === 'function')
@@ -1537,7 +1566,7 @@
 
     if (window.electronAPI && typeof window.electronAPI.onOpenExternalFile === 'function') {
         window.electronAPI.onOpenExternalFile((filePath) => {
-            document.getElementById('splashScreen').style.display = 'none';
+            lightsDown();
             document.getElementById('bigPlayBtn').style.display = 'none';
             
             const fileUrl = window.electronAPI.toFileUrl ? window.electronAPI.toFileUrl(filePath) : ('file:///' + filePath.replace(/\\/g, '/'));
@@ -1568,7 +1597,7 @@
 
     async function openLocalFile(url, filePath) {
         activeTransmux = null;
-        resetFreezeWatch(true);
+        resetFreezeWatch();
         // Now, not after the probe: a file ffprobe can't read must not keep the previous file's path
         currentLocalVideoPath = filePath;
         const meta = await window.electronAPI.probeMedia(filePath).catch(e => { console.warn('[EchoPlay] Probe hatası:', e); return null; });

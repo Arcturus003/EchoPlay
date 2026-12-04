@@ -30,6 +30,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   },
   readLocalM3u8: (filePath) => ipcRenderer.invoke('read-local-m3u8', filePath),
   probeMedia: (filePath) => ipcRenderer.invoke('probe-media', filePath),
+  hasVideoFrames: (filePath, from, to) => ipcRenderer.invoke('has-video-frames', filePath, from, to),
   getTransmuxStreamUrl: (filePath, audioIndex, startTime, transcodeVideo, audioDelay) => ipcRenderer.invoke('get-transmux-url', filePath, audioIndex, startTime, transcodeVideo, audioDelay),
   adjacentEpisode: (filePath, step) => ipcRenderer.invoke('adjacent-episode', filePath, step),
   listFolder: (filePath) => ipcRenderer.invoke('list-folder', filePath),

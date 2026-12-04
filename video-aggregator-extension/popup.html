@@ -36,6 +36,8 @@
     .stream.best { border-color: var(--accent); }
     .tag { grid-row: span 2; font-size: 12px; font-weight: 700; color: var(--accent-text); }
     .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .toggle { display: flex; align-items: center; gap: 8px; margin-top: 14px; color: var(--text-2); font-size: 12px; cursor: pointer; }
+    .toggle input { accent-color: var(--accent-fill); margin: 0; }
     .meta { color: var(--text-3); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   </style>
 </head>
@@ -47,6 +49,7 @@
   <div id="status" role="alert" hidden></div>
   <div id="streamsHead" hidden>Bu sekmede yakalanan videolar</div>
   <div id="streams" hidden></div>
+  <label class="toggle"><input type="checkbox" id="pageButton"> Video bulunan sayfalarda "EchoPlay'de aç" düğmesini göster</label>
 
   <script src="shared.js"></script>
   <script src="popup.js"></script>

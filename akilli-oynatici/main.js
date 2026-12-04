@@ -28,7 +28,7 @@ if (!gotTheLock) {
   app.quit();
 } else {
   let mainWindow;
-  const TITLE_BAR = { color: '#0f0f13', symbolColor: '#e8e8ee', height: 32 };
+  const TITLE_BAR = { color: '#0e0b0a', symbolColor: '#c9bcab', height: 32 };
 
   function extractVideoPath(args) {
     if (!args || !Array.isArray(args)) return null;
@@ -61,7 +61,7 @@ if (!gotTheLock) {
       width: 1280, height: 720,
       title: 'EchoPlay',
       icon: path.join(__dirname, 'icon.png'),
-      backgroundColor: '#0f0f13',
+      backgroundColor: '#0e0b0a',
       // The page draws the title bar (#appTitlebar) so the mini player can drop it; Windows keeps its own buttons
       titleBarStyle: 'hidden',
       titleBarOverlay: TITLE_BAR,
@@ -114,6 +114,8 @@ if (!gotTheLock) {
   ipcMain.handle('get-transmux-url', async (_event, filePath, audioIndex, startTime, transcodeVideo, audioDelay) => {
     return streamServer.getStreamUrl(filePath, audioIndex, startTime, transcodeVideo, audioDelay);
   });
+
+  ipcMain.handle('has-video-frames', (_event, filePath, from, to) => streamServer.hasVideoFrames(filePath, from, to));
 
   ipcMain.handle('adjacent-episode', (_event, filePath, step) => mediaTools.adjacentEpisode(filePath, step));
   // The videos next to an open file, for the playlist panel (same order as next/previous)

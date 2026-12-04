@@ -1,6 +1,6 @@
 {
   "name": "echoplay",
-  "version": "1.0.8",
+  "version": "1.0.9",
   "description": "",
   "main": "main.js",
   "scripts": {
@@ -36,7 +36,10 @@
       "!web-build/**",
       "!test/**",
       "!scripts/**",
-      "!dist/**"
+      "!dist/**",
+      "!.impeccable/**",
+      "!DESIGN.md",
+      "!PRODUCT.md"
     ],
     "publish": [
       {
