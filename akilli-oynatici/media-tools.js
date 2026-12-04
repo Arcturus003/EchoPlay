@@ -8,8 +8,10 @@ const crypto = require('node:crypto');
 const { spawn } = require('node:child_process');
 const { getBinaryPath } = require('./stream-server');
 const { runPure } = require('./run-pure');
+const { getJson } = require('./subtitle-sources');
 
-const VIDEO_EXT = /\.(mp4|mkv|webm|m4v|mov|avi|ts|m2ts)$/i;
+const MediaName = require('./js/metadata.js');
+const { VIDEO_EXT } = MediaName;
 
 function run(args, { stdout = false, stderr = false, timeoutMs = 120000, cwd } = {}) {
     return new Promise((resolve) => {
@@ -83,24 +85,7 @@ function thumbnails(filePath, cacheRoot) {
 }
 
 // ---- OP/ED skip times -------------------------------------------------------------
-async function getJson(url, opts = {}) {
-    const res = await fetch(url, { signal: AbortSignal.timeout(8000), ...opts, headers: { 'User-Agent': 'EchoPlay', ...(opts.headers || {}) } });
-    if (!res.ok) throw new Error(`${res.status}`);
-    return res.json();
-}
-
-async function aniSkip(title, episode, duration) {
-    if (!title || !episode) return [];
-    const q = await getJson('https://graphql.anilist.co', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ query: 'query($s:String){Media(search:$s,type:ANIME){idMal}}', variables: { s: title } })
-    }).catch(() => null);
-    const mal = q && q.data && q.data.Media && q.data.Media.idMal;
-    if (!mal) return [];
-    const d = await getJson(`https://api.aniskip.com/v2/skip-times/${mal}/${episode}?types[]=op&types[]=ed&types[]=recap&episodeLength=${Math.round(duration || 0)}`).catch(() => null);
-    return (d && d.found ? d.results : []).map(r => ({ type: r.skipType, start: r.interval.startTime, end: r.interval.endTime, source: 'AniSkip' }));
-}
+const aniSkip = (title, episode, duration) => MediaName.aniSkip(getJson, title, episode, duration);
 
 // Chromaprint intro match against a neighbouring episode (same idea as Jellyfin Intro Skipper)
 const FP_ITEM = 0.1238;          // seconds per chromaprint item

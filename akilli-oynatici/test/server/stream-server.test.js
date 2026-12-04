@@ -111,3 +111,25 @@ test('chapters come out in order, on the player timeline, with their names', asy
     assert.ok(chapters.every((c, i) => c.end > c.start && (!i || c.start >= chapters[i - 1].start)));
     assert.deepStrictEqual((await ss.probeMedia(media(CLIP))).chapters, []);
 });
+
+test('hasVideoFrames: a still gap in a variable-frame-rate file has no frames, a normal range has', async () => {
+    const f = path.join(dir, 'vfr.mp4');
+    ffmpeg('-f', 'lavfi', '-i', 'testsrc=d=12:r=10:s=320x240', '-vf', "select='not(between(t,3,9))'",
+        '-fps_mode', 'vfr', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', f);
+    assert.strictEqual(await ss.hasVideoFrames(f, 1, 2.5), true);
+    assert.strictEqual(await ss.hasVideoFrames(f, 4, 8), false);
+    assert.strictEqual(await ss.hasVideoFrames(media(CLIP), 20, 22), true);
+});
+
+test('embedded subtitle keeps Turkish letters when the pipe splits them between chunks', async () => {
+    const srt = path.join(dir, 'tr.srt'), mkv = path.join(dir, 'tr.mkv');
+    const ts = (s) => `${String(Math.floor(s / 3600)).padStart(2, '0')}:${String(Math.floor(s / 60) % 60).padStart(2, '0')}:${String(s % 60).padStart(2, '0')},000`;
+    const line = 'Şişli’de ığdırlı çöğüşçü öğüt verdi ışığı';   // nearly every byte belongs to a 2-byte letter
+    let text = '';
+    for (let i = 0; i < 3000; i++) text += `${i + 1}\n${ts(i * 2)} --> ${ts(i * 2 + 1)}\n${line} ${i}\n\n`;   // ~150 KB, many chunks
+    fs.writeFileSync(srt, text);
+    ffmpeg('-i', srt, '-c:s', 'srt', mkv);
+    const vtt = await ss.extractSubtitle(mkv, 0);
+    assert.ok(vtt && !vtt.includes('�'), 'no broken letters');
+    assert.strictEqual(vtt.split(line).length - 1, 3000);
+});

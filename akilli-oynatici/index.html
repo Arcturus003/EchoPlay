@@ -15,27 +15,39 @@
     <script src="js/audio-sync.js"></script>
     <script src="js/media-stream.js"></script>
     <style>
+        @font-face { font-family: "Big Shoulders Display"; font-weight: 100 900; font-display: swap;
+            src: url("vendor/fonts/big-shoulders-display-latin-ext.woff2") format("woff2");
+            unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+        @font-face { font-family: "Big Shoulders Display"; font-weight: 100 900; font-display: swap;
+            src: url("vendor/fonts/big-shoulders-display-latin.woff2") format("woff2");
+            unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
         :root {
-            --accent: #e91e63;
-            --accent-hover: #f4437c;
-            --accent-fill: #d81b60;            /* filled accent behind white text (4.9:1) */
-            --accent-fill-hover: #c2185b;
-            --accent-text: #ff5c93;            /* accent as text on dark surfaces (>= 4.5:1) */
-            --accent-soft: rgba(233, 30, 99, 0.16);
+            /* Salon Işıkları: warm auditorium dark, velvet seat red, bulb amber only for the way forward */
+            --accent: #c8434c;
+            --accent-hover: #d6575f;
+            --accent-fill: #a8323b;            /* filled accent behind white text (6.4:1) */
+            --accent-fill-hover: #922a32;
+            --accent-text: #ff8a8f;            /* accent as text on dark surfaces (>= 4.5:1) */
+            --accent-soft: rgba(200, 67, 76, 0.18);
+            --velvet: #5c1d22;
+            --go: #f2b544;                     /* Devam et, sıradaki bölüm, atla: nothing else */
+            --go-hover: #f7c565;
+            --go-ink: #1a1008;
             --ok: #00e676;
-            --bg: #0f0f13;
-            --surface: rgba(19, 19, 25, 0.97);
-            --surface-2: #1d1d25;
-            --surface-3: #282833;
-            --line: rgba(255, 255, 255, 0.09);
-            --line-strong: rgba(255, 255, 255, 0.18);
-            --text: #f3f3f6;
-            --text-2: #b9b9c4;
-            --text-3: #8c8c99;
+            --bg: #0e0b0a;
+            --surface: rgba(24, 19, 17, 0.97);
+            --surface-2: #1d1715;
+            --surface-3: #2a211e;
+            --line: rgba(244, 239, 230, 0.09);
+            --line-strong: rgba(244, 239, 230, 0.18);
+            --text: #f4efe6;
+            --text-2: #c9bcab;
+            --text-3: #a08f7d;
             --radius: 12px;
             --radius-sm: 7px;
             --shadow: 0 14px 36px rgba(0, 0, 0, 0.55), 0 2px 6px rgba(0, 0, 0, 0.4);
             --ease: cubic-bezier(0.16, 1, 0.3, 1);
+            --font-display: "Big Shoulders Display", "Bahnschrift", sans-serif;
             --font: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, Roboto, sans-serif;
             color-scheme: dark;
         }
@@ -234,15 +246,48 @@
         .seg .menu-btn { width: auto; font-size: 12px; padding: 4px 8px; border-radius: 6px; white-space: nowrap; }
         .seg .menu-btn.active { background: var(--accent-fill); color: #fff; }
 
-        /* Start screen */
+        /* Start screen: the auditorium with the house lights up */
         #splashScreen {
-            position: absolute; inset: 0; z-index: 10; background: var(--bg); box-sizing: border-box;
+            position: absolute; inset: 0; z-index: 10; box-sizing: border-box; overflow-y: auto;
+            background: radial-gradient(1100px 480px at 50% -10%, rgba(242, 181, 68, 0.17), transparent 62%),
+                radial-gradient(900px 560px at 50% 125%, rgba(92, 29, 34, 0.55), transparent 70%), var(--bg);
             display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; padding: 24px;
+            transition: opacity 0.45s 0.3s var(--ease);
         }
         .splash-icon { font-size: 76px; color: var(--accent); margin-bottom: 18px; }
-        #splashScreen h2 { color: var(--text); margin: 0; font-size: 24px; font-weight: 600; letter-spacing: -0.01em; text-wrap: balance; }
-        #splashScreen p { color: var(--text-3); margin: 8px 0 0; font-size: 14px; }
+        #splashScreen > h2 { color: var(--text); margin: 0; font: 700 34px/1.05 var(--font-display); letter-spacing: 0.01em; text-wrap: balance; }
+        .drop-bar { display: contents; }
+        .drop-bar p { color: var(--text-3); margin: 8px 0 0; font-size: 14px; }
+        .drop-bar p i { display: none; }
         .splash-actions { display: flex; gap: 10px; margin-top: 28px; flex-wrap: wrap; justify-content: center; }
+        .lamps { display: flex; gap: 22px; justify-content: center; margin-bottom: 30px; }
+        .lamps i {
+            width: 6px; height: 6px; border-radius: 50%; background: var(--go);
+            box-shadow: 0 0 12px 3px rgba(242, 181, 68, 0.45); transition: opacity 0.18s calc(var(--i) * 35ms), box-shadow 0.18s calc(var(--i) * 35ms);
+        }
+        /* Lights down: the lamps go out one by one, then the room goes dark */
+        #splashScreen.dim { opacity: 0; pointer-events: none; }
+        #splashScreen.dim .lamps i { opacity: 0.08; box-shadow: none; }
+        #splashScreen.has-history { justify-content: flex-start; padding-top: max(28px, 5vh); padding-bottom: 40px; }
+        /* Nothing is playing yet: the player's bars would sit on top of the start screen's content */
+        .video-wrapper:has(> #splashScreen:not([style*="none"]):not(.dim)) > :is(.top-bar, .controls) { display: none; }
+        #splashScreen.has-history > .splash-icon, #splashScreen.has-history > h2 { display: none; }
+        /* With history: the old drop note becomes a dashed strip above the continue card, buttons on its right */
+        #splashScreen.has-history .drop-bar {
+            order: 1; display: flex; align-items: center; justify-content: space-between; gap: 16px; box-sizing: border-box;
+            width: min(1040px, 100%); margin-bottom: 22px; padding: 10px 10px 10px 18px; text-align: left;
+            border: 1.5px dashed var(--line-strong); border-radius: 12px; transition: border-color 0.15s, background 0.15s;
+        }
+        #splashScreen.has-history .drop-bar p { margin: 0; color: var(--text-2); font-size: 14px; display: flex; align-items: center; gap: 10px; }
+        #splashScreen.has-history .drop-bar p i { display: inline; font-size: 18px; color: var(--text-3); }
+        #splashScreen.has-history .drop-bar .splash-actions { margin: 0; flex-wrap: nowrap; flex-shrink: 0; }
+        .video-wrapper.drag-over #splashScreen.has-history .drop-bar { border-color: var(--go); background: rgba(242, 181, 68, 0.06); }
+        @media (max-width: 760px) {
+            #splashScreen.has-history .drop-bar { flex-direction: column; align-items: stretch; padding: 14px; }
+            #splashScreen.has-history .drop-bar .splash-actions { width: auto; flex-direction: row; }
+            #splashScreen.has-history .drop-bar .splash-actions .btn { flex: 1; }
+        }
+        #splashScreen.has-history > #historyList { order: 2; }
         .btn {
             display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 44px; padding: 0 22px;
             border-radius: 10px; font-size: 15px; font-weight: 600; border: 1px solid transparent;
@@ -251,27 +296,92 @@
         .btn:active { transform: scale(0.97); }
         .btn-primary { background: var(--accent-fill); color: #fff; }
         .btn-primary:hover { background: var(--accent-fill-hover); }
+        .btn-go { background: var(--go); color: var(--go-ink); }
+        .btn-go:hover { background: var(--go-hover); }
         .btn-secondary { background: var(--surface-2); color: var(--text); border-color: var(--line-strong); }
         .btn-secondary:hover { background: var(--surface-3); }
         .btn-sm { height: 36px; padding: 0 16px; font-size: 13.5px; border-radius: 8px; }
-        #historyList { margin-top: 36px; width: min(520px, 100%); display: grid; gap: 24px; }
-        #historyList.two { width: min(980px, 100%); grid-template-columns: repeat(2, minmax(0, 1fr)); }
-        @media (max-width: 760px) { #historyList.two { grid-template-columns: minmax(0, 1fr); width: min(520px, 100%); } }
-        .history-col { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-        .history-item.folder { justify-content: flex-start; align-items: center; }
-        .history-item.folder > i { font-size: 20px; color: var(--accent); flex-shrink: 0; }
-        .history-item.folder .history-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex-shrink: 1; }
-        .history-item .history-text span, .history-text small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-        .history-item.folder .history-text span { color: var(--text); flex-shrink: 1; }
-        .history-text small { color: var(--text-3); font-size: 12px; }
-        .history-title { color: var(--text-3); font-size: 13px; font-weight: 600; text-align: left; margin: 0 2px 4px; }
+        #historyList { width: min(1040px, 100%); display: flex; flex-direction: column; gap: 34px; text-align: left; }
+        .history-title { color: var(--text-2); font: 700 17px var(--font-display); letter-spacing: 0.14em; text-transform: uppercase; margin: 0 2px 12px; }
+        /* The one card that says where you left off */
+        .resume-card {
+            display: grid; grid-template-columns: 260px minmax(0, 1fr); position: relative; overflow: hidden;
+            background: var(--surface-2); border: 1px solid var(--line); border-radius: 16px;
+            box-shadow: 0 18px 40px rgba(0, 0, 0, 0.45), 0 2px 6px rgba(0, 0, 0, 0.35);
+        }
+        .resume-code {
+            display: flex; flex-direction: column; justify-content: center; gap: 4px; padding: 26px 30px;
+            background: linear-gradient(160deg, rgba(92, 29, 34, 0.85), rgba(42, 18, 20, 0.9));
+        }
+        .resume-code b { font: 800 84px/0.85 var(--font-display); color: var(--text); letter-spacing: -0.01em; font-variant-numeric: tabular-nums; }
+        .resume-code span { font: 700 18px var(--font-display); letter-spacing: 0.14em; text-transform: uppercase; color: var(--text-2); }
+        .resume-info { padding: 26px 30px 30px; display: flex; flex-direction: column; min-width: 0; }
+        .resume-info h3 { margin: 0; font-size: 24px; font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .resume-info p { margin: 6px 0 0; color: var(--text-2); font-size: 14.5px; font-variant-numeric: tabular-nums; }
+        .resume-info .splash-actions { justify-content: flex-start; margin-top: 22px; }
+        .resume-bar { position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: rgba(244, 239, 230, 0.08); }
+        .resume-bar i { display: block; height: 100%; background: var(--go); }
+        .shelf { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
         .history-item {
-            display: flex; justify-content: space-between; gap: 12px; padding: 11px 14px; background: var(--surface-2);
-            color: var(--text); border: 1px solid var(--line); border-radius: 10px; font-size: 14px; text-align: left; transition: background 0.15s, border-color 0.15s;
+            display: flex; flex-direction: column; align-items: stretch; gap: 3px; padding: 16px 18px; min-width: 0;
+            background: var(--surface-2); color: var(--text); border: 1px solid var(--line); border-radius: 12px;
+            font-size: 14px; text-align: left; transition: background 0.15s, border-color 0.15s;
         }
         .history-item:hover { background: var(--surface-3); border-color: var(--line-strong); }
-        .history-item span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-        .history-item span:last-child { color: var(--text-3); flex-shrink: 0; font-variant-numeric: tabular-nums; }
+        .history-item .name { font-size: 15px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .history-item small { color: var(--text-3); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+        .ticks { display: flex; gap: 3px; margin-top: 12px; height: 6px; }
+        .ticks i { flex: 1; min-width: 1px; border-radius: 2px; background: rgba(244, 239, 230, 0.1); }
+        .ticks i.w { background: #7a2a30; }   /* velvet, lifted for the card ground: watched */
+        .ticks i.c { background: var(--go); }
+        .ticks.bar { background: rgba(244, 239, 230, 0.1); border-radius: 2px; overflow: hidden; }
+        .ticks.bar i { flex: none; background: #7a2a30; }
+        .count { margin-top: 8px; font: 700 18px var(--font-display); letter-spacing: 0.04em; color: var(--text-2); font-variant-numeric: tabular-nums; }
+        .count b { display: inline-block; color: var(--text); font-weight: 800; }
+        .count b.roll { animation: count-roll 0.5s var(--ease); }
+        @keyframes count-roll { from { transform: translateY(70%); opacity: 0; } }
+        .season-done {
+            align-self: flex-start; margin-top: 10px; padding: 4px 9px; border-radius: 5px; background: var(--velvet); color: var(--text);
+            font: 700 17px var(--font-display); letter-spacing: 0.1em; text-transform: uppercase;
+        }
+        @media (max-width: 860px) {
+            .shelf { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+            .resume-card { grid-template-columns: minmax(0, 1fr); }
+            .resume-code { flex-direction: row; justify-content: flex-start; align-items: baseline; gap: 12px; padding: 18px 30px 0; background: none; }
+            .resume-code b { font-size: 56px; }
+            .resume-info { padding-top: 10px; }
+        }
+        @media (max-width: 520px) { .shelf { grid-template-columns: minmax(0, 1fr); } }
+
+        /* End of an episode: the next one, or the season is over */
+        #endCard {
+            position: absolute; right: 28px; bottom: 100px; z-index: 41; width: min(380px, calc(100% - 40px)); box-sizing: border-box;
+            padding: 20px 22px; background: var(--surface); border: 1px solid var(--line-strong); border-radius: 14px;
+            box-shadow: var(--shadow); color: var(--text); animation: end-in 0.45s var(--ease);
+        }
+        #endCard[hidden] { display: none; }
+        @keyframes end-in { from { opacity: 0; transform: translateY(14px); } }
+        #endCard h3 { margin: 0; font: 700 26px/1 var(--font-display); letter-spacing: 0.02em; }
+        #endCard p { margin: 6px 0 0; color: var(--text-2); font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        #endCard .end-fill { margin-top: 16px; height: 4px; border-radius: 2px; background: rgba(244, 239, 230, 0.12); overflow: hidden; }
+        #endCard .end-fill i { display: block; height: 100%; background: var(--go); transform-origin: left; animation: end-fill 5s linear forwards; }
+        @keyframes end-fill { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+        #endCard .ticks { margin-top: 16px; }
+        #endCard.season .ticks i.w { background: rgba(244, 239, 230, 0.55); }
+        #endCard .end-row { display: flex; gap: 8px; margin-top: 16px; }
+        #endCard.season h3 { color: var(--text); }
+        #endCard.season { background: linear-gradient(160deg, rgba(92, 29, 34, 0.96), rgba(24, 19, 17, 0.97)); }
+        body.mini #endCard { right: 8px; bottom: 44px; padding: 12px 14px; width: calc(100% - 16px); }
+        body.mini #endCard h3 { font-size: 18px; }
+        body.mini #endCard .btn { height: 32px; padding: 0 12px; font-size: 13px; }
+
+        /* Resuming: the bar slides to where you left off */
+        .progress-bar-container.slide .progress-bar { transition: width 0.8s var(--ease); }
+
+        @media (prefers-reduced-motion: reduce) {
+            #splashScreen, .lamps i, #endCard, .count b.roll, .progress-bar-container.slide .progress-bar { transition: none; animation: none; }
+            #endCard .end-fill i { animation-duration: 0s; }
+        }
 
         /* "Gizle": every subtitle renderer stays loaded but draws nothing */
         .video-wrapper.subs-hidden video::cue { visibility: hidden; color: transparent; background: transparent; text-shadow: none; }
@@ -279,13 +389,13 @@
         #subHideBtn[aria-pressed="true"] { color: var(--accent-text); }
         /* "Üst": our subtitles at the top, the second subtitle moves to the bottom instead */
         .video-wrapper.subs-top .enhance-cues { top: 5%; bottom: auto; }
-        .video-wrapper.subs-top #secondSubtitle { top: auto !important; bottom: 12%; }
+        .video-wrapper.subs-top #secondSubtitle { top: auto !important; }
 
         /* Mini player (Resim İçinde Resim): only play, seek, sound and "back"; smaller subtitles */
         .app-titlebar { display: none; }
         body.framed .app-titlebar {
             display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px;
-            background: #0f0f13; color: #e8e8ee; font-size: 12px; -webkit-app-region: drag;
+            background: var(--bg); color: var(--text-2); font-size: 12px; -webkit-app-region: drag;
         }
         .app-titlebar img { width: 16px; height: 16px; }
         body.framed .video-wrapper { height: calc(100% - 32px); }
@@ -315,14 +425,25 @@
             font-size: calc(max(13px, 3.4vw) * var(--sub-scale, 1));
             text-shadow: 1px 1px 0 #000, -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000, 0 1px 3px rgba(0,0,0,0.9);
         }
-        /* While the controls show, subtitles sit above them; when they hide, back down */
-        body.mini { --mini-ctl-lift: -46px; }   /* the mini controls' height above the cue's own bottom margin */
-        video::-webkit-media-text-track-container { transition: transform 0.25s var(--ease); }
-        .enhance-cues { transition: bottom 0.25s var(--ease); }
-        body.mini .video-wrapper:not(.idle) video::-webkit-media-text-track-container { transform: translateY(var(--mini-ctl-lift)); }
-        body.mini .video-wrapper:not(.idle) .enhance-cues { bottom: calc(8% - var(--mini-ctl-lift)); }
+        /* Subtitles always sit above the controls bar, shown or hidden, as on film sites. Chromium ignores the cue box's
+           size, so the whole box moves up; "Üst" placement keeps its own spot */
+        .video-wrapper { --sub-lift: 84px; }   /* clears the controls' shade too, which would dim the lower line */
+        body.mini .video-wrapper { --sub-lift: 56px; }
+        @media (max-width: 600px) { .video-wrapper { --sub-lift: 88px; } }
+        .video-wrapper:not(.subs-top) video::-webkit-media-text-track-container { transform: translateY(calc(-1 * var(--sub-lift))); }
+        .video-wrapper:not(.subs-top) .enhance-cues { bottom: calc(var(--sub-lift) + 12px); }
+        .video-wrapper.subs-top #secondSubtitle { bottom: calc(var(--sub-lift) + 12px) !important; }
         body.mini #secondSubtitle { font-size: 11px !important; }
         body.mini #skipSegmentBtn { right: 8px; bottom: 48px; padding: 5px 10px; font-size: 12px; }
+
+        /* Simple mini player: a light shade under the controls; when idle only a thin progress line stays on the bottom edge */
+        body.mini .controls { background: linear-gradient(rgba(0, 0, 0, 0), rgba(0, 0, 0, 0.6)); }
+        body.mini .video-wrapper.idle .controls { opacity: 1 !important; transform: none; background: none; padding: 0; }
+        body.mini .video-wrapper.idle .controls > :not(#progressContainer) { visibility: hidden; }
+        body.mini .video-wrapper.idle #progressContainer {
+            position: absolute; left: 0; right: 0; bottom: 0; margin: 0; height: 2px; border-radius: 0; background: rgba(244, 239, 230, 0.12);
+        }
+        body.mini .video-wrapper.idle .progress-bar { border-radius: 0; }
 
         /* Playlist */
         #playlistMenu { width: 360px; top: 48px; bottom: auto; right: 0; }
@@ -360,7 +481,7 @@
         .skip-ring svg { display: block; width: 24px; height: 24px; }
         .skip-ring-bg { fill: none; stroke: rgba(255, 255, 255, 0.22); stroke-width: 2.5; }
         .skip-ring-fg {
-            fill: none; stroke: var(--accent); stroke-width: 2.5; stroke-linecap: round;
+            fill: none; stroke: var(--go); stroke-width: 2.5; stroke-linecap: round;
             stroke-dasharray: 59.69; stroke-dashoffset: 59.69;
             transform: rotate(-90deg); transform-origin: 12px 12px;
         }
@@ -386,7 +507,7 @@
                 position: fixed !important; left: 3vw !important; right: 3vw !important; bottom: 104px !important;
                 width: auto !important; max-width: none !important; max-height: 62vh; overflow-y: auto !important;
             }
-            #splashScreen h2 { font-size: 20px; }
+            #splashScreen > h2 { font-size: 20px; }
             .splash-icon { font-size: 64px; }
             .splash-actions { flex-direction: column; align-items: stretch; width: min(280px, 100%); }
             #skipSegmentBtn { bottom: 116px !important; right: 12px !important; }
@@ -423,7 +544,7 @@
             color: #ffffff;
             font-size: 22px;
             font-weight: bold;
-            font-family: 'Trebuchet MS', Arial, sans-serif;
+            font-family: var(--font);
             text-shadow: 2px 2px 0 #000, -2px -2px 0 #000, 2px -2px 0 #000, -2px 2px 0 #000, 0px 3px 5px rgba(0,0,0,0.8);
         }
     </style>
@@ -460,12 +581,15 @@
     
     <!-- BAŞLANGIÇ EKRANI (VLC TARZI) -->
     <div id="splashScreen">
+        <div class="lamps" aria-hidden="true"><i style="--i:0"></i><i style="--i:1"></i><i style="--i:2"></i><i style="--i:3"></i><i style="--i:4"></i><i style="--i:5"></i><i style="--i:6"></i><i style="--i:7"></i><i style="--i:8"></i></div>
         <i class="ph-duotone ph-film-strip splash-icon" aria-hidden="true"></i>
-        <h2>Video veya Klasörü Sürükleyip Bırakın</h2>
-        <p>veya Altyazı (.srt, .vtt) dosyasını ekleyin</p>
-        <div class="splash-actions">
-            <button id="splashOpenBtn" class="btn btn-primary"><i class="ph-bold ph-folder-open"></i> Dosya Seç</button>
-        <button id="splashFolderBtn" class="btn btn-secondary"><i class="ph-bold ph-playlist"></i> Klasör Seç</button>
+        <h2>Bir video ya da klasör bırak, başlayalım</h2>
+        <div class="drop-bar">
+            <p><i class="ph-bold ph-download-simple" aria-hidden="true"></i> Video, klasör ya da altyazı (.srt, .vtt) dosyasını bu pencereye sürükleyip bırakabilirsin</p>
+            <div class="splash-actions">
+                <button id="splashOpenBtn" class="btn btn-secondary"><i class="ph-bold ph-folder-open"></i> Dosya Seç</button>
+                <button id="splashFolderBtn" class="btn btn-secondary"><i class="ph-bold ph-playlist"></i> Klasör Seç</button>
+            </div>
         </div>
     </div>
 

@@ -17,8 +17,8 @@ const WIN = 0.1;            // speech mask resolution, seconds
 const MASK_SECONDS = 1200;  // shortcut: only the first 20 min are analysed; enough for alignment
 const AUDIO_SCORE_TOP = 4;  // how many candidates get downloaded and audio-scored
 
-async function getJson(url, ms = 8000) {
-    const res = await fetch(url, { signal: AbortSignal.timeout(ms), headers: { 'User-Agent': 'EchoPlay' } });
+async function getJson(url, opts = {}) {
+    const res = await fetch(url, { signal: AbortSignal.timeout(8000), ...opts, headers: { 'User-Agent': 'EchoPlay', ...(opts.headers || {}) } });
     if (!res.ok) throw new Error(`${res.status} ${url}`);
     return res.json();
 }
@@ -340,4 +340,4 @@ async function downloadCandidate(url, filePath) {
     return { vtt, audio: await scoreSubtitle(filePath, vtt) };
 }
 
-module.exports = { findSubtitles, searchGestdown, downloadCandidate, scoreSubtitle, openSubtitlesHash, rankCandidates, alignScore, cueTimes, toVtt, resolveImdb };
+module.exports = { getJson, findSubtitles, searchGestdown, downloadCandidate, scoreSubtitle, openSubtitlesHash, rankCandidates, alignScore, cueTimes, toVtt, resolveImdb };

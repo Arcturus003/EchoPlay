@@ -230,12 +230,6 @@
                 try { state.sb.abort(); } catch (e) {}
                 if (state.sb.buffered.length) { state.sb.remove(0, Infinity); await waitIdle(state.sb); }
                 feed(t);
-            },
-            // Flush a frozen/corrupted video GOP and restart cleanly from `atTime`
-            async recover(atTime) {
-                if (!state.sb) return;
-                const t = isFinite(atTime) ? atTime : videoElement.currentTime;
-                feed(t);
             }
         };
     }

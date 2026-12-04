@@ -108,6 +108,7 @@
     function setZoom(v, announce) {
         settings.zoom = ZOOM.some(z => z[0] === v) ? v : 'fit';
         video.style.objectFit = { fit: 'contain', fill: 'cover', stretch: 'fill' }[settings.zoom];
+        syncTopLift();
         saveSettings();
         if (announce) fb(`<i class="ph-bold ph-frame-corners"></i> Görüntü: ${ZOOM.find(z => z[0] === settings.zoom)[1]}`);
     }
@@ -129,6 +130,57 @@
     const assLayout = document.createElement('style');
     assLayout.textContent = '.video-wrapper > .JASSUB { position: absolute !important; inset: 0; pointer-events: none; }';
     document.head.appendChild(assLayout);
+    // The cue box sits --sub-lift px higher to clear the controls; high-placed cues get it back as a % of the video.
+    // ASS draws on the picture itself: its bottom-aligned styles get a larger margin, only as much as the black bar
+    // under the picture doesn't already give. Signs (top, \pos) stay where the release put them.
+    var assLift = { px: 0, picH: 0 };   // var: setZoom runs this before the declarations below are reached
+    function syncTopLift() {
+        const h = video.clientHeight, w = video.clientWidth;
+        if (!h) return;
+        const lift = parseFloat(getComputedStyle(videoWrapper).getPropertyValue('--sub-lift')) || 0;
+        SubtitleEngine.setTopLift(video, lift / h * 100);
+        const picH = settings.zoom === 'fit' && video.videoWidth ? Math.min(h, w * video.videoHeight / video.videoWidth) : h;
+        assLift = { px: Math.max(0, lift - (h - picH) / 2), picH };
+        applyAssLift();
+    }
+    var assBase = null;   // { content, playResY, applied }
+    var assLiftTimer = 0;
+    function applyAssLift() {
+        if (!assBase || !assRenderer || !assLift.picH) return;
+        const extra = Math.ceil(assLift.px * assBase.playResY / assLift.picH);
+        if (extra === assBase.applied) return;
+        assBase.applied = extra;
+        clearTimeout(assLiftTimer);   // resizing fires this many times; reload the track once it settles
+        assLiftTimer = setTimeout(() => { if (assRenderer) assRenderer.setTrack(liftAss(assBase.content, extra)); }, 250);
+    }
+    // Dialogue drawn at the bottom by its style, with no override that places it elsewhere, gets `extra` more
+    // bottom margin (script pixels). Exported for tests through EchoAss.lift.
+    function liftAss(content, extra) {
+        if (!extra) return content;
+        const lines = content.split(/\r?\n/);
+        const styles = {};
+        let sec = '', sFmt = null, eFmt = null;
+        const cols = (line) => line.slice(line.indexOf(':') + 1).split(',').map(x => x.trim().toLowerCase());
+        return lines.map(line => {
+            const t = line.trim();
+            if (/^\[.*\]$/.test(t)) { sec = t.toLowerCase(); return line; }
+            if (/^format:/i.test(t)) { if (sec.includes('styles')) sFmt = cols(t); else if (sec === '[events]') eFmt = cols(t); return line; }
+            if (/^style:/i.test(t) && sFmt) {
+                const v = t.slice(6).split(',').map(x => x.trim());
+                styles[v[sFmt.indexOf('name')]] = { align: +v[sFmt.indexOf('alignment')], mv: +v[sFmt.indexOf('marginv')] || 0 };
+                return line;
+            }
+            if (!/^dialogue:/i.test(t) || !eFmt) return line;
+            const head = line.slice(0, line.indexOf(':') + 1), body = line.slice(head.length);
+            const parts = body.split(','), n = eFmt.length;
+            const fields = parts.slice(0, n - 1), text = parts.slice(n - 1).join(',');
+            const st = styles[fields[eFmt.indexOf('style')].trim()] || styles[fields[eFmt.indexOf('style')].trim().replace(/^\*/, '')];
+            const mi = eFmt.indexOf('marginv');
+            if (!st || st.align < 1 || st.align > 3 || mi < 0 || /\\(an[4-9]|a(5|6|7|9|10|11)\b|pos\(|move\()/.test(text)) return line;
+            fields[mi] = String((+fields[mi] || st.mv) + extra);
+            return head + fields.join(',') + ',' + text;
+        }).join('\n');
+    }
     const cueStyle = document.createElement('style');
     document.head.appendChild(cueStyle);
     function applySubStyle() {
@@ -139,6 +191,7 @@
         videoWrapper.classList.toggle('subs-hidden', !!settings.subHidden);
         videoWrapper.classList.toggle('subs-top', settings.subPos === 'top');
         SubtitleEngine.setCuePosition(video, settings.subPos);
+        syncTopLift();
         const hb = document.getElementById('subHideBtn');
         if (hb) {
             hb.setAttribute('aria-pressed', String(!!settings.subHidden));
@@ -198,7 +251,14 @@
         if (!force && Date.now() - lastSave < 5000) return;
         lastSave = Date.now();
         const finished = video.currentTime > video.duration - 30;
-        if (finished) delete state.positions[key]; else state.positions[key] = video.currentTime;
+        // Re-insert so keys stay in last-saved order: episodes left during the ending are never deleted, so cap them
+        delete state.positions[key];
+        if (!finished) state.positions[key] = video.currentTime;
+        const posKeys = Object.keys(state.positions);
+        for (const k of posKeys.slice(0, Math.max(0, posKeys.length - 500))) delete state.positions[k];
+        // The folder remembers its last episode really watched itself: the 15-entry history forgets it
+        const folder = loaded.path && (finished || video.currentTime >= 60) && (state.folders || []).find(f => f.dir === dirOf(loaded.path));
+        if (folder) folder.last = { key, done: finished, title: loaded.title, t: video.currentTime };
         state.history = state.history.filter(h => h.key !== key);
         state.history.unshift({ key, path: loaded.path, title: loaded.title, t: video.currentTime, dur: video.duration, done: finished, ts: Date.now() });
         state.history = state.history.slice(0, 15);
@@ -233,15 +293,25 @@
         resumedKey = key;
         loaded = { key, path: currentLocalVideoPath || '', title: currentMeta ? currentMeta.displayTitle : key };
         resumePending = null;
+        hideEndCard();
         onNewMedia();
         refreshPlaylist();
         await stateReady;
         const t = state.positions[key];
         if (t > 15 && isFinite(video.duration) && t < video.duration - 30) {
             resumePending = { key, t, until: Date.now() + 30000 };
+            const bar = document.getElementById('progressContainer');
+            bar.classList.add('slide');
+            setTimeout(() => bar.classList.remove('slide'), 900);
             video.currentTime = t;
             fb(`<i class="ph-bold ph-clock-counter-clockwise"></i> Kaldığın yerden: ${fmt(t)}`);
         }
+        // The audio language picked in an earlier file of the series. After the resume seek: the switch
+        // reloads the video at the position it reads, and read before the seek that is the start.
+        if (!desktop || !currentLocalVideoPath || key !== resumedKey) return;
+        const audio = currentMediaTracks.audioTracks || [];
+        const at = MediaName.pickTrack(audio, settings.audioTrack), ai = audio.indexOf(at);
+        if (ai > 0 && ai !== activeAudioTrackIndex) switchAudioTrack(at, ai);
     });
 
     function renderHistory() {
@@ -251,51 +321,91 @@
         if (!box) {
             box = document.createElement('div');
             box.id = 'historyList';
-                        splash.appendChild(box);
+            splash.appendChild(box);
         }
-        const hist = state.history.filter(h => h.path).slice(0, 6);
+        const hist = state.history.filter(h => h.path);
         const folders = (state.folders || []).slice(0, 6);
         box.innerHTML = '';
-        // Folders in one column, videos in the other
-        const column = (title, cls) => {
-            const col = document.createElement('div');
-            col.className = 'history-col ' + cls;
-            col.innerHTML = `<div class="history-title">${title}</div>`;
-            box.appendChild(col);
-            return col;
+        splash.classList.toggle('has-history', hist.length > 0 || folders.length > 0);
+        box.classList.toggle('two', folders.length > 0 && hist.length > 0);
+        if (hist[0]) box.appendChild(resumeCard(hist[0], folders.find(f => f.dir === dirOf(hist[0].path))));
+        const shelf = (title) => {
+            const sec = document.createElement('section');
+            sec.innerHTML = `<h2 class="history-title">${title}</h2><div class="shelf"></div>`;
+            box.appendChild(sec);
+            return sec.lastChild;
         };
         if (folders.length) {
-            const col = column('Son klasörler', 'folders');
-            folders.forEach(f => {
-                const inDir = state.history.filter(h => h.path && dirOf(h.path) === f.dir);
-                const last = inDir.find(h => h.done || h.t >= 60) || inDir[0];
-                const where = !last ? '' : last.done ? `${escapeHtml(last.title)} izlendi, sıradaki bölüm` : `${escapeHtml(last.title)} · ${fmt(last.t)}`;
-                const b = document.createElement('button');
-                b.className = 'history-item folder';
-                b.title = f.dir;
-                b.innerHTML = `<i class="ph-bold ph-folder-simple"></i><span class="history-text"><span>${escapeHtml(f.dir.split(/[\\/]/).pop())}</span><small>${where}</small></span>`;
-                b.onclick = (e) => { e.stopPropagation(); openFolder(f); };
-                col.appendChild(b);
-            });
+            const row = shelf('Klasörler');
+            folders.forEach(f => row.appendChild(folderCard(f)));
         }
-        if (hist.length) {
-            const col = column('Son izlenenler', 'videos');
-            hist.forEach(h => {
+        const loose = hist.slice(1).filter(h => !folders.some(f => f.dir === dirOf(h.path))).slice(0, 3);
+        if (loose.length) {
+            const row = shelf('Son videolar');
+            loose.forEach(h => {
                 const b = document.createElement('button');
                 b.className = 'history-item';
-                b.innerHTML = `<span>${escapeHtml(h.title)}</span><span>${h.done ? 'İzlendi' : fmt(h.t) + ' / ' + fmt(h.dur)}</span>`;
+                b.innerHTML = `<span class="name">${escapeHtml(h.title)}</span><small>${h.done ? 'İzlendi' : fmt(h.t) + ' / ' + fmt(h.dur)}</small>`;
                 b.onclick = (e) => { e.stopPropagation(); api.openPath(h.path); };
-                col.appendChild(b);
+                row.appendChild(b);
             });
         }
-        box.classList.toggle('two', folders.length > 0 && hist.length > 0);
+    }
+    const dirName = (dir) => dir.split(/[\\/]/).pop();
+    // The last video watched: its episode code large, time left, and one amber way forward
+    function resumeCard(h, folder) {
+        const m = MediaName.parse(h.path.split(/[\\/]/).pop());
+        const next = h.done && folder;   // finished: the folder goes on with the next episode
+        const ep = m.episode ? m.episode + (next ? 1 : 0) : 0;
+        const left = Math.max(1, Math.round((h.dur - h.t) / 60));
+        const card = document.createElement('div');
+        card.className = 'resume-card';
+        card.innerHTML = (ep ? `<div class="resume-code"><b>B${String(ep).padStart(2, '0')}</b><span>${m.season || 1}. sezon</span></div>` : '<div class="resume-code"><b><i class="ph-bold ph-film-slate"></i></b></div>')
+            + `<div class="resume-info"><h3>${escapeHtml(folder ? dirName(folder.dir) : m.title)}</h3>`
+            + `<p>${next ? 'Sıradaki bölüm seni bekliyor' : h.done ? 'İzledin' : `${fmt(h.t)} izlendi · ${left} dakika kaldı`}</p>`
+            + `<div class="splash-actions"><button class="btn btn-go" data-a="go"><i class="ph-fill ph-play"></i> ${next ? 'Sıradakini oynat' : h.done ? 'Yeniden izle' : 'Devam et'}</button>`
+            + (!h.done ? '<button class="btn btn-secondary" data-a="restart">Baştan başlat</button>' : '') + '</div></div>'
+            + (!h.done ? `<div class="resume-bar"><i style="width:${(100 * h.t / h.dur).toFixed(1)}%"></i></div>` : '');
+        card.onclick = (e) => {
+            const a = e.target.closest('[data-a]');
+            e.stopPropagation();
+            if (!a) return;
+            if (a.dataset.a === 'restart') { delete state.positions[h.key]; persistState(); }
+            if (a.dataset.a === 'go' && next) openFolder(folder);
+            else api.openPath(h.path);
+        };
+        return card;
+    }
+    // A folder card: where it was left, one tick per episode, "6/13 izlendi" or "Sezon tamamlandı"
+    function folderCard(f) {
+        const b = document.createElement('button');
+        b.className = 'history-item folder';
+        b.title = f.dir;
+        const inDir = state.history.filter(h => h.path && dirOf(h.path) === f.dir);
+        const last = f.last || inDir.find(h => h.done || h.t >= 60) || inDir[0];
+        const where = !last ? 'Henüz başlanmadı' : last.done ? `${escapeHtml(last.title)} izlendi` : `${escapeHtml(last.title)} · ${fmt(last.t)}`;
+        b.innerHTML = `<span class="name">${escapeHtml(f.dir.split(/[\\/]/).pop())}</span><small>${where}</small>`;
+        b.onclick = (e) => { e.stopPropagation(); openFolder(f); };
+        api.listFolder(f.sample).then(items => {
+            if (!items || items.length < 2) return;
+            const n = items.length, w = watchedCount(items);
+            const ticks = n > 60
+                ? `<div class="ticks bar"><i style="width:${(100 * w / n).toFixed(1)}%"></i></div>`
+                : `<div class="ticks">${items.map((_, i) => `<i class="${i < w ? 'w' : i === w ? 'c' : ''}"></i>`).join('')}</div>`;
+            // Only the number that changed moves
+            const roll = f.shownCount !== undefined && f.shownCount !== w ? ' class="roll"' : '';
+            b.insertAdjacentHTML('beforeend', ticks + (w >= n ? '<span class="season-done">Sezon tamamlandı</span>'
+                : `<span class="count"><b${roll}>${w}</b>/${n} izlendi</span>`));
+            if (f.shownCount !== w) { f.shownCount = w; persistState(); }
+        }).catch(() => {});
+        return b;
     }
     stateReady.then(renderHistory);
 
     // ------------------------------------------------------------------ Folder as a playlist
     // Desktop: the next file comes from the folder on disk (same name order as below).
     // Web: no paths, so the chosen folder's files are kept here.
-    const VIDEO_EXT = /\.(mp4|mkv|webm|m4v|mov|avi|ts|m2ts)$/i;
+    const { VIDEO_EXT } = MediaName;
     let playlist = [];
     let lastFile = null;
     // A file the user opens is a new start even if it is the one already playing: resume from its saved place
@@ -323,9 +433,19 @@
     // position resumes on load), or the one after it if that was finished; a folder never watched starts
     // at the first. An episode opened by mistake for a few seconds must not move the folder on: the last
     // one really watched (a minute in, or finished) wins.
-    function folderEpisode(keys) {
+    function lastWatched(keys) {
         const inFolder = state.history.filter(h => keys.includes(h.key));
-        const last = inFolder.find(h => h.done || h.t >= 60) || inFolder[0];
+        const f = keys.length && (state.folders || []).find(x => x.dir === dirOf(keys[0]));
+        const mark = f && f.last && keys.includes(f.last.key) ? f.last : null;
+        return mark || inFolder.find(h => h.done || h.t >= 60) || inFolder[0];
+    }
+    // Episodes up to the last one really watched (the one left halfway is not done yet)
+    function watchedCount(keys) {
+        const last = lastWatched(keys);
+        return last && (last.done || last.t >= 60) ? keys.indexOf(last.key) + (last.done ? 1 : 0) : 0;
+    }
+    function folderEpisode(keys) {
+        const last = lastWatched(keys);
         let i = last ? keys.indexOf(last.key) : 0;
         if (last && last.done && i < keys.length - 1) i++;
         return i;
@@ -334,8 +454,9 @@
     const dirOf = (p) => p.replace(/[\\/][^\\/]*$/, '');
     function rememberFolder(episodePath) {
         const dir = dirOf(episodePath);
+        const old = (state.folders || []).find(f => f.dir === dir);
         state.folders = (state.folders || []).filter(f => f.dir !== dir);
-        state.folders.unshift({ dir, sample: episodePath, ts: Date.now() });
+        state.folders.unshift({ ...old, dir, sample: episodePath, ts: Date.now() });
         state.folders = state.folders.slice(0, 6);
         persistState();
     }
@@ -430,18 +551,48 @@
         openItem(next);
     };
 
-    let autoNextTimer = null;
-    const cancelAutoNext = () => { if (autoNextTimer) { clearTimeout(autoNextTimer); autoNextTimer = null; fb('<i class="ph-bold ph-x"></i> Otomatik geçiş iptal'); } };
+    let autoNextTimer = null, autoNextItem = null;
+    const endCard = document.createElement('div');
+    endCard.id = 'endCard';
+    endCard.hidden = true;
+    videoWrapper.appendChild(endCard);
+    function hideEndCard() { endCard.hidden = true; endCard.className = ''; endCard.innerHTML = ''; }
+    const cancelAutoNext = () => { hideEndCard(); if (autoNextTimer) { clearTimeout(autoNextTimer); autoNextTimer = null; fb('<i class="ph-bold ph-x"></i> Otomatik geçiş iptal'); } };
+    endCard.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const a = e.target.closest('[data-a]');
+        if (!a) return;
+        if (a.dataset.a === 'now' && autoNextItem) { clearTimeout(autoNextTimer); autoNextTimer = null; hideEndCard(); openItem(autoNextItem); }
+        else cancelAutoNext();
+    });
     video.addEventListener('ended', async () => {
         savePosition(true);
         if (sleepMode === 'end') { setSleep('0'); fb('<i class="ph-bold ph-moon"></i> Uyku zamanlayıcı: bölüm bitti'); return; }
-        if (!settings.autoNext || !hasAdjacent()) return;
+        if (!hasAdjacent()) return;
         const next = await adjacentItem(1);
-        if (!next) return;
-        fb(`<i class="ph-bold ph-skip-forward"></i> Sonraki video 5 sn içinde (Esc: iptal)`);
-        autoNextTimer = setTimeout(() => { autoNextTimer = null; openItem(next); }, 5000);
+        if (!next) {
+            // The last episode of the folder
+            const n = listItems.length;
+            if (n < 2) return;
+            endCard.className = 'season';
+            endCard.innerHTML = `<h3>Sezon tamamlandı</h3><p>${escapeHtml((currentMeta && currentMeta.title) || '')} · ${n}/${n} bölüm izlendi</p>`
+                + `<div class="ticks">${'<i class="w"></i>'.repeat(Math.min(n, 60))}</div>`
+                + '<div class="end-row"><button class="btn btn-secondary btn-sm" data-a="close">Kapat</button></div>';
+            endCard.hidden = false;
+            return;
+        }
+        if (!settings.autoNext) return;
+        autoNextItem = next;
+        endCard.className = '';
+        const nm = MediaName.parse(itemName(next));
+        endCard.innerHTML = (nm.episode ? `<h3>Sıradaki bölüm · B${String(nm.episode).padStart(2, '0')}</h3><p>${escapeHtml(nm.title)}</p>` : `<h3>Sıradaki bölüm</h3><p>${escapeHtml(itemName(next))}</p>`)
+            + '<div class="end-fill"><i></i></div>'
+            + '<div class="end-row"><button class="btn btn-go btn-sm" data-a="now"><i class="ph-fill ph-play"></i> Şimdi oynat</button>'
+            + '<button class="btn btn-secondary btn-sm" data-a="cancel">İptal</button></div>';
+        endCard.hidden = false;
+        autoNextTimer = setTimeout(() => { autoNextTimer = null; hideEndCard(); openItem(next); }, 5000);
     });
-    video.addEventListener('play', () => { if (autoNextTimer) cancelAutoNext(); });
+    video.addEventListener('play', () => { if (autoNextTimer || !endCard.hidden) cancelAutoNext(); });
 
     // ------------------------------------------------------------------ OP/ED skip
     let skipSegments = [];
@@ -572,6 +723,15 @@
     });
     progressContainer.addEventListener('mouseleave', () => { preview.style.display = 'none'; });
 
+    // A stream from the extension or the web build: AniSkip by the page title's series and episode
+    const fetchJson = (url, opts) => fetch(url, opts).then(r => (r.ok ? r.json() : Promise.reject(new Error('HTTP ' + r.status))));
+    function webSkipTimes() {
+        const src = video.currentSrc, m = currentMeta;
+        if (!m || !(m.episode > 0) || skipSegments.length) return;
+        MediaName.aniSkip(fetchJson, m.title, m.episode, video.duration).then(s => {
+            if (video.currentSrc === src && !skipSegments.length) skipSegments = s;
+        }).catch(() => {});
+    }
     function onNewMedia() {
         skipSegments = []; thumbs = null; abA = abB = null;
         audioDelay = 0; window.echoAudioDelay = 0;
@@ -584,7 +744,7 @@
         skipSegments = MediaName.chapterSkips(chapters, video.duration);
         renderChapterMarks();
         updateMediaSession();
-        if (!desktop || !currentLocalVideoPath) return;
+        if (!desktop || !currentLocalVideoPath) { webSkipTimes(); return; }
         const path = currentLocalVideoPath;
         const meta = { title: currentMeta.title, season: currentMeta.season, episode: currentMeta.episode };
         const fromChapters = skipSegments;
@@ -603,10 +763,6 @@
         }, 5000);
         setLivePreview(path, startThumbs);
         if (settings.autoSubs && !api.noAutoSubs) setTimeout(() => autoSubtitle(path), 1500);
-        // The audio language picked in an earlier file of the series
-        const audio = currentMediaTracks.audioTracks || [];
-        const at = MediaName.pickTrack(audio, settings.audioTrack), ai = audio.indexOf(at);
-        if (ai > 0 && ai !== activeAudioTrackIndex) switchAudioTrack(at, ai);
     }
 
     // Embedded audio/subtitle tracks the user picks by hand are remembered by language and name
@@ -777,12 +933,16 @@
                 availableFonts: { 'liberation sans': fontUrl },
                 fonts
             });
+            const resY = /^PlayResY:\s*(\d+)/mi.exec(content);
+            assBase = { content, playResY: resY ? +resY[1] : 288, applied: 0 };
+            applyAssLift();
             parsedDialogues = parseAss(content);
             subtitleSyncOffset = 0;
             currentSubtitleMode = 'auto';
             fb(`<i class="ph-bold ph-subtitles"></i> ${escapeHtml(label)} (ASS, ${parsedDialogues.length} Diyalog)`);
         },
         get active() { return !!assRenderer; },
+        lift: liftAss,
         parse: parseAss
     };
 
@@ -835,7 +995,7 @@
 
     // ------------------------------------------------------------------ Second subtitle (shown at the top)
     // Drawn as its own overlay: the player hides every text track whenever the main subtitle changes
-    let sub2 = [];
+    let sub2 = [], sub2Html = '';
     const sub2Box = document.createElement('div');
     sub2Box.id = 'secondSubtitle';
     sub2Box.style.cssText = 'position:absolute;top:5%;left:50%;transform:translateX(-50%);max-width:90%;text-align:center;pointer-events:none;z-index:20;color:#e6e6e6;text-shadow:0 0 3px #000,0 0 3px #000;line-height:1.3;white-space:pre-line;';
@@ -878,7 +1038,8 @@
         const t = video.currentTime;
         const html = sub2.filter(c => t >= c.startTime && t < c.endTime)
             .map(c => escapeHtml(c.text).replace(/&lt;(\/?[ibu])&gt;/g, '<$1>')).join('\n');
-        if (sub2Box.innerHTML !== html) sub2Box.innerHTML = html;
+        // Compare with what was written, not innerHTML: the browser gives ' and " back unescaped
+        if (sub2Html !== html) sub2Box.innerHTML = sub2Html = html;
         sub2Box.style.fontSize = Math.round(18 * settings.subSize / 100) + 'px';
         sub2Box.style.background = html ? ({ none: 'transparent', half: 'rgba(0,0,0,0.5)', solid: 'rgba(0,0,0,0.9)' }[settings.subBg] || 'transparent') : 'transparent';
     }
@@ -901,12 +1062,15 @@
         on('play', () => video.play());
         on('pause', () => video.pause());
         on('seekbackward', (d) => { video.currentTime = Math.max(0, video.currentTime - (d.seekOffset || 10)); });
-        on('seekforward', (d) => { video.currentTime = Math.min(video.duration || Infinity, video.currentTime + (d.seekOffset || 10)); });
+        // While the opening/ending skip button shows, a headphone or media-key skip presses it at once
+        // (the keyboard keeps its hold-to-fill ring)
+        const skipShown = () => { if (!activeSegment) return false; skipBtn.click(); return true; };
+        on('seekforward', (d) => { if (!skipShown()) video.currentTime = Math.min(video.duration || Infinity, video.currentTime + (d.seekOffset || 10)); });
         on('seekto', (d) => { video.currentTime = d.seekTime; });
         // Next/previous: the chapter when the file has chapters, otherwise the episode
         const track = (step) => (chapters.length ? jumpChapter(step) : playAdjacentEpisode(step));
         on('previoustrack', () => track(-1));
-        on('nexttrack', () => track(1));
+        on('nexttrack', () => { if (!skipShown()) track(1); });
         for (const ev of ['seeked', 'ratechange', 'play', 'pause', 'durationchange']) video.addEventListener(ev, updatePosition);
     }
 

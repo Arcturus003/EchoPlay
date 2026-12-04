@@ -37,6 +37,8 @@ const TabManager = {
       // Show on the toolbar icon that this tab has something to open
       await chrome.action.setBadgeBackgroundColor({ tabId, color: '#d81b60' });
       await chrome.action.setBadgeText({ tabId, text: String(list.length) });
+      // Ads and previews are small mp4s: offer the button only for a stream or a full-size file
+      if (type === 'hls' || size > 2e6) showOpenButton(tabId);
     }).catch(err => console.log('[TabManager] addVideoUrl hatası:', err));
   },
 
@@ -144,10 +146,11 @@ async function openFromTab(tab) {
 chrome.commands.onCommand.addListener((command, tab) => { if (command === 'open-player' && tab) openFromTab(tab); });
 
 // Popup delegates findVideo/openPlayer here so slow YouTube yt-dlp runs survive if the popup closes
-chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
-  if (msg && msg.action === 'openFromTab' && msg.tabId) {
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  const tabId = msg && (msg.tabId || sender.tab?.id);   // no tabId: the page's own button sent it
+  if (msg && msg.action === 'openFromTab' && tabId) {
     (async () => {
-      const tab = await chrome.tabs.get(msg.tabId).catch(() => null);
+      const tab = await chrome.tabs.get(tabId).catch(() => null);
       if (!tab) return sendResponse({ error: 'Aktif sekme bulunamadı.' });
       const r = await findVideo(tab);
       if (r.error) return sendResponse({ error: r.error });
@@ -192,7 +195,40 @@ chrome.runtime.onStartup.addListener(clearRefererRules);
 chrome.runtime.onInstalled.addListener(clearRefererRules);
 
 // A new page in the tab (e.g. next episode): forget the old one's videos (Referer rules stay for the player)
-chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
+chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
   if (changeInfo.status === 'loading' || changeInfo.url) TabManager.clearTab(tabId);
+  if (changeInfo.status === 'complete' && isYouTubeVideo(tab.url || '')) showOpenButton(tabId);
 });
+
+// "EchoPlay'de aç" pill in the page's corner, once per page; off when the popup switch says so
+async function showOpenButton(tabId) {
+  const { pageButton } = await chrome.storage.local.get('pageButton');
+  if (pageButton === false) return;
+  chrome.scripting.executeScript({ target: { tabId }, func: injectOpenButton }).catch(() => {});   // chrome:// and store pages refuse
+}
+
+// Runs in the page (isolated world). Shadow DOM keeps the site's CSS out.
+function injectOpenButton() {
+  if (window.__echoBtn) return;
+  window.__echoBtn = true;
+  const host = document.createElement('div');
+  host.style.cssText = 'position:fixed;right:18px;bottom:18px;z-index:2147483647';
+  const root = host.attachShadow({ mode: 'closed' });
+  root.innerHTML = `<style>
+    .pill{display:flex;align-items:center;gap:8px;padding:9px 10px 9px 14px;border-radius:999px;background:#1a1311;color:#f4efe6;
+      font:600 14px/1 "Segoe UI",system-ui,sans-serif;box-shadow:0 6px 24px rgba(0,0,0,.45);border:1px solid #3a2a24;
+      animation:in .35s cubic-bezier(.2,.8,.2,1)}
+    @keyframes in{from{opacity:0;transform:translateY(12px)}}
+    @media (prefers-reduced-motion:reduce){.pill{animation:none}}
+    button{all:unset;cursor:pointer;display:flex;align-items:center;gap:8px}
+    .open:hover{color:#f7c565}.open:focus-visible,.x:focus-visible{outline:2px solid #f2b544;outline-offset:3px;border-radius:6px}
+    .play{width:22px;height:22px;border-radius:50%;background:#f2b544;display:grid;place-items:center}
+    .play::after{content:"";margin-left:2px;border-left:8px solid #1a1008;border-top:5px solid transparent;border-bottom:5px solid transparent}
+    .x{color:#a08f7d;font-size:18px;padding:0 4px}.x:hover{color:#f4efe6}
+  </style><div class="pill"><button class="open" type="button"><span class="play"></span>EchoPlay'de aç</button>
+  <button class="x" type="button" aria-label="Kapat">×</button></div>`;
+  root.querySelector('.open').onclick = () => chrome.runtime.sendMessage({ action: 'openFromTab' });
+  root.querySelector('.x').onclick = () => host.remove();
+  (document.body || document.documentElement).appendChild(host);
+}
 

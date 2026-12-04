@@ -186,7 +186,25 @@
             || tracks.find(t => pref.title && t.title === pref.title) || null;
     }
 
-    const api = { parse, burnedInSubs, chapterSkips, pickTrack };
+    // OP/ED/recap times from AniSkip for an anime episode: AniList finds the MAL id by title.
+    // getJson(url, opts) is the caller's fetcher (Node in the desktop app, fetch in the browser).
+    async function aniSkip(getJson, title, episode, duration) {
+        if (!title || !episode) return [];
+        const q = await getJson('https://graphql.anilist.co', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ query: 'query($s:String){Media(search:$s,type:ANIME){idMal}}', variables: { s: title } })
+        }).catch(() => null);
+        const mal = q && q.data && q.data.Media && q.data.Media.idMal;
+        if (!mal) return [];
+        const d = await getJson(`https://api.aniskip.com/v2/skip-times/${mal}/${episode}?types[]=op&types[]=ed&types[]=recap&episodeLength=${Math.round(duration || 0)}`).catch(() => null);
+        return (d && d.found ? d.results : []).map(r => ({ type: r.skipType, start: r.interval.startTime, end: r.interval.endTime, source: 'AniSkip' }));
+    }
+
+    // Files that count as videos: folder playlists, next episode, drag and drop (main process uses it too)
+    const VIDEO_EXT = /\.(mp4|mkv|webm|m4v|mov|avi|ts|m2ts|flv)$/i;
+
+    const api = { parse, burnedInSubs, chapterSkips, pickTrack, aniSkip, VIDEO_EXT };
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
     else root.MediaName = api;
 })(typeof window !== 'undefined' ? window : globalThis);

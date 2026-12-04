@@ -180,6 +180,7 @@
 
     // 'top': cues near the top of the picture, clear of subtitles burned into the video (fansub releases)
     let cuePosition = 'bottom';
+    let topLift = 0;   // % of the video height the cue box is moved up by (CSS --sub-lift)
     const origCuePos = new WeakMap();
     function placeCues(track) {
         for (const c of track.cues || []) {
@@ -188,9 +189,15 @@
             else {
                 const orig = origCuePos.get(c);
                 c.snapToLines = orig.snapToLines;
-                c.line = orig.line;
+                // A cue placed high on the picture ({n8}) keeps its spot while the cue box is lifted over the controls
+                c.line = !orig.snapToLines && typeof orig.line === 'number' && orig.line < 50 ? orig.line + topLift : orig.line;
             }
         }
+    }
+    function setTopLift(videoElement, pct) {
+        if (Math.abs(pct - topLift) < 0.2) return;
+        topLift = pct;
+        for (const t of videoElement.textTracks) placeCues(t);
     }
     function setCuePosition(videoElement, pos) {
         cuePosition = pos;
@@ -276,6 +283,7 @@
         adjustSync,
         applyToVideo,
         setCuePosition,
+        setTopLift,
         parseMatroskaTracks
     };
 

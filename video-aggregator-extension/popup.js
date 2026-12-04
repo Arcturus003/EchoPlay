@@ -49,3 +49,7 @@ const sizeLabel = (b) => (b >= 1e9 ? (b / 1e9).toFixed(1) + ' GB' : b >= 1e6 ? M
   }
   list.hidden = document.getElementById('streamsHead').hidden = !streams.length;
 })();
+
+const pageButton = document.getElementById('pageButton');
+chrome.storage.local.get('pageButton').then(r => { pageButton.checked = r.pageButton !== false; });
+pageButton.addEventListener('change', () => chrome.storage.local.set({ pageButton: pageButton.checked }));

@@ -133,9 +133,11 @@ function extractSubtitle(filePath, subtitleIndex) {
             'pipe:1'
         ]);
 
-        let vtt = '';
-        proc.stdout.on('data', chunk => { vtt += chunk.toString('utf8'); });
+        // Decode once at the end: a chunk can end in the middle of a 2-byte letter (ş, ğ, ı)
+        const chunks = [];
+        proc.stdout.on('data', chunk => chunks.push(chunk));
         proc.on('close', (code) => {
+            const vtt = Buffer.concat(chunks).toString('utf8');
             if (code === 0 && vtt.trim()) {
                 resolve(vtt);
             } else {
@@ -184,6 +186,22 @@ function keyframeBefore(filePath, time) {
             { timeout: 10000 }, (err, stdout) => {
                 const keys = (stdout || '').split(/\s+/).map(Number).filter(t => isFinite(t) && t <= time + 0.001);
                 resolve(keys.length ? Math.max(...keys) : time);
+            });
+    });
+}
+
+// Whether the file has video frames between two player times. A variable-frame-rate file may hold one
+// frame for seconds on a still scene; then no new frame showing is not a frozen decoder.
+async function hasVideoFrames(filePath, from, to) {
+    if (typeof filePath !== 'string' || !isFinite(from) || !isFinite(to) || to <= from) return true;
+    const { base } = await streamStarts(filePath, 0);
+    return new Promise((resolve) => {
+        execFile(getBinaryPath('ffprobe'), ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'packet=pts_time',
+            '-of', 'csv=p=0', '-read_intervals', `${base + from}%${base + to}`, filePath],
+            { timeout: 10000 }, (err, stdout) => {
+                if (err) return resolve(true);   // can't tell: treat as a real freeze
+                resolve((stdout || '').split(/\s+/).map(Number)
+                    .some(t => isFinite(t) && t > base + from + 0.01 && t < base + to));
             });
     });
 }
@@ -364,6 +382,7 @@ module.exports = {
     stopServer,
     probeMedia,
     extractSubtitle,
-    getStreamUrl
+    getStreamUrl,
+    hasVideoFrames
 };
 

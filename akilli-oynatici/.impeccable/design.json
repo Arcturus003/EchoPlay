@@ -1,0 +1,499 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-04T09:08:49.832Z",
+  "title": "Design System: EchoPlay",
+  "extensions": {
+    "colorMeta": {
+      "house-black": {
+        "role": "neutral",
+        "displayName": "House Black",
+        "canonical": "#0e0b0a",
+        "tonalRamp": [
+          "#2b2422",
+          "#483c38",
+          "#69554e",
+          "#8b6e64",
+          "#a48c83",
+          "#bbaaa5",
+          "#d7cecc",
+          "#f4f2f1"
+        ]
+      },
+      "seat-shadow": {
+        "role": "neutral",
+        "displayName": "Seat Shadow",
+        "canonical": "#1d1715",
+        "tonalRamp": [
+          "#2a2422",
+          "#483c38",
+          "#69554f",
+          "#8b6f65",
+          "#a48c84",
+          "#baaba5",
+          "#d6cecc",
+          "#f3f2f1"
+        ]
+      },
+      "seat-shadow-raised": {
+        "role": "neutral",
+        "displayName": "Seat Shadow Raised",
+        "canonical": "#2a211e",
+        "tonalRamp": [
+          "#2b2422",
+          "#483c38",
+          "#69554e",
+          "#8b6e64",
+          "#a48c83",
+          "#bbaaa5",
+          "#d7cecc",
+          "#f4f2f1"
+        ]
+      },
+      "velvet": {
+        "role": "secondary",
+        "displayName": "Velvet",
+        "canonical": "#5c1d22",
+        "tonalRamp": [
+          "#34191b",
+          "#59262a",
+          "#863239",
+          "#b53b45",
+          "#c86068",
+          "#d28e93",
+          "#e2c0c3",
+          "#f6eeef"
+        ]
+      },
+      "velvet-lifted": {
+        "role": "secondary",
+        "displayName": "Velvet Lifted",
+        "canonical": "#7a2a30",
+        "tonalRamp": [
+          "#33191b",
+          "#58282b",
+          "#83353b",
+          "#b13f47",
+          "#c4636b",
+          "#d09095",
+          "#e1c1c4",
+          "#f6efef"
+        ]
+      },
+      "bulb-amber": {
+        "role": "primary",
+        "displayName": "Bulb Amber",
+        "canonical": "#f2b544",
+        "tonalRamp": [
+          "#3d2d0f",
+          "#6b4d15",
+          "#a27116",
+          "#dd9612",
+          "#eaae3d",
+          "#e9c177",
+          "#eedab5",
+          "#f9f4ec"
+        ]
+      },
+      "bulb-amber-hover": {
+        "role": "primary",
+        "displayName": "Bulb Amber Hover",
+        "canonical": "#f7c565",
+        "tonalRamp": [
+          "#3e2e0f",
+          "#6c4e13",
+          "#a47313",
+          "#e1990f",
+          "#edb03a",
+          "#ebc375",
+          "#efdab4",
+          "#f9f4eb"
+        ]
+      },
+      "bulb-ink": {
+        "role": "primary",
+        "displayName": "Bulb Ink",
+        "canonical": "#1a1008",
+        "tonalRamp": [
+          "#342518",
+          "#5a3d26",
+          "#865731",
+          "#b6713a",
+          "#c98e5f",
+          "#d3ac8d",
+          "#e2cfc0",
+          "#f6f2ee"
+        ]
+      },
+      "usher-crimson": {
+        "role": "tertiary",
+        "displayName": "Usher Crimson",
+        "canonical": "#c8434c",
+        "tonalRamp": [
+          "#35181a",
+          "#5b2528",
+          "#883036",
+          "#b83841",
+          "#ca5e65",
+          "#d48c91",
+          "#e3bfc2",
+          "#f6eeef"
+        ]
+      },
+      "usher-crimson-hover": {
+        "role": "tertiary",
+        "displayName": "Usher Crimson Hover",
+        "canonical": "#d6575f",
+        "tonalRamp": [
+          "#361618",
+          "#5e2226",
+          "#8d2b31",
+          "#bf313a",
+          "#d0585f",
+          "#d8888d",
+          "#e5bdc0",
+          "#f7eeee"
+        ]
+      },
+      "usher-crimson-fill": {
+        "role": "tertiary",
+        "displayName": "Usher Crimson Fill",
+        "canonical": "#a8323b",
+        "tonalRamp": [
+          "#34181a",
+          "#5a2529",
+          "#873037",
+          "#b73942",
+          "#ca5e66",
+          "#d38c92",
+          "#e3bfc2",
+          "#f6eeef"
+        ]
+      },
+      "usher-crimson-fill-hover": {
+        "role": "tertiary",
+        "displayName": "Usher Crimson Fill Hover",
+        "canonical": "#922a32",
+        "tonalRamp": [
+          "#35181a",
+          "#5b2429",
+          "#882f36",
+          "#b83741",
+          "#cb5d65",
+          "#d48c91",
+          "#e3bfc2",
+          "#f6eeef"
+        ]
+      },
+      "usher-crimson-text": {
+        "role": "tertiary",
+        "displayName": "Usher Crimson Text",
+        "canonical": "#ff8a8f",
+        "tonalRamp": [
+          "#400c0e",
+          "#710e13",
+          "#ac0c12",
+          "#ec030d",
+          "#f73139",
+          "#f16e74",
+          "#f2b0b3",
+          "#faebeb"
+        ]
+      },
+      "screen-white": {
+        "role": "neutral",
+        "displayName": "Screen White",
+        "canonical": "#f4efe6",
+        "tonalRamp": [
+          "#30291c",
+          "#53452d",
+          "#7b653d",
+          "#a5854b",
+          "#bb9f6d",
+          "#c9b796",
+          "#ded5c4",
+          "#f5f3ef"
+        ]
+      },
+      "program-beige": {
+        "role": "neutral",
+        "displayName": "Program Beige",
+        "canonical": "#c9bcab",
+        "tonalRamp": [
+          "#2c2721",
+          "#4a4135",
+          "#6d5e4a",
+          "#917b5e",
+          "#aa977e",
+          "#beb2a2",
+          "#d8d2ca",
+          "#f4f2f1"
+        ]
+      },
+      "aisle-taupe": {
+        "role": "neutral",
+        "displayName": "Aisle Taupe",
+        "canonical": "#a08f7d",
+        "tonalRamp": [
+          "#2a2622",
+          "#474038",
+          "#685c4f",
+          "#8a7866",
+          "#a39484",
+          "#bab0a6",
+          "#d6d1cc",
+          "#f3f2f1"
+        ]
+      },
+      "line": {
+        "role": "neutral",
+        "displayName": "Line",
+        "canonical": "rgba(244, 239, 230, 0.09)"
+      },
+      "line-strong": {
+        "role": "neutral",
+        "displayName": "Line Strong",
+        "canonical": "rgba(244, 239, 230, 0.18)"
+      },
+      "surface-overlay": {
+        "role": "neutral",
+        "displayName": "Surface Overlay",
+        "canonical": "rgba(24, 19, 17, 0.97)"
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "Episode code on the continue card only."
+      },
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "End card headings; empty start screen invitation at 34px."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Series name on the continue card; card names at 15px."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Time left, subtitles of cards, hints."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Uppercase section headings, season line, season-complete badge."
+      },
+      "counter": {
+        "displayName": "Counter",
+        "purpose": "Watched/total counts on folder cards."
+      }
+    },
+    "shadows": [
+      {
+        "name": "overlay",
+        "value": "0 14px 36px rgba(0,0,0,0.55), 0 2px 6px rgba(0,0,0,0.4)",
+        "purpose": "Menus, volume popup, end card, skip button."
+      },
+      {
+        "name": "hero-card",
+        "value": "0 18px 40px rgba(0,0,0,0.45), 0 2px 6px rgba(0,0,0,0.35)",
+        "purpose": "The continue card only."
+      },
+      {
+        "name": "lamp-glow",
+        "value": "0 0 12px 3px rgba(242,181,68,0.45)",
+        "purpose": "The nine start-screen lamps; removed on lights down."
+      }
+    ],
+    "motion": [
+      {
+        "name": "ease",
+        "value": "cubic-bezier(0.16, 1, 0.3, 1)",
+        "purpose": "All state transitions and entrances."
+      },
+      {
+        "name": "lamp-stagger",
+        "value": "180ms fade, 35ms per lamp",
+        "purpose": "Lamps go out one by one when playback starts."
+      },
+      {
+        "name": "lights-down",
+        "value": "opacity 450ms after 300ms delay; removed at 760ms",
+        "purpose": "Start screen fades to black."
+      },
+      {
+        "name": "resume-slide",
+        "value": "width 800ms ease",
+        "purpose": "Seek bar slides to the saved position."
+      },
+      {
+        "name": "count-roll",
+        "value": "translateY(70%) to 0, 500ms ease",
+        "purpose": "Only the changed watched digit rolls up."
+      },
+      {
+        "name": "end-in",
+        "value": "translateY(14px) and fade, 450ms ease",
+        "purpose": "End card entrance."
+      },
+      {
+        "name": "auto-next-fill",
+        "value": "scaleX 0 to 1, 5s linear",
+        "purpose": "Countdown before the next episode plays."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "shelf-2col",
+        "value": "860px"
+      },
+      {
+        "name": "controls-compact",
+        "value": "768px"
+      },
+      {
+        "name": "phone",
+        "value": "600px"
+      },
+      {
+        "name": "shelf-1col",
+        "value": "520px"
+      },
+      {
+        "name": "short",
+        "value": "max-height 500px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Go Button",
+      "kind": "button",
+      "refersTo": "button-go",
+      "description": "The forward path only: continue, play next.",
+      "html": "<button class=\"ds-btn ds-btn-go\">&#9654; Devam et</button>",
+      "css": ".ds-btn{display:inline-flex;align-items:center;gap:8px;height:44px;padding:0 22px;border-radius:10px;font:600 15px 'Segoe UI Variable Text','Segoe UI',system-ui,sans-serif;border:1px solid transparent;cursor:pointer;transition:background .15s,transform .15s cubic-bezier(0.16,1,0.3,1)}.ds-btn:active{transform:scale(.97)}.ds-btn:focus-visible{outline:2px solid #ff8a8f;outline-offset:2px}.ds-btn-go{background:#f2b544;color:#1a1008}.ds-btn-go:hover{background:#f7c565}"
+    },
+    {
+      "name": "Secondary Button",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Restart, cancel, close, file pickers.",
+      "html": "<button class=\"ds-btn2\">Baştan başlat</button>",
+      "css": ".ds-btn2{display:inline-flex;align-items:center;gap:8px;height:44px;padding:0 22px;border-radius:10px;font:600 15px 'Segoe UI Variable Text','Segoe UI',system-ui,sans-serif;background:#1d1715;color:#f4efe6;border:1px solid rgba(244,239,230,0.18);cursor:pointer;transition:background .15s,transform .15s}.ds-btn2:hover{background:#2a211e}.ds-btn2:active{transform:scale(.97)}.ds-btn2:focus-visible{outline:2px solid #ff8a8f;outline-offset:2px}"
+    },
+    {
+      "name": "Continue Card",
+      "kind": "card",
+      "refersTo": "resume-card",
+      "description": "The one card that says where you left off.",
+      "html": "<div class=\"ds-resume\"><div class=\"ds-code\"><b>B07</b><span>1. sezon</span></div><div class=\"ds-info\"><h3>Dr. Stone</h3><p>14:32 izlendi · 9 dakika kaldı</p><div class=\"ds-row\"><button class=\"ds-go\">&#9654; Devam et</button><button class=\"ds-sec\">Baştan başlat</button></div></div><div class=\"ds-bar\"><i style=\"width:62%\"></i></div></div>",
+      "css": ".ds-resume{display:grid;grid-template-columns:260px minmax(0,1fr);position:relative;overflow:hidden;background:#1d1715;border:1px solid rgba(244,239,230,0.09);border-radius:16px;box-shadow:0 18px 40px rgba(0,0,0,.45),0 2px 6px rgba(0,0,0,.35);color:#f4efe6;font-family:'Segoe UI Variable Text','Segoe UI',system-ui,sans-serif}.ds-code{display:flex;flex-direction:column;justify-content:center;gap:4px;padding:26px 30px;background:linear-gradient(160deg,rgba(92,29,34,.85),rgba(42,18,20,.9))}.ds-code b{font:800 84px/.85 'Big Shoulders Display',Bahnschrift,sans-serif;letter-spacing:-.01em;font-variant-numeric:tabular-nums}.ds-code span{font:700 18px 'Big Shoulders Display',Bahnschrift,sans-serif;letter-spacing:.14em;text-transform:uppercase;color:#c9bcab}.ds-info{padding:26px 30px 30px}.ds-info h3{margin:0;font-size:24px;font-weight:600}.ds-info p{margin:6px 0 0;color:#c9bcab;font-size:14.5px}.ds-row{display:flex;gap:10px;margin-top:22px}.ds-go,.ds-sec{height:44px;padding:0 22px;border-radius:10px;font:inherit;font-weight:600;font-size:15px;cursor:pointer;border:1px solid transparent}.ds-go{background:#f2b544;color:#1a1008}.ds-go:hover{background:#f7c565}.ds-sec{background:#1d1715;color:#f4efe6;border-color:rgba(244,239,230,.18)}.ds-sec:hover{background:#2a211e}.ds-bar{position:absolute;left:0;right:0;bottom:0;height:4px;background:rgba(244,239,230,.08)}.ds-bar i{display:block;height:100%;background:#f2b544}"
+    },
+    {
+      "name": "Folder Card",
+      "kind": "card",
+      "refersTo": "folder-card",
+      "description": "A season folder with its episode strip and watched counter.",
+      "html": "<button class=\"ds-folder\"><span class=\"ds-n\">Dr. Stone</span><small>Dr Stone - S01B07 · 14:32</small><div class=\"ds-ticks\"><i class=\"w\"></i><i class=\"w\"></i><i class=\"w\"></i><i class=\"w\"></i><i class=\"w\"></i><i class=\"w\"></i><i class=\"c\"></i><i></i><i></i><i></i><i></i><i></i><i></i></div><span class=\"ds-count\"><b>6</b>/13 izlendi</span></button>",
+      "css": ".ds-folder{display:flex;flex-direction:column;align-items:stretch;gap:3px;padding:16px 18px;width:320px;background:#1d1715;color:#f4efe6;border:1px solid rgba(244,239,230,.09);border-radius:12px;text-align:left;font-family:'Segoe UI Variable Text','Segoe UI',system-ui,sans-serif;cursor:pointer;transition:background .15s,border-color .15s}.ds-folder:hover{background:#2a211e;border-color:rgba(244,239,230,.18)}.ds-folder:focus-visible{outline:2px solid #ff8a8f;outline-offset:2px}.ds-n{font-size:15px;font-weight:600}.ds-folder small{color:#a08f7d;font-size:12.5px}.ds-ticks{display:flex;gap:3px;margin-top:12px;height:6px}.ds-ticks i{flex:1;border-radius:2px;background:rgba(244,239,230,.1)}.ds-ticks i.w{background:#7a2a30}.ds-ticks i.c{background:#f2b544}.ds-count{margin-top:8px;font:700 18px 'Big Shoulders Display',Bahnschrift,sans-serif;letter-spacing:.04em;color:#c9bcab;font-variant-numeric:tabular-nums}.ds-count b{color:#f4efe6;font-weight:800}"
+    },
+    {
+      "name": "Season Complete Badge",
+      "kind": "chip",
+      "refersTo": "season-badge",
+      "description": "Velvet badge replacing the counter when a season is finished.",
+      "html": "<span class=\"ds-done\">Sezon tamamlandı</span>",
+      "css": ".ds-done{display:inline-block;padding:4px 9px;border-radius:5px;background:#5c1d22;color:#f4efe6;font:700 17px 'Big Shoulders Display',Bahnschrift,sans-serif;letter-spacing:.1em;text-transform:uppercase}"
+    },
+    {
+      "name": "End Card (next episode)",
+      "kind": "custom",
+      "refersTo": "end-card",
+      "description": "Bottom-right overlay offering the next episode with a 5s auto-play fill.",
+      "html": "<div class=\"ds-end\"><h3>Sıradaki bölüm · B08</h3><p>Dr. Stone - S01B08</p><div class=\"ds-fill\"><i></i></div><div class=\"ds-er\"><button class=\"ds-g\">&#9654; Şimdi oynat</button><button class=\"ds-s\">İptal</button></div></div>",
+      "css": ".ds-end{width:380px;box-sizing:border-box;padding:20px 22px;background:rgba(24,19,17,.97);border:1px solid rgba(244,239,230,.18);border-radius:14px;box-shadow:0 14px 36px rgba(0,0,0,.55),0 2px 6px rgba(0,0,0,.4);color:#f4efe6;font-family:'Segoe UI Variable Text','Segoe UI',system-ui,sans-serif}.ds-end h3{margin:0;font:700 26px/1 'Big Shoulders Display',Bahnschrift,sans-serif;letter-spacing:.02em}.ds-end p{margin:6px 0 0;color:#c9bcab;font-size:14px}.ds-fill{margin-top:16px;height:4px;border-radius:2px;background:rgba(244,239,230,.12);overflow:hidden}.ds-fill i{display:block;height:100%;width:60%;background:#f2b544}.ds-er{display:flex;gap:8px;margin-top:16px}.ds-g,.ds-s{height:36px;padding:0 16px;border-radius:8px;font:inherit;font-weight:600;font-size:13.5px;cursor:pointer;border:1px solid transparent}.ds-g{background:#f2b544;color:#1a1008}.ds-g:hover{background:#f7c565}.ds-s{background:#1d1715;color:#f4efe6;border-color:rgba(244,239,230,.18)}.ds-s:hover{background:#2a211e}"
+    },
+    {
+      "name": "Lamps Row",
+      "kind": "custom",
+      "refersTo": "",
+      "description": "Nine amber lamps under the title bar; they go out one by one when playback starts.",
+      "html": "<div class=\"ds-lamps\"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>",
+      "css": ".ds-lamps{display:flex;gap:22px;justify-content:center;padding:16px;background:#0e0b0a}.ds-lamps i{width:6px;height:6px;border-radius:50%;background:#f2b544;box-shadow:0 0 12px 3px rgba(242,181,68,.45)}"
+    },
+    {
+      "name": "Text Input",
+      "kind": "input",
+      "refersTo": "text-input",
+      "description": "Subtitle search field in panels.",
+      "html": "<input class=\"ds-input\" placeholder=\"Altyazı ara\">",
+      "css": ".ds-input{padding:7px 10px;border-radius:7px;border:1px solid rgba(244,239,230,.18);background:#1d1715;color:#f4efe6;font:12.5px 'Segoe UI Variable Text','Segoe UI',system-ui,sans-serif;caret-color:#c8434c;transition:border-color .15s}.ds-input::placeholder{color:#a08f7d}.ds-input:focus{border-color:#c8434c;outline:none}"
+    },
+    {
+      "name": "Menu Item",
+      "kind": "nav",
+      "refersTo": "menu-item-active",
+      "description": "Rows in settings, track and playlist menus.",
+      "html": "<div class=\"ds-menu\"><button class=\"ds-mi\">Türkçe</button><button class=\"ds-mi on\">English</button></div>",
+      "css": ".ds-menu{display:flex;flex-direction:column;width:220px;padding:8px;background:rgba(24,19,17,.97);border:1px solid rgba(244,239,230,.09);border-radius:12px;box-shadow:0 14px 36px rgba(0,0,0,.55),0 2px 6px rgba(0,0,0,.4)}.ds-mi{background:transparent;border:none;color:#c9bcab;padding:9px 12px;text-align:left;font:13px 'Segoe UI Variable Text','Segoe UI',system-ui,sans-serif;border-radius:7px;cursor:pointer;transition:background .12s,color .12s}.ds-mi:hover{background:#2a211e;color:#f4efe6}.ds-mi.on{background:rgba(200,67,76,.18);color:#ff8a8f;font-weight:600}.ds-mi:focus-visible{outline:2px solid #ff8a8f;outline-offset:2px}"
+    }
+  ],
+  "narrative": {
+    "northStar": "Salon Işıkları (the house lights)",
+    "overview": "EchoPlay is the auditorium, not a media library. Before the film the house lights are up: the start screen is a warm, lit room with a soft amber ceiling glow, a row of nine small lamps, and one large card that says where you left off. When playback starts the lights go down: the lamps go out one by one and the room fades to black. During playback the interface is a thin, auto-hiding layer on pure black; the video is never decorated.\n\nThe world is built from three cinema materials. Warm near-black (house-black) is the room. Velvet seat red marks what has been watched and what is finished. Bulb amber is the light that shows the way forward, and it appears only on that path. Text is screen white on warm grounds, never a cool gray. Density is low on the start screen (one centered 1040px column) and minimal during playback.\n\nPersonality lives in the moments around playback: the start screen, the next-episode card, the season-complete card, the resume slide of the seek bar. It never sits on top of the picture.",
+    "keyCharacteristics": [
+      "Warm near-black grounds with amber and velvet radial glows on the start screen; pure black behind video.",
+      "Bulb amber reserved for the forward path (Devam et, Sıradakini oynat, Şimdi oynat, skip ring, next-episode tick, resume and auto-next fill bars).",
+      "Velvet red for watched episodes, the season-complete badge and card, and the continue card's episode-code panel.",
+      "Condensed display face (Big Shoulders Display) for episode codes, counters and section labels; Segoe UI Variable for everything else.",
+      "An episode strip of ticks, one per episode, on folder cards and the end card.",
+      "Motion that shows where something went: lamps out in sequence, the seek bar sliding to the resume point, the changed digit of the counter rolling up."
+    ],
+    "rules": [
+      {
+        "name": "The Bulb Rule",
+        "body": "Amber marks only the way forward: continue, play next, skip, and progress toward the next thing. A control that goes back, cancels, configures or decorates is never amber.",
+        "section": "colors"
+      },
+      {
+        "name": "The Velvet Rule",
+        "body": "Velvet means watched or finished. It never marks an action.",
+        "section": "colors"
+      },
+      {
+        "name": "The Warm Neutral Rule",
+        "body": "Every neutral is warm (hue of the house-black family or screen white at low alpha). Cool grays and blue-black overlays are off-world.",
+        "section": "colors"
+      },
+      {
+        "name": "The Marquee Rule",
+        "body": "Big Shoulders Display carries only codes, counts, section headings and end-card headings. Names, sentences and controls stay in Segoe UI Variable.",
+        "section": "typography"
+      },
+      {
+        "name": "The Tabular Rule",
+        "body": "Every time, count and episode code uses tabular figures, so digits never shift when they change.",
+        "section": "typography"
+      },
+      {
+        "name": "The House Lights Rule",
+        "body": "The start screen is lit; playback is dark. Glows belong to the start screen and the lamps. Nothing glows over the video.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "Do keep amber for the forward path only (go button, resume and auto-next bars, next-episode tick, skip ring, lamps).",
+      "Do use velvet for watched and finished states, lifted to #7a2a30 on card grounds.",
+      "Do set codes and counts in Big Shoulders Display with tabular figures; set names and sentences in Segoe UI Variable.",
+      "Do keep the start screen to one continue card plus quiet shelves in a centered 1040px column.",
+      "Do keep every neutral warm: house-black family grounds and screen white at low alpha for lines and empty tracks.",
+      "Do make motion explain a change (lamps out before playback, bar slides to the resume point, one digit rolls), and drop it under reduced motion."
+    ],
+    "donts": [
+      "Don't put amber on back, cancel, close, settings or decorative elements.",
+      "Don't build poster grids or rows of thumbnails; the start screen is a room, not a library.",
+      "Don't decorate the video or glow anything over it; playback chrome auto-hides.",
+      "Don't add a label or eyebrow above the continue card or above headings.",
+      "Don't fetch fonts or assets at runtime; fonts are self-hosted in `vendor/fonts`."
+    ]
+  }
+}

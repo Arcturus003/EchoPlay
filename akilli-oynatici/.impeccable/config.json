@@ -1,0 +1,17 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "dark-glow",
+        "value": "*",
+        "files": [
+          "index.html"
+        ],
+        "createdAt": "2026-12-04T09:02:15.749Z",
+        "reason": "agent decided: the amber halo is the lit house-light bulbs (.lamps i), the signature of the Salon Işıkları direction the user chose"
+      }
+    ]
+  }
+}
