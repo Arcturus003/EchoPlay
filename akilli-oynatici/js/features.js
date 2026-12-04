@@ -613,6 +613,7 @@
     function setRing(p) {
         ringProgress = Math.max(0, Math.min(1, p));
         skipRingFg.style.strokeDashoffset = (RING_CIRC * (1 - ringProgress)).toFixed(2);
+        skipBtn.classList.toggle('holding', ringProgress > 0);
     }
     function stopRingAnim() { if (ringRaf) { cancelAnimationFrame(ringRaf); ringRaf = 0; } }
     function resetSkipHold(keepTriggered = false) {
