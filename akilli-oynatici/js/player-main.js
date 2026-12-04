@@ -538,6 +538,8 @@
             if (vttText) {
                 currentSubUrl = '';
                 subtitleSyncOffset = 0;
+                // Still 'off' from startup otherwise: the video-filter overlay (enhance.js) would draw nothing
+                currentSubtitleMode = 'auto';
                 window.applySubtitle(vttText, sub.title, false);
 
                 document.querySelectorAll('#subtitleTracksList .menu-btn').forEach(b => b.classList.remove('active'));
