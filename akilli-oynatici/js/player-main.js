@@ -218,7 +218,7 @@
                 const shift = applyMeasuredShift(a);
                 const fit = a ? ` · Sese uyum %${Math.round((shift ? a.score : a.atZero) * 100)}` : '';
                 showFeedback(`<i class="ph-bold ph-subtitles"></i> ${escapeHtml(result.best.source)} ${result.best.lang.toUpperCase()} (${parsedDialogues.length} Diyalog)${fit}${shift ? ` · ${shift > 0 ? '+' : ''}${shift.toFixed(1)}s senkronlandı` : ''}${result.cached ? ' · önbellek' : ''}`, window.innerWidth / 2);
-                return;
+                return true;   // applied: the caller's fallback (an embedded English track) is not needed
             }
 
             // YouTube (extension): the video's own captions. A search by the page title finds some film instead.
@@ -488,6 +488,7 @@
             meta.subtitleTracks.forEach((sub) => {
                 const subBtn = document.createElement('button');
                 subBtn.className = 'menu-btn';
+                subBtn.dataset.subIndex = sub.subtitleIndex;
                 subBtn.innerHTML = `<i class="ph-bold ph-subtitles"></i> ${escapeHtml(sub.title || 'Gömülü Altyazı')}`;
                 subBtn.onclick = (e) => {
                     e.stopPropagation();
@@ -528,6 +529,14 @@
         }
     }
 
+    // The picked track lit in the subtitle menu; a track chosen on open (remembered, Turkish) has no clicked button
+    function markSubtitleButton(sub, btnElement) {
+        document.querySelectorAll('#subtitleTracksList .menu-btn').forEach(b => b.classList.remove('active'));
+        const b = btnElement || document.querySelector(`#subtitleTracksList [data-sub-index="${sub.subtitleIndex}"]`);
+        if (b) b.classList.add('active');
+    }
+    window.markSubtitleButton = markSubtitleButton;
+
     async function selectEmbeddedSubtitle(sub, btnElement) {
         if (window.echoHooks.onSelectEmbeddedSubtitle && await window.echoHooks.onSelectEmbeddedSubtitle(sub, btnElement)) return;
         if (window.electronAPI && typeof window.electronAPI.extractEmbeddedSubtitle === 'function' && currentLocalVideoPath) {
@@ -542,8 +551,7 @@
                 currentSubtitleMode = 'auto';
                 window.applySubtitle(vttText, sub.title, false);
 
-                document.querySelectorAll('#subtitleTracksList .menu-btn').forEach(b => b.classList.remove('active'));
-                if (btnElement) btnElement.classList.add('active');
+                markSubtitleButton(sub, btnElement);
 
                 showFeedback(`<i class="ph-bold ph-subtitles"></i> ${escapeHtml(sub.title)} Aktif (${parsedDialogues.length} Diyalog)`, window.innerWidth / 2);
             } else {

@@ -72,7 +72,8 @@ function thumbnails(filePath, cacheRoot) {
             '-vf', 'scale=176:-2,showinfo', '-fps_mode', 'passthrough', '-q:v', '6', path.join(dir, '%d.jpg')],
             { stderr: true, timeoutMs: 300000 });
         const times = [...r.err.matchAll(/pts_time:([\d.]+)/g)].map(m => parseFloat(m[1]));
-        if (!times.length) { thumbJobs.delete(key); return null; }
+        // code null: killed at the time limit; the frames so far are only part of the file
+        if (r.code !== 0 || !times.length) { thumbJobs.delete(key); return null; }
         const result = { dir, times };
         const tmp = index + '.tmp';
         fs.writeFileSync(tmp, JSON.stringify(result));

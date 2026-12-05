@@ -45,8 +45,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   assetUrl: (name) => ipcRenderer.invoke('asset-url', name),
   systemFont: (id) => ipcRenderer.invoke('system-font', id),
   loadState: () => ipcRenderer.invoke('state-load'),
-  // Sync so the last position is on disk before the window closes
-  saveState: (state) => ipcRenderer.sendSync('state-save', state),
+  // sync: the last save before the window closes must be on disk; the periodic ones don't block the page
+  saveState: (state, sync) => sync ? ipcRenderer.sendSync('state-save', state) : ipcRenderer.send('state-save', state),
   extractEmbeddedSubtitle: (filePath, subtitleIndex) => ipcRenderer.invoke('extract-embedded-subtitle', filePath, subtitleIndex),
   findSubtitles: (filePath, meta, force) => ipcRenderer.invoke('find-subtitles', filePath, meta, force),
   downloadSubtitleCandidate: (url, filePath) => ipcRenderer.invoke('download-subtitle-candidate', url, filePath),

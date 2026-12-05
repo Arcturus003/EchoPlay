@@ -457,6 +457,8 @@
             #endCard .end-fill i { animation-duration: 0s; }
         }
 
+        /* ASS (libass) above the video-filter canvas: JASSUB inserts itself right after the <video>, under a canvas made earlier */
+        .JASSUB { z-index: 1; }
         /* "Gizle": every subtitle renderer stays loaded but draws nothing */
         .video-wrapper.subs-hidden video::cue { visibility: hidden; color: transparent; background: transparent; text-shadow: none; outline: none; }
         .video-wrapper.subs-hidden .JASSUB, .video-wrapper.subs-hidden .enhance-cues, .video-wrapper.subs-hidden #secondSubtitle { visibility: hidden; }

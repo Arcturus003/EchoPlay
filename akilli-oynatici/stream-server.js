@@ -132,7 +132,7 @@ function extractSubtitle(filePath, subtitleIndex) {
             '-map', `0:s:${subtitleIndex}`,
             '-f', 'webvtt',
             'pipe:1'
-        ]);
+        ], { timeout: 120000 });   // a stalled read (network share) must not leave the player waiting forever
 
         // Decode once at the end: a chunk can end in the middle of a 2-byte letter (ş, ğ, ı)
         const chunks = [];

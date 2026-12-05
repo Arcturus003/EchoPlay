@@ -194,8 +194,11 @@
                     }
                 }
                 await waitIdle(sb);
+                // ffmpeg reached the file's end. The probed duration can run seconds past the last frame (an MKV's
+                // length counts its subtitle/audio tail: 25:03 for a picture ending at 25:00); with a 1 s margin the
+                // stream never ended and the player sat buffering at the end. A cut far before the end is a failure.
                 if (gen === state.generation && ms.readyState === 'open' &&
-                    sb.buffered.length && duration - sb.buffered.end(sb.buffered.length - 1) < 1) {
+                    sb.buffered.length && duration - sb.buffered.end(sb.buffered.length - 1) < 10) {
                     ms.endOfStream();
                 }
             } catch (e) {

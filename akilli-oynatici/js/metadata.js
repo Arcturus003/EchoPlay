@@ -113,8 +113,10 @@
                     .replace(/[-_]+/g, ' ')
                     .replace(/\b\w/g, c => c.toUpperCase());
             } else {
-                // Film: the title ends before the year ("1917 2019 1080p" -> "1917")
-                const cut = movie && year ? stripped.lastIndexOf(year) : -1;
+                // Film: the title ends before the year ("1917 2019 1080p" -> "1917"). Scene series: before SxxExx, the
+                // language/source/codec tags after it are not the name ("Show.2018.S01E02.GERMAN.ML.BD.AV1-GRP" -> "Show 2018")
+                const sx = /\bS0*\d{1,2}\s*E0*\d{1,4}(?:v\d)?\b/i.exec(stripped);
+                const cut = movie && year ? stripped.lastIndexOf(year) : sx && sx.index > 0 ? sx.index : -1;
                 let clean = (cut > 0 ? stripped.slice(0, cut) : stripped)
                     // Kalite/Codec
                     .replace(/\b(1080p|720p|480p|360p|2160p|4k|uhd|fhd|hd|sd|web[\s-]*dl|web[\s-]*rip|bdrip|dvdrip|bluray|blu\s*ray|x264|x265|hevc|h\s*264|h\s*265|avc|aac|flac|opus|10bit|8bit|hi10p|dual\s*audio|multi\s*sub|eng?\s*sub|tr\s*alt|türkçe\s*altyazılı?|hardcoded|softcoded|izle|online)\b/gi, ' ')
