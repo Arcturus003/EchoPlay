@@ -409,7 +409,9 @@
     const assColour = (hex, pct) => '&H' + [Math.round(255 * (1 - pct / 100)), parseInt(hex.slice(5, 7), 16), parseInt(hex.slice(3, 5), 16), parseInt(hex.slice(1, 3), 16)]
         .map(n => n.toString(16).padStart(2, '0')).join('').toUpperCase();
     function styleAss(content) {
-        if (settings.subAss === 'original') return content;
+        // Orijinal keeps the release's look; the Alt/Üst position still applies
+        const keepLook = settings.subAss === 'original', top = settings.subPos === 'top';
+        if (keepLook && !top) return content;
         const lines = content.split(/\r?\n/);
         let sec = '', sFmt = null, eFmt = null;
         const cols = (line) => line.slice(line.indexOf(':') + 1).split(',').map(x => x.trim().toLowerCase());
@@ -439,6 +441,10 @@
             const v = t.slice(t.indexOf(':') + 1).split(',').map(x => x.trim());
             if (!dialogue(v[sFmt.indexOf('name')])) return line;
             const set = (k, val) => { const i = sFmt.indexOf(k); if (i >= 0) v[i] = String(val); };
+            // Üst: bottom-aligned dialogue (an1-3) moves to the same spot at the top (an7-9)
+            const al = +v[sFmt.indexOf('alignment')];
+            if (top && al >= 1 && al <= 3) set('alignment', al + 6);
+            if (keepLook) return line.slice(0, line.indexOf(':') + 1) + ' ' + v.join(',');
             const fs = Math.round((+v[sFmt.indexOf('fontsize')] || 20) * settings.subSize / 100);
             const r = (x) => Math.round(fs * x * 10) / 10;
             set('fontname', font); set('fontsize', fs); set('bold', settings.subBold ? -1 : 0);
