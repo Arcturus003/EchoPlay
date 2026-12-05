@@ -63,7 +63,7 @@ test('HLS stream plays and lists its qualities; a plain video after it hides the
         return { ...hlsState, after: { shown: !tab.hidden, q: q() } };`);
     assert.ok(r.t > 1, JSON.stringify(r));
     assert.ok(r.shown, JSON.stringify(r));
-    assert.match(r.q[0], /^Otomatik · \d+p$/);   // says which level auto is playing
+    assert.strictEqual(r.q[0], 'Otomatik');   // the stream starts pinned to the best level, so auto names no level
     assert.deepStrictEqual(r.q.slice(1), ['720p', '480p', '360p']);
     assert.deepStrictEqual(r.after, { shown: false, q: [] });
 });
