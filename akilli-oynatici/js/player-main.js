@@ -844,16 +844,44 @@
         resetIdleTimer();
     }); 
 
+    // The centre reel: play mark while paused, spins while the video loads or stalls, coasts to a stop as it fades out
+    const reelDisc = bigPlayBtn.querySelector('.reel-disc');
+    const reelStill = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const reelTurn = reelStill ? 2400 : 900;   // ms per turn
+    let reelSpin = null, reelWaitTimer = 0;
+    const reelCoast = (turn) => reelStill || reelDisc.animate([{ transform: `rotate(${turn}turn)` }, { transform: 'rotate(1turn)' }],
+        { duration: 700 * (1 - turn) + 300, easing: 'cubic-bezier(.2,.7,.3,1)' });
+    function setReelBuffering(on) {
+        clearTimeout(reelWaitTimer);
+        bigPlayBtn.classList.toggle('buffering', on);
+        if (on && !reelSpin) {
+            bigPlayBtn.style.display = 'flex';
+            reelSpin = reelDisc.animate([{ transform: 'rotate(0turn)' }, { transform: 'rotate(1turn)' }], { duration: reelTurn, iterations: Infinity });
+        } else if (!on && reelSpin) {
+            const s = reelSpin;
+            reelSpin = null;
+            const turn = (s.currentTime % reelTurn) / reelTurn;
+            s.cancel();
+            reelCoast(turn);
+        }
+        bigPlayBtn.classList.toggle('gone', !on && !video.paused);
+    }
+    // Short waits (a seek into buffered data) don't flash the reel
+    video.addEventListener('waiting', () => { clearTimeout(reelWaitTimer); reelWaitTimer = setTimeout(() => setReelBuffering(true), 250); });
+    video.addEventListener('playing', () => setReelBuffering(false));
+
     video.addEventListener('play', () => {
         playPauseBtn.innerHTML = '<i class="ph-fill ph-pause"></i>';
-        bigPlayBtn.style.display = 'none'; 
+        if (bigPlayBtn.style.display !== 'none' && !bigPlayBtn.classList.contains('gone') && !reelSpin) reelCoast(0);
+        bigPlayBtn.classList.add('gone');
         checkStartVAD();
         resetIdleTimer();
     });
     
     video.addEventListener('pause', () => {
         playPauseBtn.innerHTML = '<i class="ph-fill ph-play"></i>';
-        bigPlayBtn.style.display = 'flex'; 
+        bigPlayBtn.style.display = 'flex';
+        setReelBuffering(false);
         videoWrapper.classList.remove('idle');
         clearTimeout(idleTimer);
         checkStartVAD();

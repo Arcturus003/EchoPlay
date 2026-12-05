@@ -293,7 +293,7 @@ test('second subtitle stays on screen at the top when the main subtitle changes'
 
 test('second subtitle from an embedded track', async () => {
     const n = await withApp(media(CLIP), `
-        document.getElementById('tabTools').click();
+        document.getElementById('tabSub').click();
         document.querySelector('[data-act="sub2emb1"]').click();
         ${PAGE.waitFor("/İkinci altyazı/.test(" + PAGE.feedback + ")")}
         return ${PAGE.feedback};`);
