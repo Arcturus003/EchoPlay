@@ -97,8 +97,9 @@
 
         .controls {
             position: absolute; bottom: 0; left: 0; right: 0;
-            background: linear-gradient(rgba(0,0,0,0), rgba(0,0,0,0.55) 45%, rgba(0,0,0,0.9));
-            padding: 44px 22px 16px; display: flex;
+            /* a short, light shade: only as tall as the buttons need to stay readable */
+            background: linear-gradient(rgba(0,0,0,0), rgba(0,0,0,0.35) 50%, rgba(0,0,0,0.65));
+            padding: 22px 22px 14px; display: flex;
             align-items: center; gap: 6px;
             transition: opacity 0.35s var(--ease), transform 0.35s var(--ease);
             z-index: 20; opacity: 1; transform: translateY(0);
@@ -106,7 +107,7 @@
 
         .top-bar {
             position: absolute; top: 0; left: 0; right: 0;
-            padding: 18px 22px 40px; background: linear-gradient(rgba(0,0,0,0.75), rgba(0,0,0,0));
+            padding: 18px 22px 22px; background: linear-gradient(rgba(0,0,0,0.6), rgba(0,0,0,0));
             color: var(--text); font-weight: 600; font-size: 16px;
             transition: opacity 0.35s var(--ease), transform 0.35s var(--ease);
             z-index: 20; pointer-events: none;
@@ -500,13 +501,17 @@
         body.mini video::cue, body.mini .enhance-cues span {
             font-size: calc(max(13px, 3.4vw) * var(--sub-scale, 1));
         }
-        /* Subtitles always sit above the controls bar, shown or hidden, as on film sites. Chromium ignores the cue box's
-           size, so the whole box moves up; "Üst" placement keeps its own spot */
-        .video-wrapper { --sub-lift: 84px; }   /* clears the controls' shade too, which would dim the lower line */
-        body.mini .video-wrapper { --sub-lift: 56px; }
-        @media (max-width: 600px) { .video-wrapper { --sub-lift: 88px; } }
-        .video-wrapper:not(.subs-top) video::-webkit-media-text-track-container { transform: translateY(calc(-1 * var(--sub-lift))); }
-        .video-wrapper:not(.subs-top) .enhance-cues { bottom: calc(var(--sub-lift) + 12px); }
+        /* Subtitles follow the controls: right above the bar while it shows, back down when it hides. Chromium ignores
+           the cue box's size, so the whole box moves; "Üst" placement keeps its own spot. --sub-lift-shown: the bar's height */
+        .video-wrapper { --sub-lift-shown: 52px; --sub-lift: var(--sub-lift-shown); }
+        body.mini .video-wrapper { --sub-lift-shown: 34px; }
+        @media (max-width: 600px) { .video-wrapper { --sub-lift-shown: 80px; } }
+        .video-wrapper.idle { --sub-lift: 0px; }
+        .video-wrapper:not(.subs-top) video::-webkit-media-text-track-container { transform: translateY(calc(-1 * var(--sub-lift))); transition: transform 0.35s var(--ease); }
+        .video-wrapper:not(.subs-top) .enhance-cues { bottom: calc(var(--sub-lift) + 12px); transition: bottom 0.35s var(--ease); }
+        /* ASS draws on the picture: its canvas moves up only by what the release's own bottom margin doesn't clear (--ass-lift, features.js) */
+        .video-wrapper > .JASSUB { transition: transform 0.35s var(--ease); }
+        .video-wrapper:not(.idle):not(.subs-top) > .JASSUB { transform: translateY(calc(-1 * var(--ass-lift, 0px))); }
         .video-wrapper.subs-top #secondSubtitle { bottom: calc(var(--sub-lift) + 12px) !important; }
         body.mini #secondSubtitle { font-size: 11px !important; }
         body.mini #skipSegmentBtn { right: 8px; bottom: 48px; padding: 5px 10px; font-size: 12px; }
@@ -570,7 +575,7 @@
             .controls { padding: 24px 12px 12px; gap: 2px; }
             button.control-btn { font-size: 20px; min-width: 36px; height: 36px; }
             .time { font-size: 12px; min-width: 78px; }
-            .top-bar { padding: 14px 14px 32px; font-size: 15px; }
+            .top-bar { padding: 14px 14px 18px; font-size: 15px; }
             .top-actions { gap: 6px; }
             .top-btn { width: 34px; height: 34px; font-size: 17px; border-radius: 9px; }
         }
