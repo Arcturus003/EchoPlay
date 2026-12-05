@@ -8,6 +8,7 @@ const crypto = require('node:crypto');
 const { spawn, execFile } = require('node:child_process');
 const { getBinaryPath } = require('./stream-server');
 const { runPure } = require('./run-pure');
+const SubtitleEngine = require('./js/subtitle-engine.js');
 
 const CINEMETA = 'https://v3-cinemeta.strem.io';
 const OS_V3 = 'https://opensubtitles-v3.strem.io';
@@ -26,12 +27,8 @@ async function getJson(url, opts = {}) {
 async function getText(url, ms = 10000) {
     const res = await fetch(url, { signal: AbortSignal.timeout(ms), headers: { 'User-Agent': 'EchoPlay' } });
     if (!res.ok) throw new Error(`${res.status} ${url}`);
-    const buf = Buffer.from(await res.arrayBuffer());
-    if (buf[0] === 0xFF && buf[1] === 0xFE) return new TextDecoder('utf-16le').decode(buf);
-    if (buf[0] === 0xFE && buf[1] === 0xFF) return new TextDecoder('utf-16be').decode(buf);
-    const utf8 = new TextDecoder('utf-8').decode(buf);
-    // Legacy Turkish files are often Windows-1254
-    return utf8.includes('�') ? new TextDecoder('windows-1254').decode(buf) : utf8;
+    // UTF-16 BOM, UTF-8, else Windows-1254 (legacy Turkish files): the same rule as a file opened in the player
+    return SubtitleEngine.decodeBuffer(await res.arrayBuffer());
 }
 
 // OpenSubtitles hash: file size + 64-bit sum of the first and last 64 KiB
@@ -122,11 +119,7 @@ function rankCandidates(cands, fileName) {
     return [...seen.values()];
 }
 
-function toVtt(text) {
-    const body = text.replace(/^﻿/, '').replace(/\r/g, '');
-    if (body.startsWith('WEBVTT')) return body;
-    return 'WEBVTT\n\n' + body.replace(/(\d{1,2}:\d{2}:\d{2}),(\d{3})/g, '$1.$2');
-}
+const toVtt = SubtitleEngine.srtToVtt;
 
 function cueTimes(vtt) {
     const out = [];
@@ -301,7 +294,7 @@ async function findSubtitles({ filePath, meta, userDataDir, force = false }) {
     if (cands.some(c => c.lang === 'tr')) cands = cands.filter(c => c.lang === 'tr');
 
     if (!cands.length) {
-        const reason = !id ? `"${meta.title}" için IMDb kaydı bulunamadı` : 'Kaynaklarda bu bölüm için altyazı yok';
+        const reason = !id ? `"${meta.title}" için IMDb kaydı bulunamadı` : 'Kaynaklarda bu bölüm için Türkçe veya İngilizce altyazı yok';
         return { best: null, candidates: [], reason, errors };
     }
 
@@ -326,7 +319,8 @@ async function findSubtitles({ filePath, meta, userDataDir, force = false }) {
     const best = usable[0];
     const strip = ({ vtt, ...c }) => c;
     const result = { best: { ...strip(best), vtt: best.vtt, lang: best.lang }, candidates: cands.slice(0, 8).map(strip), reason: null, errors };
-    if (cacheFile) {
+    // A source that failed (timeout, 5xx) may hold the better subtitle: don't keep a partial answer
+    if (cacheFile && !errors.length) {
         fs.mkdirSync(path.dirname(cacheFile), { recursive: true });
         fs.writeFileSync(cacheFile, JSON.stringify(result));
     }

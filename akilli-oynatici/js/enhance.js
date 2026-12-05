@@ -331,7 +331,8 @@
         const html = lines.join('\n').replace(/[&<>]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[ch]))
             .replace(/&lt;(\/?)(i|b|u)&gt;/g, '<$1$2>').replace(/&lt;[^&]*&gt;/g, '');
         const wrapped = html ? `<span>${html}</span>` : '';
-        if (cueBox.innerHTML !== wrapped) cueBox.innerHTML = wrapped;
+        // Compare with what was written: reading innerHTML serializes the box on every frame
+        if (state.cueHtml !== wrapped) cueBox.innerHTML = state.cueHtml = wrapped;
     }
 
     const neutral = (o) => !(o.sharp > 0) && !(o.denoise > 0) && !o.deband && (!o.look || o.look === 'none') && !o.anime4k;
@@ -391,6 +392,9 @@
             fail && fail(new Error('WebGL context lost'));
         };
         canvas.addEventListener('webglcontextlost', state.onContextLost);
+        // A replaced subtitle (new file, G/H shift) leaves its old track behind: forget it, or every frame scans it
+        state.onRemoveTrack = (e) => state && state.owned.delete(e.track);
+        video.textTracks.addEventListener('removetrack', state.onRemoveTrack);
         state.onResize = () => { try { draw(); } catch (e) {} };
         window.addEventListener('resize', state.onResize);
         // Frames stop while paused, but the subtitle can still change (turned off, another file loaded)
@@ -406,6 +410,7 @@
         if (state.onContextLost) canvas.removeEventListener('webglcontextlost', state.onContextLost);
         if (video.cancelVideoFrameCallback) video.cancelVideoFrameCallback(handle); else cancelAnimationFrame(handle);
         window.removeEventListener('resize', onResize);
+        video.textTracks.removeEventListener('removetrack', state.onRemoveTrack);
         for (const t of owned) if (t.mode === 'hidden' && (subsOn())) t.mode = 'showing';
         canvas.remove(); cueBox.remove();
         const ext = state.gl.getExtension('WEBGL_lose_context');

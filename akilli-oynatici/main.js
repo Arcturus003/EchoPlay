@@ -92,20 +92,23 @@ if (!gotTheLock) {
     return null;
   }
 
+  function openFromArgs(args) {
+    const proto = extractProtocolUrl(args);
+    if (proto) return dispatchExternalUrl(mainWindow, proto);
+    const filePath = extractVideoPath(args);
+    if (filePath) mainWindow.webContents.send('open-external-file', filePath);
+  }
+
+  // A file double-clicked while the app is still starting arrives before the page can take it: keep it
+  let pageReady = false;
+  const pendingArgs = [];
   app.on('second-instance', (event, commandLine) => {
     if (mainWindow) {
       if (mainWindow.isMinimized()) mainWindow.restore();
       mainWindow.focus();
-      const proto = extractProtocolUrl(commandLine);
-      if (proto) {
-        dispatchExternalUrl(mainWindow, proto);
-        return;
-      }
-      const filePath = extractVideoPath(commandLine);
-      if (filePath) {
-        mainWindow.webContents.send('open-external-file', filePath);
-      }
     }
+    if (mainWindow && pageReady) openFromArgs(commandLine);
+    else pendingArgs.push(commandLine);
   });
 
   function createWindow () {
@@ -128,16 +131,11 @@ if (!gotTheLock) {
     mainWindow.setMenuBarVisibility(false);
     mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     
+    // Only the first load: a reloaded page must not reopen the startup file
     mainWindow.webContents.on('did-finish-load', () => {
-      const proto = extractProtocolUrl(process.argv);
-      if (proto) {
-        dispatchExternalUrl(mainWindow, proto);
-        return;
-      }
-      const filePath = extractVideoPath(process.argv);
-      if (filePath) {
-        mainWindow.webContents.send('open-external-file', filePath);
-      }
+      if (pageReady) return;
+      pageReady = true;
+      for (const args of [process.argv, ...pendingArgs.splice(0)]) openFromArgs(args);
     });
 
     mainWindow.loadFile('index.html');

@@ -103,9 +103,11 @@
         return cues;
     }
 
+    // SRT (or VTT, returned as it is) to WebVTT; the main process uses it too (subtitle-sources.js)
     function srtToVtt(srtText) {
-        let vtt = srtText.replace(/(\d{2}:\d{2}:\d{2}),(\d{3})/g, '$1.$2');
-        return "WEBVTT\n\n" + vtt;
+        const body = srtText.replace(/^﻿/, '').replace(/\r/g, '');
+        if (body.startsWith('WEBVTT')) return body;
+        return 'WEBVTT\n\n' + body.replace(/(\d{1,2}:\d{2}:\d{2}),(\d{3})/g, '$1.$2');
     }
 
     // YouTube captions (timedtext fmt=json3). Its VTT repeats each auto-caption line word by word in
@@ -286,5 +288,7 @@
         setTopLift,
         parseMatroskaTracks
     };
+    // The main process reads downloaded subtitles with the same decoding and SRT conversion
+    if (typeof module !== 'undefined' && module.exports) module.exports = window.SubtitleEngine;
 
 })(typeof window !== 'undefined' ? window : globalThis);

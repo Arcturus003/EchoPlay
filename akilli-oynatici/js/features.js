@@ -552,8 +552,10 @@
             row('Stil', btn('ass:mine', 'Ayarlarım', settings.subAss !== 'original') + btn('ass:original', 'Orijinal', settings.subAss === 'original')),
             '<p class="sub-note">Tabelalar ve şarkı sözleri her zaman orijinal kalır.</p>',
             head('İkinci altyazı'),
-            row('Dosyadan', btn('sub2file', 'Dosya') + (sub2.length ? btn('sub2off', 'Kapat', true) : '')),
-            sub2Embedded().length ? row('Gömülüden', sub2Embedded().map(s => btn('sub2emb' + s.subtitleIndex, escapeHtml(s.language && s.language !== 'und' ? s.language.toUpperCase() : s.title.slice(0, 10)))).join('')) : ''
+            // The loaded one is lit, and its own row has the Kapat button
+            row('Dosyadan', btn('sub2file', 'Dosya', sub2From === 'file') + (sub2From === 'file' ? btn('sub2off', 'Kapat', true) : '')),
+            sub2Embedded().length ? row('Gömülüden', sub2Embedded().map(s => btn('sub2emb' + s.subtitleIndex, escapeHtml(s.language && s.language !== 'und' ? s.language.toUpperCase() : s.title.slice(0, 10)), sub2From === s.subtitleIndex)).join('')
+                + (typeof sub2From === 'number' ? btn('sub2off', 'Kapat', true) : '')) : ''
         ].join('');
         subContent.scrollTop = scroll;
         updateSubPreview();
@@ -604,9 +606,9 @@
             .then(s => { state = { positions: s.positions || {}, history: s.history || [], subs: s.subs || {}, folders: s.folders || [] }; stateLoaded = true; })
             .catch(() => { stateLoaded = true; })
         : Promise.resolve();
-    function persistState() {
+    function persistState(sync) {
         if (!stateLoaded) return;
-        if (desktop && api.saveState) api.saveState(state);
+        if (desktop && api.saveState) api.saveState(state, sync);
         else { store.set('echoplay:positions', state.positions); store.set('echoplay:history', state.history); }
     }
 
@@ -615,7 +617,7 @@
     // old video stops playing; saving under those would give the old position to the new file.
     let loaded = null;   // { key, path, title }
     let lastSave = 0;
-    function savePosition(force) {
+    function savePosition(force, sync) {
         const key = loaded && loaded.key;
         if (!key || !isFinite(video.duration) || video.duration < 60 || resumeWaiting(key)) return;
         if (!force && Date.now() - lastSave < 5000) return;
@@ -640,11 +642,11 @@
             const keys = Object.keys(state.subs);
             for (const k of keys.slice(0, Math.max(0, keys.length - 200))) delete state.subs[k];
         }
-        persistState();
+        persistState(sync);
     }
     video.addEventListener('timeupdate', () => savePosition(false));
     video.addEventListener('pause', () => savePosition(true));
-    window.addEventListener('beforeunload', () => savePosition(true));
+    window.addEventListener('beforeunload', () => savePosition(true, true));
 
     // A file that fails to play directly is reloaded through the ffmpeg stream right after the resume
     // seek, starting at 0 again. Until playback reaches the resume point, seek there on such a reload
@@ -1212,7 +1214,12 @@
             // The embedded track picked in an earlier file of the series, else a Turkish one
             const tr = MediaName.pickTrack(text, settings.subtitleTrack) || text.find(t => /^(tur|tr)$/i.test(t.language || ''));
             if (tr) await window.selectEmbeddedSubtitle(tr, null);
-            else await autoFetchSubtitles(null, { auto: true });
+            else if (!(await autoFetchSubtitles(null, { auto: true })) && path === currentLocalVideoPath && !parsedDialogues.length) {
+                // Nothing online (or it didn't fit the audio): the file's own English track, dialogue before signs/songs
+                const en = text.filter(t => /^(eng|en)$/i.test(t.language || ''))
+                    .sort((a, b) => /sign|song|forced/i.test(a.title || '') - /sign|song|forced/i.test(b.title || ''))[0];
+                if (en) await window.selectEmbeddedSubtitle(en, null);
+            }
         }
         if (saved && path === currentLocalVideoPath) applySavedShift(saved);
     }
@@ -1391,8 +1398,7 @@
             if (path !== currentLocalVideoPath) return true;   // another video was opened meanwhile
             if (!r) { fb('<i class="ph-bold ph-warning"></i> Gömülü altyazı okunamadı'); return true; }
             await EchoAss.load(r.ass, sub.title, r.fonts.map(f => new Uint8Array(f)));
-            document.querySelectorAll('#subtitleTracksList .menu-btn').forEach(b => b.classList.remove('active'));
-            if (btnElement) btnElement.classList.add('active');
+            window.markSubtitleButton(sub, btnElement);
             return true;
         }
         return false;
@@ -1425,6 +1431,7 @@
     // ------------------------------------------------------------------ Second subtitle (shown at the top)
     // Drawn as its own overlay: the player hides every text track whenever the main subtitle changes
     let sub2 = [], sub2Html = '';
+    let sub2From = null;   // what the second subtitle came from: 'file', an embedded track's index, or null
     const sub2Box = document.createElement('div');
     sub2Box.id = 'secondSubtitle';
     sub2Box.style.cssText = 'position:absolute;top:5%;left:50%;transform:translateX(-50%);max-width:90%;text-align:center;pointer-events:none;z-index:20;color:#e6e6e6;text-shadow:0 0 3px #000,0 0 3px #000;line-height:1.3;white-space:pre-line;';
@@ -1442,7 +1449,7 @@
         const text = SubtitleEngine.decodeBuffer(await f.arrayBuffer()).replace(/^﻿/, '');
         const cues = /^\s*\[script info\]/i.test(text) || /^\[events\]/im.test(text) ? EchoAss.parse(text)
             : SubtitleEngine.parseVttCues(/^WEBVTT/.test(text) ? text : SubtitleEngine.srtToVtt(text));
-        setSub2(cues, f.name);
+        setSub2(cues, f.name, 'file');
     });
     // Picture subtitles (PGS, DVD) can't become text
     const sub2Embedded = () => desktop && currentLocalVideoPath
@@ -1455,10 +1462,11 @@
         const vtt = await api.extractEmbeddedSubtitle(path, idx).catch(() => null);
         if (path !== currentLocalVideoPath) return;
         if (!vtt) { fb('<i class="ph-bold ph-warning"></i> Gömülü altyazı okunamadı'); return; }
-        setSub2(SubtitleEngine.parseVttCues(vtt), s.title);
+        setSub2(SubtitleEngine.parseVttCues(vtt), s.title, idx);
     }
-    function setSub2(cues, label) {
+    function setSub2(cues, label, from) {
         sub2 = cues;
+        sub2From = cues.length ? from : null;
         drawSub2();
         if (label) fb(cues.length ? `<i class="ph-bold ph-subtitles"></i> İkinci altyazı: ${escapeHtml(label)} (${cues.length} Diyalog)` : '<i class="ph-bold ph-warning"></i> Altyazı okunamadı');
         if (subContent.style.display === 'block') renderSubTab();
