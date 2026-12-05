@@ -1060,7 +1060,7 @@
             muteBtn.style.color = '#fff';
         }
         const percentage = currentVol * 100;
-        volumeSlider.style.background = `linear-gradient(to right, #e91e63 ${percentage}%, rgba(255, 255, 255, 0.3) ${percentage}%)`;
+        volumeSlider.style.background = `linear-gradient(to right, var(--bar) ${percentage}%, rgba(255, 255, 255, 0.3) ${percentage}%)`;
         volumeText.textContent = Math.round(percentage);
     }
 

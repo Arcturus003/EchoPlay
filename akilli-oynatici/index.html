@@ -33,8 +33,8 @@
             --go: #f2b544;                     /* Devam et, sıradaki bölüm, atla: nothing else */
             --go-hover: #f7c565;
             --go-ink: #1a1008;
-            --bar: #e91e63;                    /* video çubuğu ve ortadaki oynat düğmesi */
-            --bar-hover: #d81b60;
+            --bar: #f2b544;                    /* video ve ses çubuğu: simgedeki altın */
+            --bar-hover: #f7c565;
             --ok: #00e676;
             --bg: #0e0b0a;
             --surface: rgba(24, 19, 17, 0.97);
@@ -509,14 +509,8 @@
         body.mini #secondSubtitle { font-size: 11px !important; }
         body.mini #skipSegmentBtn { right: 8px; bottom: 48px; padding: 5px 10px; font-size: 12px; }
 
-        /* Simple mini player: a light shade under the controls; when idle only a thin progress line stays on the bottom edge */
+        /* Simple mini player: a light shade under the controls; when idle they hide entirely, the progress line too */
         body.mini .controls { background: linear-gradient(rgba(0, 0, 0, 0), rgba(0, 0, 0, 0.6)); }
-        body.mini .video-wrapper.idle .controls { opacity: 1 !important; transform: none; background: none; padding: 0; }
-        body.mini .video-wrapper.idle .controls > :not(#progressContainer) { visibility: hidden; }
-        body.mini .video-wrapper.idle #progressContainer {
-            position: absolute; left: 0; right: 0; bottom: 0; margin: 0; height: 2px; border-radius: 0; background: rgba(244, 239, 230, 0.12);
-        }
-        body.mini .video-wrapper.idle .progress-bar { border-radius: 0; }
 
         /* Playlist */
         #playlistMenu { width: 360px; top: 48px; bottom: auto; right: 0; }
