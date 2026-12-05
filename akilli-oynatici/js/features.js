@@ -311,28 +311,40 @@
     const assLayout = document.createElement('style');
     assLayout.textContent = '.video-wrapper > .JASSUB { position: absolute !important; inset: 0; pointer-events: none; }';
     document.head.appendChild(assLayout);
-    // The cue box sits --sub-lift px higher to clear the controls; high-placed cues get it back as a % of the video.
-    // ASS draws on the picture itself: its bottom-aligned styles get a larger margin, only as much as the black bar
-    // under the picture doesn't already give. Signs (top, \pos) stay where the release put them.
-    var assLift = { px: 0, picH: 0 };   // var: setZoom runs this before the declarations below are reached
+    // The cue box sits --sub-lift px higher while the controls show (0 when they hide); high-placed cues get it back
+    // as a % of the video. ASS draws on the picture itself: its canvas moves up (--ass-lift, index.html) only by what
+    // the release's own bottom margin and the black bar under the picture don't already clear. Signs move with it.
+    var assBase = null;   // { content, playResY, marginV: the main dialogue style's bottom margin, applied }
     function syncTopLift() {
         const h = video.clientHeight, w = video.clientWidth;
         if (!h) return;
-        const lift = parseFloat(getComputedStyle(videoWrapper).getPropertyValue('--sub-lift')) || 0;
-        SubtitleEngine.setTopLift(video, lift / h * 100);
+        const css = getComputedStyle(videoWrapper);
+        SubtitleEngine.setTopLift(video, (parseFloat(css.getPropertyValue('--sub-lift')) || 0) / h * 100);
+        const shown = parseFloat(css.getPropertyValue('--sub-lift-shown')) || 0;
         const picH = settings.zoom === 'fit' && video.videoWidth ? Math.min(h, w * video.videoHeight / video.videoWidth) : h;
-        assLift = { px: Math.max(0, lift - (h - picH) / 2), picH };
-        applyAssLift();
+        const own = assBase ? assBase.marginV * picH / assBase.playResY : 0;
+        videoWrapper.style.setProperty('--ass-lift', Math.max(0, Math.round(shown + 12 - (h - picH) / 2 - own)) + 'px');
     }
-    var assBase = null;   // { content, playResY, applied }
-    var assLiftTimer = 0;
-    function applyAssLift() {
-        if (!assBase || !assRenderer || !assLift.picH) return;
-        const extra = Math.ceil(assLift.px * assBase.playResY / assLift.picH);
-        if (extra === assBase.applied) return;
-        assBase.applied = extra;
-        clearTimeout(assLiftTimer);   // resizing fires this many times; reload the track once it settles
-        assLiftTimer = setTimeout(reloadAss, 250);
+    // Show/hide of the controls moves the cue box: high-placed cues follow at once
+    new MutationObserver(syncTopLift).observe(videoWrapper, { attributes: true, attributeFilter: ['class'] });
+    // Bottom margin of the most used bottom-aligned dialogue style, in script pixels
+    function assMarginV(content) {
+        const styles = {}, uses = {};
+        let sec = '', sFmt = null, eFmt = null;
+        for (const t of content.split(/\r?\n/).map(l => l.trim())) {
+            if (/^\[.*\]$/.test(t)) { sec = t.toLowerCase(); continue; }
+            const v = t.slice(t.indexOf(':') + 1).split(',').map(x => x.trim());
+            if (/^format:/i.test(t)) { if (sec.includes('styles')) sFmt = v.map(x => x.toLowerCase()); else if (sec === '[events]') eFmt = v.map(x => x.toLowerCase()); }
+            else if (/^style:/i.test(t) && sFmt) {
+                const al = +v[sFmt.indexOf('alignment')];
+                if (al >= 1 && al <= 3) styles[v[sFmt.indexOf('name')]] = +v[sFmt.indexOf('marginv')] || 0;
+            } else if (/^dialogue:/i.test(t) && eFmt) {
+                const st = (v[eFmt.indexOf('style')] || '').replace(/^\*/, '');
+                if (st in styles) uses[st] = (uses[st] || 0) + 1;
+            }
+        }
+        const main = Object.keys(uses).sort((a, b) => uses[b] - uses[a])[0];
+        return main === undefined ? 0 : styles[main];
     }
     // Dialogue drawn at the bottom by its style, with no override that places it elsewhere, gets `extra` more
     // bottom margin (script pixels). Exported for tests through EchoAss.lift.
@@ -1369,8 +1381,8 @@
                 fonts: [...fonts, ...own.map(b => new Uint8Array(b))]
             });
             const resY = /^PlayResY:\s*(\d+)/mi.exec(content);
-            assBase = { content, playResY: resY ? +resY[1] : 288, applied: 0 };
-            applyAssLift();
+            assBase = { content, playResY: resY ? +resY[1] : 288, marginV: assMarginV(content), applied: 0 };
+            syncTopLift();
             parsedDialogues = parseAss(content);
             subtitleSyncOffset = 0;
             currentSubtitleMode = 'auto';
