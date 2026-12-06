@@ -1,64 +1,86 @@
-﻿# 🎬 EchoPlay
+﻿# EchoPlay
 
-EchoPlay, modern web teknolojilerini ve Electron.js'i temel alan, akıllı ses senkronizasyonuna sahip, yüksek performanslı ve çapraz platform (Masaüstü & Mobil Web) bir video oynatıcıdır.
+Dizi ve anime izlemek için Windows video oynatıcısı. Altyazıyı bulur ve sese oturtur. Her bölümün ve her klasörün nerede kaldığını hatırlar, açılış ve kapanış müziklerini atlar.
 
-> [!WARNING]
-> **Erken Erişim Sürümü (Early Access)**
-> Bu uygulama şu an geliştirme aşamasındadır ve henüz tamamlanmamıştır. Bazı özellikler tam bir ticari ürün kadar kusursuz çalışmayabilir, nadir de olsa çökmeler veya küçük hatalarla karşılaşabilirsiniz.
+![EchoPlay başlangıç ekranı: kaldığın video ve devam düğmesi](docs/baslangic.jpg)
 
-## ✨ Öne Çıkan Özellikler
+## Neler yapar
 
-- **🤖 Akıllı Senkron (Smart Sync):** VAD (Ses Etkinliği Tespiti) kullanarak altyazılarınızı tek tıkla videodaki seslere milisaniyesine kadar otomatik senkronize eder.
-- **🛡️ HLS Hata Kurtarma:** Kesintili veya sorunlu (M3U8) yayınlarda video donmasını engeller, yayını otomatik olarak kurtarıp kaldığı yerden devam ettirir.
-- **📱 Mobil Web Uyumluluğu:** Uygulama, hiçbir kurulum gerektirmeden cep telefonunuzun tarayıcısından da tam uyumlu şekilde (çift dokunma desteğiyle) kullanılabilir.
-- **🖼️ Native PiP (Resim İçinde Resim):** Videoyu bilgisayar ekranınızın bir köşesine sabitleyerek diğer işlerinizi yaparken izlemenizi sağlar.
-- **🔄 Otomatik Güncelleme:** GitHub üzerinden yeni sürümleri otomatik olarak tespit eder, tek tıkla arka planda indirip kurar.
-- **📂 Geniş Format Desteği:** Yerel dosyaları (.mp4, .mkv), canlı yayınları (HLS/m3u8) ve altyazıları (.srt, .vtt) sürükle-bırak ile anında çalıştırır.
+- **Kaldığın yeri hatırlar.** Başlangıç ekranında son izlediğin beş video durur; Space ya da Enter ile devam edersin. Bir klasörü sezon gibi takip eder ve hangi bölümlerin bittiğini gösterir. Bölüm bitince sıradakini açar.
+- **Altyazı bulur.** OpenSubtitles ve Addic7ed'de arar, Türkçeyi önce dener. Dosyanın içindeki altyazıları da listeler. ASS altyazılar kendi stilleriyle görünür.
+- **Altyazıyı sese oturtur.** Sesteki konuşmayı dinler ve altyazıyı ilk repliğe kaydırır. Elle ayar için G ve H tuşları var.
+- **Açılış ve kapanışı atlar.** Bölüm işaretlerinden ya da AniSkip verisinden atlanacak yeri bulur; elle ya da otomatik atlarsın.
+- **Zor dosyaları oynatır.** Tarayıcı motorunun açamadığı ses ve görüntü biçimlerini ffmpeg ile anında çevirir. Birden fazla ses ve altyazı dili seçilebilir.
+- **Görüntüyü iyileştirir.** Netleştirme, gürültü azaltma, renk ayarları ve anime için Anime4K büyütme sunar.
+- **Küçük pencere.** Pencere ekranın köşesinde, diğer pencerelerin üstünde küçük bir oynatıcıya dönüşür.
+- **Kendini günceller.** Yeni sürüm çıkınca sorar, onay verirsen indirip kurar.
 
-## 🚀 Kurulum ve Kullanım
+![Altyazı ayarları: örnek altyazı videonun o anki karesinin üstünde](docs/altyazi-ayarlari.jpg)
 
-### Windows İçin İndirin
-Uygulamanın en güncel sürümünü yüklemek için:
-1. Sağ taraftaki **Releases** sekmesine gidin.
-2. En son sürümdeki EchoPlay Setup.exe dosyasını indirin ve kurun.
+![Ses ve altyazı menüsü: dosyadaki altyazılar, arama ve sese göre eşitleme](docs/ses-ve-altyazi.jpg)
 
-### Mobil ve Web Kullanımı
-Eğer uygulamayı bilgisayarınıza kurmadan denemek veya telefonunuzdan erişmek isterseniz:
-👉 **[EchoPlay Web Sürümünü Aç](https://echoplay-mobile-vega.netlify.app)**
+## Kurulum
 
-### Chrome Eklentisi (isteğe bağlı)
-Sitelerdeki videoları EchoPlay oynatıcısıyla açar; masaüstü uygulamasıyla aynı oynatıcıyı kullanır.
-1. **Releases** sayfasından `EchoPlay-Chrome-Extension-<sürüm>.zip` dosyasını indirip kalıcı bir klasöre çıkarın.
-2. `chrome://extensions` → sağ üstten **Geliştirici modu**nu açın → **Paketlenmemiş öğe yükle** → çıkardığınız klasör.
+1. [Releases](https://github.com/Arcturus003/EchoPlay/releases/latest) sayfasından `EchoPlay-Setup-<sürüm>.exe` dosyasını indir.
+2. Çalıştır. Kurulum tek adımda biter, yönetici izni istemez.
 
-**YouTube için yardımcı program:** YouTube videoları tarayıcı içinden alınamadığı için eklenti, bilgisayardaki `yt-dlp` ile çalışan küçük bir yardımcıya sorar (videonun kendi altyazıları da buradan gelir). [Node.js](https://nodejs.org) ve `yt-dlp` (`pip install yt-dlp` veya `winget install yt-dlp`) kurulu olmalı. Ardından eklentinin kimliğini `chrome://extensions` sayfasından kopyalayıp kendi PowerShell pencerenizde çalıştırın:
-```
+Uygulama şimdilik yalnızca Windows için. Hâlâ geliştiriliyor, bazı özelliklerde hata görebilirsin.
+
+## Chrome eklentisi
+
+Sitelerdeki videoları EchoPlay'in oynatıcısıyla açar. İstersen kurulu masaüstü uygulamasına da gönderir. DRM korumalı videoları açmaz.
+
+1. Releases sayfasından `EchoPlay-Chrome-Extension-<sürüm>.zip` dosyasını indir ve kalıcı bir klasöre çıkar.
+2. `chrome://extensions` sayfasında sağ üstten Geliştirici modunu aç.
+3. Paketlenmemiş öğe yükle düğmesine bas ve çıkardığın klasörü seç.
+
+YouTube videoları tarayıcıdan alınamadığı için eklenti bilgisayardaki `yt-dlp` ile çalışan küçük bir yardımcı kullanır. Bunun için [Node.js](https://nodejs.org) ve `yt-dlp` kurulu olmalı. Eklentinin kimliğini `chrome://extensions` sayfasından kopyalayıp PowerShell'de çalıştır:
+
+```powershell
 powershell -ExecutionPolicy Bypass -File <klasör>\native-host\install.ps1 -ExtensionId <eklenti kimliği>
 ```
-Kaldırmak için aynı komutu `-Uninstall` ile çalıştırın. Klasörü taşırsanız eklenti kimliği değişir; kurulumu yeni kimlikle tekrarlayın.
 
-Kaynaktan çalıştırmak için önce oynatıcı dosyalarını üretin (`cd akilli-oynatici`, `npm install`, `npm run build:ext`), sonra `video-aggregator-extension` klasörünü yükleyin. Sürüm zip'ini `npm run pack:ext` üretir (`akilli-oynatici/dist/`).
+Kaldırmak için aynı komutu `-Uninstall` ile çalıştır. Klasörü taşırsan eklenti kimliği değişir; kurulumu yeni kimlikle tekrarla.
 
-## ⌨️ Kısayollar
-- `Space`: Oynat / Duraklat (Basılı tutarsanız x2 hızında ileri sarar)
-- `F`: Tam Ekran
-- `Yön Tuşları`: İleri/Geri sarma (Sol/Sağ) ve Ses seviyesi (Aşağı/Yukarı)
-- `G / H`: Manuel Altyazı Senkronizasyonu (-0.5sn / +0.5sn)
-- `S`: Ekran görüntüsü · `N` / `Shift+N`: Sonraki / önceki bölüm · `L`: A-B döngüsü
-- `J / K`: Ses gecikmesi (-0.1sn / +0.1sn) · `,` / `.`: Kare kare ilerleme · `Enter` veya `→` (basılı tut): Opening/Ending atla · `Ctrl + Sol/Sağ Ok`: Bölüm (chapter) atla
+## Kısayollar
 
-## 🧪 Testler
-```
+| Tuş | Ne yapar |
+| --- | --- |
+| Space | Oynat, duraklat. Basılı tutarsan 2 kat hızda oynatır. |
+| Sol, Sağ | Geri ve ileri sar. Atlanacak bir bölümdeyken Sağ'ı basılı tutmak orayı atlar. |
+| Yukarı, Aşağı | Ses. Sonuna gelince %200'e kadar yükseltir. |
+| F | Tam ekran |
+| P | Küçük pencere |
+| O | Dosya aç |
+| N, Shift+N | Sonraki, önceki bölüm |
+| Enter | Açılışı ya da kapanışı atla |
+| G, H | Altyazıyı 0,5 sn geri ya da ileri kaydır |
+| J, K | Sesi 0,1 sn geri ya da ileri kaydır |
+| V | Altyazıyı gizle ya da göster |
+| U | Altyazıyı alta ya da üste al |
+| Z | Görüntüyü sığdır, doldur, uzat |
+| E | Görüntü iyileştirme |
+| S | Ekran görüntüsü |
+| L | A-B döngüsü |
+| Virgül, Nokta | Kare kare geri ve ileri |
+| Ctrl+Sol, Ctrl+Sağ ya da PageUp, PageDown | Önceki, sonraki bölüm işareti |
+
+## Kaynaktan çalıştırma
+
+```powershell
 cd akilli-oynatici
-npm test
+npm install
+npm start
 ```
 
-## 🛠️ Teknolojik Altyapı
-- **Electron.js** & **Node.js**
-- **HLS.js** (Yayın çözücü ve Akıllı kurtarma motoru)
-- **Web Audio API** (VAD - Akıllı Senkron Motoru)
-- **electron-updater** (Otonom Güncelleme Dağıtımı)
+- `npm test`: testleri çalıştırır. Test videoları için önce `npm run test-media`.
+- `npm run build`: Windows kurulumunu `akilli-oynatici/dist/` klasörüne üretir.
+- `npm run pack:ext`: eklenti zip'ini aynı klasöre üretir.
+
+Eklentiyi kaynaktan yüklemek için önce `npm run build:ext` çalıştır, sonra `video-aggregator-extension` klasörünü Chrome'a yükle.
+
+Electron, ffmpeg ve hls.js üzerine kurulu. Arayüz çerçevesiz düz HTML, CSS ve JavaScript.
 
 ---
-*Geliştirici:* Arcturus003
 
+Ekran görüntülerindeki film: [Sintel](https://durian.blender.org/), © Blender Foundation, CC BY 3.0.
