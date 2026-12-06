@@ -130,7 +130,7 @@
     }
 
     // getUrl(startSeconds, audioIndex) -> Promise<string>
-    function loadTransmux(videoElement, { duration, audioIndex = 0, audioOnly = false, start = 0, videoType = 'video/mp4; codecs="avc1.640028, mp4a.40.2"', getUrl, onError }) {
+    function loadTransmux(videoElement, { duration, videoEnd = 0, audioIndex = 0, audioOnly = false, start = 0, videoType = 'video/mp4; codecs="avc1.640028, mp4a.40.2"', getUrl, onError }) {
         stopTransmux();
         if (window.hlsInstance) { window.hlsInstance.destroy(); window.hlsInstance = null; }
 
@@ -197,8 +197,9 @@
                 // ffmpeg reached the file's end. The probed duration can run seconds past the last frame (an MKV's
                 // length counts its subtitle/audio tail: 25:03 for a picture ending at 25:00); with a 1 s margin the
                 // stream never ended and the player sat buffering at the end. A cut far before the end is a failure.
+                // videoEnd: where the picture really stops (24:58 in a 25:11 file); the buffer ends with the shortest track.
                 if (gen === state.generation && ms.readyState === 'open' &&
-                    sb.buffered.length && duration - sb.buffered.end(sb.buffered.length - 1) < 10) {
+                    sb.buffered.length && (videoEnd || duration) - sb.buffered.end(sb.buffered.length - 1) < 10) {
                     ms.endOfStream();
                 }
             } catch (e) {

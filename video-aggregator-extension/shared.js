@@ -59,6 +59,7 @@ async function findVideo(tab) {
   if (best) return best;
   try {
     const results = await chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, files: ['content.js'] });
+    if (results.some(r => r.result && r.result.url === 'DRM')) return { error: 'DRM korumalı video: EchoPlay oynatamaz.' };
     const found = results.map(r => r.result).filter(r => r && r.type !== 'error');
     return found.find(r => r.type === 'video') || found.find(r => r.type === 'iframe')
       || { error: 'Sayfada video bulunamadı. Videoyu 1-2 saniye oynatıp tekrar deneyin.' };

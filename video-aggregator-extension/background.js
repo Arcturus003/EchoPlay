@@ -19,6 +19,31 @@ chrome.declarativeNetRequest.updateSessionRules({
   }]
 }).catch(err => console.log('[DNR] frame rule:', err));
 
+// DRM sites (Prime Video...) serve each DASH quality as one Widevine-encrypted .mp4: the player can't decrypt it
+// and shows coloured stripes, so such files are never offered. Their header carries encv/enca/pssh boxes.
+// Answers are kept per URL: the site fetches byte ranges of the same file every few seconds.
+const encryptedCache = new Map();
+function isEncrypted(url) {
+  if (!encryptedCache.has(url)) {
+    encryptedCache.set(url, (async () => {
+      const r = await fetch(url, { headers: { Range: 'bytes=0-65535' } });
+      if (!r.ok || !r.body) return false;
+      // A host that ignores Range sends the whole film: read the first 64 KB only
+      const reader = r.body.getReader();
+      let head = '';
+      while (head.length < 65536) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        head += new TextDecoder('latin1').decode(value);
+      }
+      reader.cancel().catch(() => {});
+      return /encv|enca|pssh/.test(head);
+    })().catch(() => false));   // can't read it: offer it as before
+    if (encryptedCache.size > 200) encryptedCache.delete(encryptedCache.keys().next().value);
+  }
+  return encryptedCache.get(url);
+}
+
 const TabManager = {
   queue: Promise.resolve(),
 
@@ -29,13 +54,15 @@ const TabManager = {
       const list = tabVideos[tabId] = tabVideos[tabId] || [];
       const old = list.find(v => v.url === url);
       if (old) { if (size > (old.size || 0)) old.size = size; else return; }
+      else if (type === 'mp4' && await isEncrypted(url)) return;
       else {
         list.push({ url, type, size, referer });
         if (list.length > 50) list.splice(0, list.length - 50);
       }
       await chrome.storage.session.set({ tabVideoUrls: tabVideos });
       // Show on the toolbar icon that this tab has something to open
-      await chrome.action.setBadgeBackgroundColor({ tabId, color: '#d81b60' });
+      await chrome.action.setBadgeBackgroundColor({ tabId, color: '#f2b544' });
+      await chrome.action.setBadgeTextColor({ tabId, color: '#1a1008' });
       await chrome.action.setBadgeText({ tabId, text: String(list.length) });
       // Ads and previews are small mp4s: offer the button only for a stream or a full-size file
       if (type === 'hls' || size > 2e6) showOpenButton(tabId);
@@ -230,7 +257,7 @@ function injectOpenButton() {
     .play{width:22px;height:22px;border-radius:50%;background:#f2b544;display:grid;place-items:center}
     .play::after{content:"";margin-left:2px;border-left:8px solid #1a1008;border-top:5px solid transparent;border-bottom:5px solid transparent}
     .x{color:#a08f7d;font-size:18px;padding:0 4px}.x:hover{color:#f4efe6}
-    .label{max-width:320px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.err .label{color:#ff8a8f}
+    .label{max-width:320px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.err .label{color:#f2b544}
     .open[aria-busy="true"]{cursor:progress;color:#c9bcab}
   </style><div class="pill"><button class="open" type="button"><span class="play"></span><span class="label" role="status">EchoPlay'de aç</span></button>
   <button class="x" type="button" aria-label="Kapat">×</button></div>`;

@@ -16,7 +16,7 @@
     const volumeText = document.getElementById('volumeText');
 
     // =========================================================================
-    // 🧠 1. TAMAMEN DİNAMİK METADATA AYRIŞTIRICI (SIFIR SABİT KOD)
+    // 1. Title and episode parsing from the file name
     // =========================================================================
     // Desteklenen formatlar (+25 test):
     // [TempestFansub]Dr.Stone 7. Bölüm 1080p.mp4   -> Dr Stone S01B07
@@ -50,7 +50,7 @@
     }
 
     // =========================================================================
-    // 🎬 2. VİDEO KAYNAĞI VE KALİTE SİSTEMİ
+    // 2. Video source and quality
     // =========================================================================
     const urlParams = new URLSearchParams(window.location.search);
     let videoSrc = urlParams.get('video') || urlParams.get('src') || ''; 
@@ -113,7 +113,7 @@
     }
 
     // =========================================================================
-    // 📝 3. OTONOM ALTYAZI SİSTEMİ (PARSER & BACKEND ENTEGRASYONU)
+    // 3. Subtitles: search, download and parsing
     // =========================================================================
     let parsedDialogues = [];
     let currentSubUrl = '';   // the search candidate the user picked, '' for any other subtitle
@@ -192,7 +192,7 @@
             const meta = customMeta || currentMeta;
             const src = videoSrc;
 
-            showFeedback(`<i class="ph-bold ph-spinner-gap"></i> Altyazı Aranıyor...`, window.innerWidth / 2);
+            showFeedback(`<i class="ph-bold ph-spinner-gap"></i> Altyazı aranıyor...`, window.innerWidth / 2);
             
             // Desktop: multi-source search in the main process (OpenSubtitles V3 + Addic7ed, ranked by hash/release/audio)
             if (window.electronAPI && typeof window.electronAPI.findSubtitles === 'function') {
@@ -202,7 +202,7 @@
                 if (opts.auto && parsedDialogues.length) return;
                 renderSubtitleCandidates(result.candidates || []);
                 if (!result.best) {
-                    showFeedback(`<div style="font-size:16px; line-height:1.4;"><i class="ph-bold ph-warning" style="color:#e91e63;"></i><br>${escapeHtml(result.reason || 'Altyazı bulunamadı')}<br><span style="font-size:12px; opacity:0.8;">(Menüden orijinal adıyla aramayı deneyin)</span></div>`, window.innerWidth / 2);
+                    showFeedback(`<div style="font-size:16px; line-height:1.4;"><i class="ph-bold ph-warning" style="color:#c9bcab;"></i><br>${escapeHtml(result.reason || 'Altyazı bulunamadı')}<br><span style="font-size:12px; opacity:0.8;">(Menüden orijinal adıyla aramayı deneyin)</span></div>`, window.innerWidth / 2);
                     if (result.errors && result.errors.length) console.warn('[AutoSub]', result.errors);
                     return;
                 }
@@ -210,14 +210,14 @@
                 // video fits no shift of the audio (margin < 0.02; right ones measured >= 0.04): don't apply it.
                 const a = result.best.audio;
                 if (a && a.margin < 0.02 && !result.best.hashMatch) {
-                    showFeedback(`<div style="font-size:16px; line-height:1.4;"><i class="ph-bold ph-warning" style="color:#e91e63;"></i><br>Bulunan altyazı bu videonun sesine uymuyor<br><span style="font-size:12px; opacity:0.8;">${escapeHtml(result.best.release || '')}<br>(Menüden orijinal adıyla aramayı deneyin)</span></div>`, window.innerWidth / 2);
+                    showFeedback(`<div style="font-size:16px; line-height:1.4;"><i class="ph-bold ph-warning" style="color:#c9bcab;"></i><br>Bulunan altyazı bu videonun sesine uymuyor<br><span style="font-size:12px; opacity:0.8;">${escapeHtml(result.best.release || '')}<br>(Menüden orijinal adıyla aramayı deneyin)</span></div>`, window.innerWidth / 2);
                     return;
                 }
                 applySubtitle(result.best.vtt, `${result.best.source} (${result.best.lang.toUpperCase()})`);
                 rememberTitle(customMeta);
                 const shift = applyMeasuredShift(a);
                 const fit = a ? ` · Sese uyum %${Math.round((shift ? a.score : a.atZero) * 100)}` : '';
-                showFeedback(`<i class="ph-bold ph-subtitles"></i> ${escapeHtml(result.best.source)} ${result.best.lang.toUpperCase()} (${parsedDialogues.length} Diyalog)${fit}${shift ? ` · ${shift > 0 ? '+' : ''}${shift.toFixed(1)}s senkronlandı` : ''}${result.cached ? ' · önbellek' : ''}`, window.innerWidth / 2);
+                showFeedback(`<i class="ph-bold ph-subtitles"></i> ${escapeHtml(result.best.source)} ${result.best.lang.toUpperCase()} (${parsedDialogues.length} diyalog)${fit}${shift ? ` · ${shift > 0 ? '+' : ''}${shift.toFixed(1)}s senkronlandı` : ''}${result.cached ? ' · önbellek' : ''}`, window.innerWidth / 2);
                 return true;   // applied: the caller's fallback (an embedded English track) is not needed
             }
 
@@ -228,7 +228,7 @@
                 if (src !== videoSrc) return;
                 if (opts.auto && parsedDialogues.length) return;
                 applySubtitle(SubtitleEngine.youtubeJson3ToVtt(json), urlParams.get('ytSubLabel') || 'YouTube');
-                showFeedback(`<i class="ph-bold ph-subtitles"></i> YouTube altyazısı: ${escapeHtml(urlParams.get('ytSubLabel') || '')} (${parsedDialogues.length} Diyalog)`, window.innerWidth / 2);
+                showFeedback(`<i class="ph-bold ph-subtitles"></i> YouTube altyazısı: ${escapeHtml(urlParams.get('ytSubLabel') || '')} (${parsedDialogues.length} diyalog)`, window.innerWidth / 2);
                 return;
             }
 
@@ -249,17 +249,17 @@
             const pick = subs.find(s => s.lang === 'tur') || subs.find(s => s.lang === 'eng');
             if (!pick) {
                 const reason = imdb ? 'Bu bölüm için altyazı yok' : `"${meta.title}" bulunamadı`;
-                showFeedback(`<div style="font-size:16px; line-height:1.4;"><i class="ph-bold ph-warning" style="color:#e91e63;"></i><br>${escapeHtml(reason)}<br><span style="font-size:12px; opacity:0.8;">(Menüden orijinal adıyla aramayı deneyin)</span></div>`, window.innerWidth / 2);
+                showFeedback(`<div style="font-size:16px; line-height:1.4;"><i class="ph-bold ph-warning" style="color:#c9bcab;"></i><br>${escapeHtml(reason)}<br><span style="font-size:12px; opacity:0.8;">(Menüden orijinal adıyla aramayı deneyin)</span></div>`, window.innerWidth / 2);
                 return;
             }
             const text = await (await fetch(pick.url)).text();
             if (src !== videoSrc) return;
             applySubtitle(text.startsWith('WEBVTT') ? text : SubtitleEngine.srtToVtt(text), pick.lang === 'tur' ? 'Türkçe' : 'English');
             rememberTitle(customMeta);
-            showFeedback(`<i class="ph-bold ph-subtitles"></i> Altyazı İndirildi (${parsedDialogues.length} Diyalog)`, window.innerWidth / 2);
+            showFeedback(`<i class="ph-bold ph-subtitles"></i> Altyazı İndirildi (${parsedDialogues.length} diyalog)`, window.innerWidth / 2);
         } catch (e) {
             console.log("Otonom altyazı çekme bilgisi:", e);
-            showFeedback(`<i class="ph-bold ph-warning"></i> Bağlantı Hatası: ${escapeHtml(e.message)}`, window.innerWidth / 2);
+            showFeedback(`<i class="ph-bold ph-warning"></i> Altyazı indirilemedi. İnternet bağlantını kontrol edip menüden yeniden ara.`, window.innerWidth / 2);
         }
     }
     // autoFetchSubtitles() artık sayfa yüklendiğinde değil, menüden seçilince tetiklenecek.
@@ -293,7 +293,7 @@
         [...cands].sort((x, y) => noFit(x.audio) - noFit(y.audio)).forEach((c) => {
             const btn = document.createElement('button');
             btn.className = 'menu-btn';
-            btn.title = c.release + (noFit(c.audio) ? ' — bu bölümün sesine uymuyor' : sureFit(c.audio) ? ' — sese uyuyor' : '');
+            btn.title = c.release + (noFit(c.audio) ? ': bu bölümün sesine uymuyor' : sureFit(c.audio) ? ': sese uyuyor' : '');
             const tag = (c.hashMatch ? ' ✓dosya' : '') + (sureFit(c.audio) ? ' ✓ses' : noFit(c.audio) ? ' ✗ses' : '');
             btn.innerHTML = `<i class="ph-bold ph-download-simple"></i> ${escapeHtml(c.source)} ${c.lang.toUpperCase()}${tag} · ${escapeHtml((c.release || '').slice(0, 28))}`;
             btn.onclick = async (e) => {
@@ -316,9 +316,9 @@
                     }
                     const shift = applyMeasuredShift(r.audio);
                     const fit = r.audio ? ` · Sese uyum %${Math.round((shift ? r.audio.score : r.audio.atZero) * 100)}` : '';
-                    showFeedback(`<i class="ph-bold ph-subtitles"></i> ${escapeHtml(c.source)} (${parsedDialogues.length} Diyalog)${fit}${shift ? ` · ${shift > 0 ? '+' : ''}${shift.toFixed(1)}s senkronlandı` : ''}`, window.innerWidth / 2);
+                    showFeedback(`<i class="ph-bold ph-subtitles"></i> ${escapeHtml(c.source)} (${parsedDialogues.length} diyalog)${fit}${shift ? ` · ${shift > 0 ? '+' : ''}${shift.toFixed(1)}s senkronlandı` : ''}`, window.innerWidth / 2);
                 } catch (err) {
-                    showFeedback(`<i class="ph-bold ph-warning"></i> İndirilemedi: ${escapeHtml(err.message)}`, window.innerWidth / 2);
+                    showFeedback(`<i class="ph-bold ph-warning"></i> Video indirilemedi. Bağlantını kontrol edip yeniden dene.`, window.innerWidth / 2);
                 }
             };
             list.appendChild(btn);
@@ -337,7 +337,7 @@
             if (video.textTracks && video.textTracks.length > 0) {
                 for (let i = 0; i < video.textTracks.length; i++) video.textTracks[i].mode = 'hidden';
             }
-            showFeedback('<i class="ph-bold ph-eye-slash"></i> Altyazı Gizlendi', window.innerWidth / 2);
+            showFeedback('<i class="ph-bold ph-eye-slash"></i> Altyazı gizlendi', window.innerWidth / 2);
         } else if (mode === 'auto') {
             if (video.textTracks && video.textTracks.length > 0) {
                 // Diğer tüm dahili (.mkv) altyazıları gizle
@@ -407,13 +407,13 @@
             document.getElementById('subtitleTracksList').querySelectorAll('.menu-btn').forEach(b => b.classList.remove('active'));
             uploadSubBtn.classList.add('active');
             closeAllMenus();
-            showFeedback(`<i class="ph-bold ph-upload-simple"></i> Altyazı Yüklendi (${parsedDialogues.length} Diyalog)`, window.innerWidth / 2);
+            showFeedback(`<i class="ph-bold ph-upload-simple"></i> Altyazı yüklendi (${parsedDialogues.length} diyalog)`, window.innerWidth / 2);
         };
         reader.readAsArrayBuffer(file);
     });
 
     // =========================================================================
-    // 🎛️ ÇOKLU SES & GÖMÜLÜ ALTYAZI YÖNETİMİ (AUDIO & SUBTITLE TRACKS)
+    // Audio tracks and embedded subtitles
     // =========================================================================
     let currentLocalVideoPath = '';
     let currentMediaTracks = { audioTracks: [], subtitleTracks: [] };
@@ -447,10 +447,10 @@
             if (meta && meta.audioTracks && meta.audioTracks.length > 0) {
                 const firstAudio = meta.audioTracks[0];
                 badge.textContent = `${(firstAudio.codec || 'SES').toUpperCase()} ${firstAudio.channels || 2}ch`;
-                badge.style.color = firstAudio.isSupported ? '#00e676' : '#ff9800';
+                badge.style.color = '';
             } else {
                 badge.textContent = 'Varsayılan';
-                badge.style.color = '#00e676';
+                badge.style.color = '';
             }
         }
 
@@ -464,7 +464,7 @@
             const title = track.title || ('Ses ' + (idx + 1));
             const lang = track.language && track.language !== 'und' ? track.language.toUpperCase() : '';
             const label = lang && !title.toUpperCase().includes(lang) ? `${title} (${lang})` : title;
-            const tag = track.isSupported ? '' : ' <span style="font-size:11px; color:#ff9800;">(Canlı)</span>';
+            const tag = track.isSupported ? '' : ' <span style="font-size:11px; color:var(--text-3);">(canlı)</span>';
             btn.innerHTML = `<i class="ph-bold ph-speaker-high"></i> ${escapeHtml(label)}${tag}`;
             btn.onclick = (e) => {
                 e.stopPropagation();
@@ -480,7 +480,7 @@
                 <i class="ph-bold ph-eye-slash"></i> Kapalı
             </button>
             <button class="menu-btn ${currentSubtitleMode === 'auto' ? 'active' : ''}" id="subAutoBtn" data-sub-mode="auto">
-                <i class="ph-bold ph-sparkle"></i> Otomatik Ara
+                <i class="ph-bold ph-magnifying-glass"></i> Otomatik ara
             </button>
         `;
 
@@ -553,7 +553,7 @@
 
                 markSubtitleButton(sub, btnElement);
 
-                showFeedback(`<i class="ph-bold ph-subtitles"></i> ${escapeHtml(sub.title)} Aktif (${parsedDialogues.length} Diyalog)`, window.innerWidth / 2);
+                showFeedback(`<i class="ph-bold ph-subtitles"></i> ${escapeHtml(sub.title)} Aktif (${parsedDialogues.length} diyalog)`, window.innerWidth / 2);
             } else {
                 showFeedback('<i class="ph-bold ph-warning"></i> Gömülü altyazı okunamadı', window.innerWidth / 2);
             }
@@ -561,7 +561,7 @@
     }
 
     // =========================================================================
-    // 🎙️ 4. OTONOM SES ANALİZİ VE VAD (WEB AUDIO API - Sadece İstenildiğinde)
+    // 4. Voice detection (Web Audio, only on request)
     // =========================================================================
     const vadIndicator = document.getElementById('vadIndicator');
     function checkStartVAD() {
@@ -574,7 +574,7 @@
     }
 
     // =========================================================================
-    // 🎧 AKILLI SES SENKRONU (Fast-Forward Audio-Subtitle Sync)
+    // Subtitle-to-audio sync
     // =========================================================================
     const smartAudioSyncBtn = document.getElementById('smartAudioSyncBtn');
 
@@ -587,7 +587,7 @@
         }
 
         if (!parsedDialogues || parsedDialogues.length === 0) {
-            showFeedback('<i class="ph-bold ph-warning"></i> Önce Altyazı Yükleyin', window.innerWidth / 2);
+            showFeedback('<i class="ph-bold ph-warning"></i> Önce altyazı yükle', window.innerWidth / 2);
             return;
         }
 
@@ -601,7 +601,7 @@
         isSeekingLock = true;
         
         const originalTime = video.currentTime;
-        showFeedback('<i class="ph-bold ph-magic-wand"></i> İlk Diyalog Aranıyor...', window.innerWidth / 2);
+        showFeedback('<i class="ph-bold ph-magnifying-glass"></i> İlk diyalog aranıyor...', window.innerWidth / 2);
         
         try {
             // Desktop: whole-file audio correlation instead of the first-burst guess
@@ -628,9 +628,9 @@
                     showFeedback(`<i class="ph-bold ph-check-circle"></i> FPS farkı düzeltildi (x${fit.scale.toFixed(4)}, ${sign(fit.offset)}s)`, window.innerWidth / 2);
                 } else if (Math.abs(fit.offset) >= 0.5) {
                     adjustSubtitleSync(fit.offset);
-                    showFeedback(`<i class="ph-bold ph-check-circle"></i> Sese Kilitlendi! (${sign(fit.offset)}s)`, window.innerWidth / 2);
+                    showFeedback(`<i class="ph-bold ph-check-circle"></i> Sese kilitlendi (${sign(fit.offset)}s)`, window.innerWidth / 2);
                 } else {
-                    showFeedback(`<i class="ph-bold ph-check"></i> Zaten Sese Uygun`, window.innerWidth / 2);
+                    showFeedback(`<i class="ph-bold ph-check"></i> Zaten sese uygun`, window.innerWidth / 2);
                 }
                 return;
             }
@@ -645,12 +645,12 @@
                 const offset = foundSpeechTime - firstSubTime;
                 if (Math.abs(offset) > 0.4) {
                     adjustSubtitleSync(offset);
-                    showFeedback(`<i class="ph-bold ph-check-circle"></i> Sese Kilitlendi! (${offset > 0 ? '+' : ''}${offset.toFixed(1)}s)`, window.innerWidth / 2);
+                    showFeedback(`<i class="ph-bold ph-check-circle"></i> Sese kilitlendi (${offset > 0 ? '+' : ''}${offset.toFixed(1)}s)`, window.innerWidth / 2);
                 } else {
-                    showFeedback(`<i class="ph-bold ph-check"></i> Zaten Sese Uygun`, window.innerWidth / 2);
+                    showFeedback(`<i class="ph-bold ph-check"></i> Zaten sese uygun`, window.innerWidth / 2);
                 }
             } else {
-                showFeedback(`<i class="ph-bold ph-warning"></i> Diyalog Bulunamadı`, window.innerWidth / 2);
+                showFeedback(`<i class="ph-bold ph-warning"></i> Diyalog bulunamadı`, window.innerWidth / 2);
             }
         } catch (err) {
             console.error("FastForward Sync Hatası:", err);
@@ -669,21 +669,23 @@
         e.stopPropagation();
         isDialogSkipMode = !isDialogSkipMode;
         if (isDialogSkipMode) {
-            dialogSkipToggle.style.color = '#e91e63';
-            dialogSkipToggle.title = 'Akıllı Diyalog & Ses Atlama (Açık)';
-            showFeedback('<i class="ph-bold ph-quotes"></i> Diyalog Atlama Açık', window.innerWidth / 2);
+            dialogSkipToggle.style.color = '#f2b544';
+            dialogSkipToggle.title = 'Konuşmasız yerleri atla (açık)';
+            dialogSkipToggle.setAttribute('aria-pressed', 'true');
+            showFeedback('<i class="ph-bold ph-chat-text"></i> Konuşmasız yerler atlanıyor', window.innerWidth / 2);
             checkStartVAD();
         } else {
             dialogSkipToggle.style.color = '';
-            dialogSkipToggle.title = 'Akıllı Diyalog & Ses Atlama (Kapalı)';
-            showFeedback('<i class="ph-bold ph-quotes"></i> Diyalog Atlama Kapalı', window.innerWidth / 2);
+            dialogSkipToggle.title = 'Konuşmasız yerleri atla (kapalı)';
+            dialogSkipToggle.setAttribute('aria-pressed', 'false');
+            showFeedback('<i class="ph-bold ph-chat-text"></i> Konuşmasız yerleri atlama kapalı', window.innerWidth / 2);
             checkStartVAD();
         }
         resetIdleTimer();
     });
 
     // =========================================================================
-    // 🛡️ 5. TEK SEFERLİK AKICI ATLAMA MOTORU (ÇİFT ÇALMA / KASMA YOK)
+    // 5. Skipping to the next or previous line of dialogue
     // =========================================================================
     let isSeekingLock = false;
 
@@ -735,10 +737,10 @@
             if (found.time !== null) {
                 video.currentTime = found.time;
                 const diff = Math.round(found.time - initialTime);
-                showFeedback(`<i class="ph-bold ph-speaker-high"></i> Konuşma Bulundu (${diff > 0 ? '+' : ''}${diff}s)`, window.innerWidth / 2);
+                showFeedback(`<i class="ph-bold ph-speaker-high"></i> Konuşma bulundu (${diff > 0 ? '+' : ''}${diff}s)`, window.innerWidth / 2);
             } else {
                 video.currentTime = direction === 'forward' ? Math.min(video.duration, initialTime + skipSeconds()) : Math.max(0, initialTime - skipSeconds());
-                showFeedback(`<i class="ph-bold ph-waveform"></i> Konuşma Yok (${skipSeconds()}s Geçildi)`, window.innerWidth / 2);
+                showFeedback(`<i class="ph-bold ph-waveform"></i> Konuşma yok (${skipSeconds()}s geçildi)`, window.innerWidth / 2);
             }
         } catch (err) {
             console.error("Ses tarama hatası:", err);
@@ -776,13 +778,13 @@
                             showFeedback(`<i class="ph-bold ph-lightning"></i> "${preview}"`, window.innerWidth / 2);
                         } else {
                             const diff = Math.round(cues[i].startTime - currentTime);
-                            showFeedback(`<i class="ph-bold ph-lightning"></i> Konuşma Bulundu (+${diff}s)`, window.innerWidth / 2);
+                            showFeedback(`<i class="ph-bold ph-lightning"></i> Konuşma bulundu (+${diff}s)`, window.innerWidth / 2);
                         }
                         resetIdleTimer();
                         return;
                     }
                 }
-                showFeedback('<i class="ph-bold ph-skip-forward"></i> Son Diyalog', window.innerWidth / 2);
+                showFeedback('<i class="ph-bold ph-skip-forward"></i> Son diyalog', window.innerWidth / 2);
                 return;
             } else {
                 for (let i = cues.length - 1; i >= 0; i--) {
@@ -794,14 +796,14 @@
                             showFeedback(`<i class="ph-bold ph-lightning"></i> "${preview}"`, window.innerWidth / 2);
                         } else {
                             const diff = Math.round(currentTime - cues[i].startTime);
-                            showFeedback(`<i class="ph-bold ph-lightning"></i> Konuşma Bulundu (-${diff}s)`, window.innerWidth / 2);
+                            showFeedback(`<i class="ph-bold ph-lightning"></i> Konuşma bulundu (-${diff}s)`, window.innerWidth / 2);
                         }
                         resetIdleTimer();
                         return;
                     }
                 }
                 safeSeekTo(0);
-                showFeedback('<i class="ph-bold ph-skip-back"></i> Başa Dönüldü', window.innerWidth / 2);
+                showFeedback('<i class="ph-bold ph-skip-back"></i> Başa dönüldü', window.innerWidth / 2);
                 return;
             }
         }
@@ -822,14 +824,14 @@
     forwardBtn.addEventListener('click', (e) => { e.stopPropagation(); handleSkipAction('forward'); });
 
     // =========================================================================
-    // 🎛️ 6. STANDART OYNATICI KONTROLLERİ VE ARAYÜZ
+    // 6. Player controls
     // =========================================================================
     function togglePlay() {
         if (video.paused) {
             video.play().catch(err => {
                 console.error("Video oynatma hatası:", err);
                 if (err && err.name !== 'AbortError') {
-                    showFeedback(`<i class="ph-bold ph-warning"></i> Oynatma Hatası: ${escapeHtml(err.message)}`, window.innerWidth / 2);
+                    showFeedback(`<i class="ph-bold ph-warning"></i> Video oynatılamadı. Dosyayı yeniden açmayı dene.`, window.innerWidth / 2);
                 }
             });
         } else {
@@ -930,6 +932,14 @@
         video.addEventListener('loadedmetadata', () => { video.currentTime = t; video.play().catch(() => {}); }, { once: true });
     }
 
+    // The file's duration can run seconds past its last frame (stream-server videoEnd): end the video there
+    // instead of showing a frozen frame to the end. Same for the ffmpeg stream, once it ended (endOfStream).
+    video.addEventListener('timeupdate', () => {
+        const m = currentMediaTracks, tail = m.duration - m.videoEnd;
+        if (!(m.videoEnd > 0) || !(tail > 1) || video.ended || video.seeking || !isFinite(video.duration)) return;
+        if (video.currentTime >= video.duration - tail) video.currentTime = video.duration;
+    });
+
     let freezeCheckBusy = false;
     setInterval(async () => {
         // Hidden/minimized windows present no frames at all: not a freeze
@@ -978,7 +988,7 @@
             // A local file played directly falls back to the ffmpeg stream on its own: no warning for that
             const fallbackPending = currentLocalVideoPath && !activeTransmux;
             if (video.videoWidth === 0 && video.videoHeight === 0 && videoSrc && !isAudioOnly && !fallbackPending) {
-                showFeedback('<i class="ph-bold ph-warning-circle"></i> Görüntü akışı çözülemedi (Desteklenmeyen codec)', window.innerWidth / 2);
+                showFeedback('<i class="ph-bold ph-warning-circle"></i> Görüntü akışı çözülemedi (desteklenmeyen codec)', window.innerWidth / 2);
             }
         }, 800);
     });
@@ -1285,12 +1295,12 @@
                 url.searchParams.set(url.searchParams.has('video') ? 'video' : 'src', newSrc);
             }
             
-            showFeedback('<i class="ph-bold ph-skip-forward"></i> Sonraki Bölüm...', window.innerWidth / 2);
+            showFeedback('<i class="ph-bold ph-skip-forward"></i> Sonraki bölüm...', window.innerWidth / 2);
             setTimeout(() => {
                 window.location.href = url.href;
             }, 500);
         } else {
-            showFeedback('<i class="ph-bold ph-warning"></i> Sonraki Bölüm Bulunamadı', window.innerWidth / 2);
+            showFeedback('<i class="ph-bold ph-warning"></i> Sonraki bölüm bulunamadı', window.innerWidth / 2);
         }
     });
 
@@ -1313,7 +1323,8 @@
     function showPipState(on) {
         pipOn = on;
         document.body.classList.toggle('mini', on);
-        pipBtn.title = on ? 'Normal boyuta dön (P / Esc)' : 'Resim İçinde Resim (P)';
+        pipBtn.title = on ? 'Normal boyuta dön (P / Esc)' : 'Küçük pencere (P)';
+        pipBtn.setAttribute('aria-label', on ? 'Normal boyuta dön' : 'Küçük pencere');
         pipBtn.innerHTML = `<i class="ph-bold ph-${on ? 'arrows-out' : 'picture-in-picture'}"></i>`;
     }
     if (window.electronAPI && window.electronAPI.onPiPChanged) {
@@ -1367,7 +1378,7 @@
         document.body.appendChild(a);
         a.click();
         document.body.removeChild(a);
-        showFeedback('<i class="ph-bold ph-download-simple"></i> İndirme Başlatıldı', window.innerWidth / 2);
+        showFeedback('<i class="ph-bold ph-download-simple"></i> İndirme başladı', window.innerWidth / 2);
     });
 
 
@@ -1393,8 +1404,14 @@
     window.addEventListener('blur', () => { clearTimeout(spaceHoldTimer); spaceHoldTimer = null; endSpaceHold(); });
     let volumeBoost = 1;   // ↑ past 100%
 
+    // Start screen up: Space or Enter takes the continue card's way forward (a focused button keeps its own key)
+    const splashUp = () => { const s = document.getElementById('splashScreen'); return s && s.style.display !== 'none'; };
     document.addEventListener('keydown', (e) => {
         if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+        if (splashUp() && (e.code === 'Space' || e.code === 'Enter') && !e.target.closest('button, a')) {
+            const go = document.querySelector('#splashScreen [data-a="go"]');
+            if (go) { e.preventDefault(); if (!e.repeat) go.click(); return; }
+        }
         switch (e.code) {
             case 'ArrowRight':
                 if (e.ctrlKey || e.altKey || e.metaKey) return;
@@ -1494,6 +1511,7 @@
 
     document.addEventListener('keyup', (e) => {
         if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+        if (e.code === 'Space' && splashUp() && !spaceHoldTimer && !isSpaceHolding) return;   // the keydown above resumed instead
         if (e.code === 'Space') {
             e.preventDefault();
             clearTimeout(spaceHoldTimer);
@@ -1509,7 +1527,7 @@
     });
 
     // =========================================================================
-    // 📂 9. KULLANICI VİDEO YÜKLEME (DRAG & DROP VE BUTON)
+    // 9. Opening videos: drag and drop, file buttons
     // =========================================================================
     const localVideoInput = document.getElementById('localVideoInput');
     const openLocalVideoBtn = document.getElementById('openLocalVideoBtn');
@@ -1561,10 +1579,12 @@
             dt.items.add(file);
             document.getElementById("subFileInput").files = dt.files;
             document.getElementById("subFileInput").dispatchEvent(new Event("change"));
+        } else if (!e.dataTransfer.items[0]?.webkitGetAsEntry?.()?.isDirectory) {   // folders: features.js plays them
+            showFeedback(`<i class="ph-bold ph-warning"></i> ${escapeHtml(file.name)} açılamıyor. Video, klasör ya da altyazı bırak`, window.innerWidth / 2);
         }
     });
 
-    // The start screen leaves like house lights before a film: lamps out, then the room goes dark
+    // The start screen leaves like house lights before a film: the set lights go out, then the room goes dark
     function lightsDown() {
         const splash = document.getElementById('splashScreen');
         if (splash.style.display === 'none' || splash.classList.contains('dim')) return;
@@ -1675,6 +1695,7 @@
         if (av1 && !(window.MediaSource && MediaSource.isTypeSupported(AV1_STREAM))) meta.needsVideoTranscode = true;
         activeTransmux = MediaStreamAdapter.loadTransmux(video, {
             duration: meta.duration,
+            videoEnd: meta.videoEnd,
             audioIndex,
             audioOnly: !meta.videoCodec,
             start,
@@ -1696,7 +1717,7 @@
         if (meta && meta.needsTransmux) {
             startTransmux(filePath, meta, 0);
             const msg = meta.needsVideoTranscode
-                ? '<i class="ph-bold ph-lightning"></i> Video Canlı Dönüştürülüyor...'
+                ? '<i class="ph-bold ph-lightning"></i> Video canlı dönüştürülüyor...'
                 : '<i class="ph-bold ph-waveform"></i> AC3/DTS Canlı Çözümleniyor...';
             showFeedback(msg, window.innerWidth / 2);
             return;
@@ -1711,7 +1732,7 @@
                 // Re-encode the picture too unless only the audio failed (ffmpeg always re-encodes audio)
                 meta.needsVideoTranscode = meta.needsVideoTranscode || !/audio/i.test(video.error.message || '');
                 startTransmux(filePath, meta, 0);
-                showFeedback('<i class="ph-bold ph-lightning"></i> Video Canlı Çözümleniyor...', window.innerWidth / 2);
+                showFeedback('<i class="ph-bold ph-lightning"></i> Video canlı çözümleniyor...', window.innerWidth / 2);
             }, { once: true });
         }
     }
