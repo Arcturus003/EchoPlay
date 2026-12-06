@@ -6,14 +6,14 @@ Dizi ve anime izlemek için Windows video oynatıcısı. Altyazıyı bulur ve se
 
 ## Neler yapar
 
-- **Kaldığın yeri hatırlar.** Başlangıç ekranında son izlediğin beş video durur; Space ya da Enter ile devam edersin. Bir klasörü sezon gibi takip eder ve hangi bölümlerin bittiğini gösterir. Bölüm bitince sıradakini açar.
-- **Altyazı bulur.** OpenSubtitles ve Addic7ed'de arar, Türkçeyi önce dener. Dosyanın içindeki altyazıları da listeler. ASS altyazılar kendi stilleriyle görünür.
-- **Altyazıyı sese oturtur.** Sesteki konuşmayı dinler ve altyazıyı ilk repliğe kaydırır. Elle ayar için G ve H tuşları var.
-- **Açılış ve kapanışı atlar.** Bölüm işaretlerinden ya da AniSkip verisinden atlanacak yeri bulur; elle ya da otomatik atlarsın.
-- **Zor dosyaları oynatır.** Tarayıcı motorunun açamadığı ses ve görüntü biçimlerini ffmpeg ile anında çevirir. Birden fazla ses ve altyazı dili seçilebilir.
-- **Görüntüyü iyileştirir.** Netleştirme, gürültü azaltma, renk ayarları ve anime için Anime4K büyütme sunar.
-- **Küçük pencere.** Pencere ekranın köşesinde, diğer pencerelerin üstünde küçük bir oynatıcıya dönüşür.
-- **Kendini günceller.** Yeni sürüm çıkınca sorar, onay verirsen indirip kurar.
+- Kaldığın yeri hatırlar. Başlangıç ekranında son izlediğin beş video durur; Space ya da Enter ile devam edersin. Bir klasörü sezon gibi takip eder ve hangi bölümlerin bittiğini gösterir. Bölüm bitince sıradakini açar.
+- Altyazı bulur. OpenSubtitles ve Addic7ed'de arar, Türkçeyi önce dener. Dosyanın içindeki altyazıları da listeler. ASS altyazılar kendi stilleriyle görünür.
+- Altyazıyı sese oturtur. Sesteki konuşmayı dinler ve altyazıyı ilk repliğe kaydırır. Elle ayar için G ve H tuşları var.
+- Açılış ve kapanışı atlar. Bölüm işaretlerinden ya da AniSkip verisinden atlanacak yeri bulur; elle ya da otomatik atlarsın.
+- Zor dosyaları oynatır. Tarayıcı motorunun açamadığı ses ve görüntü biçimlerini ffmpeg ile anında çevirir. Birden fazla ses ve altyazı dili seçilebilir.
+- Görüntüyü iyileştirir. Netleştirme, gürültü azaltma, renk ayarları ve anime için Anime4K büyütme sunar.
+- Küçük pencere. Pencere ekranın köşesinde, diğer pencerelerin üstünde küçük bir oynatıcıya dönüşür.
+- Kendini günceller. Yeni sürüm çıkınca sorar, onay verirsen indirip kurar.
 
 ![Altyazı ayarları: örnek altyazı videonun o anki karesinin üstünde](docs/altyazi-ayarlari.jpg)
 
