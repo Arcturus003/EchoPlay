@@ -126,11 +126,9 @@
         if (indicatorElement) {
             indicatorElement.style.display = 'block';
             if (energy > 20) {
-                indicatorElement.style.background = '#00e676';
-                indicatorElement.style.boxShadow = '0 0 8px #00e676';
+                indicatorElement.style.background = '#f4efe6';   // speech heard
             } else {
-                indicatorElement.style.background = '#666';
-                indicatorElement.style.boxShadow = 'none';
+                indicatorElement.style.background = 'rgba(244, 239, 230, 0.25)';
             }
         }
         vadRafId = requestAnimationFrame(() => monitorVAD(videoElement, indicatorElement, isDialogSkipMode));

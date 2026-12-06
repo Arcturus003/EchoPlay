@@ -135,7 +135,7 @@
         settings.enhance = ENHANCE.some(e => e[0] === v) ? v : 'off';
         saveSettings();
         applyFilters();
-        if (announce) fb(`<i class="ph-bold ph-sparkle"></i> Görüntü iyileştirme: ${ENHANCE.find(e => e[0] === settings.enhance)[1]}`);
+        if (announce) fb(`<i class="ph-bold ph-aperture"></i> Görüntü iyileştirme: ${ENHANCE.find(e => e[0] === settings.enhance)[1]}`);
     }
     // Sharpening, denoise, deep colours, colour look and Anime4K all run in the one WebGL pipeline
     const DENOISE = [['off', 'Kapalı'], ['low', 'Hafif'], ['high', 'Güçlü']];
@@ -218,7 +218,7 @@
             slider('saturate', 'Doygunluk', 0, 200, 5, settings.saturate, '%'),
             row(`Döndür (${settings.rotate}°)`, btn('rot', '+90°') + btn('flip', 'Aynala', settings.flipH)),
             `<div class="av-divider"></div>`,
-            `<div class="av-sec-head"><span>Video Filtreleri</span><button type="button" class="av-reset" data-av-act="resetFx">Sıfırla</button></div>`,
+            `<div class="av-sec-head"><span>Video filtreleri</span><button type="button" class="av-reset" data-av-act="resetFx">Sıfırla</button></div>`,
             row('Büyütme', btn('up:standard', 'Standart', settings.upscale !== 'anime4k')
                 + `<button class="menu-btn${settings.upscale === 'anime4k' ? ' active' : ''}" data-act="up:anime4k"${gpu ? '' : ' disabled title="Ekran kartı WebGPU desteklemiyor"'}>Anime4K</button>`),
             row('Netleştirme', ENHANCE.map(([v, n]) => btn('enh' + v, n, settings.enhance === v)).join('')),
@@ -228,7 +228,7 @@
             `<div class="look-grid">${Object.entries(VideoEnhancer.LOOKS).map(([k, l]) =>
                 `<button type="button" class="look-tile${settings.look === k ? ' active' : ''}" data-act="look:${k}" aria-pressed="${settings.look === k}"><span class="look-thumb" data-look="${k}"></span><span class="look-name">${l.name}</span></button>`).join('')}</div>`,
             `<div class="av-divider"></div>`,
-            `<div class="av-sec-head"><span>Ses Modları</span><button type="button" class="av-reset" data-av-act="resetEq">Sıfırla</button></div>`,
+            `<div class="av-sec-head"><span>Ses modları</span><button type="button" class="av-reset" data-av-act="resetEq">Sıfırla</button></div>`,
             `<div class="seg seg-wrap">${Object.entries(EQ_PRESETS).map(([k, [name]]) => btn('eqp:' + k, name, settings.eqPreset === k)).join('')}</div>`,
             `<div class="eq-grid">${EQ_BANDS.map((lbl, i) => `<label class="eq-band"><span class="av-val" data-av-val="eq${i}">${eqVal(settings.eq[i] || 0)}</span>`
                 + `<input type="range" data-av="eq${i}" min="-12" max="12" step="1" value="${settings.eq[i] || 0}" aria-label="${lbl} Hz"><span class="eq-hz">${lbl}</span></label>`).join('')}</div>`
@@ -544,7 +544,7 @@
         const scroll = subContent.scrollTop;
         const preset = (p) => Object.entries(p).every(([k, v]) => settings[k] === v);
         subContent.innerHTML = [
-            `<div class="sub-stage" aria-hidden="true"><span class="sub-sample">${SAMPLE}</span></div>`,
+            `<div class="sub-stage" aria-hidden="true"><canvas></canvas><span class="sub-sample">${SAMPLE}</span></div>`,
             row('Altyazı' + hint('V'), btn('subshow', 'Görünür', !settings.subHidden) + btn('subhide', 'Gizli', settings.subHidden)),
             row('Konum' + hint('U'), btn('posbottom', 'Alt', settings.subPos !== 'top') + btn('postop', 'Üst', settings.subPos === 'top')),
             head('Hazır stiller', true),
@@ -570,6 +570,12 @@
                 + (typeof sub2From === 'number' ? btn('sub2off', 'Kapat', true) : '')) : ''
         ].join('');
         subContent.scrollTop = scroll;
+        // The sample sits on the film's own current frame; with nothing loaded the stage stays flat grey
+        const v = document.getElementById('myPlayer'), cv = subContent.querySelector('.sub-stage canvas');
+        if (v && cv && v.readyState >= 2 && v.videoWidth) {
+            cv.width = 360; cv.height = Math.round(360 * v.videoHeight / v.videoWidth);
+            try { cv.getContext('2d').drawImage(v, 0, 0, cv.width, cv.height); } catch { cv.width = 0; }
+        }
         updateSubPreview();
     }
     // The sample is drawn exactly like the real cue, at the menu's scale
@@ -709,11 +715,12 @@
         }
         const hist = state.history.filter(h => h.path);
         const folders = (state.folders || []).slice(0, 6);
+        folderItems.clear();   // folders may have changed since the last time the screen was drawn
         box.innerHTML = '';
         splash.classList.toggle('has-history', hist.length > 0 || folders.length > 0);
         box.classList.toggle('two', folders.length > 0 && hist.length > 0);
-        // Up to 5 recent shows, one per folder, switchable with the arrows/dots under the card
-        const seen = new Set(), recent = hist.filter(h => { const d = dirOf(h.path); return !seen.has(d) && seen.add(d); }).slice(0, 5);
+        // The 5 most recently played videos, switchable with the arrows or their names under the card
+        const recent = hist.slice(0, 5);
         if (recent.length) box.appendChild(resumeDeck(recent, folders));
         const shelf = (title) => {
             const sec = document.createElement('section');
@@ -725,38 +732,43 @@
             const row = shelf('Klasörler');
             folders.forEach(f => row.appendChild(folderCard(f)));
         }
-        const loose = hist.filter(h => !recent.some(r => dirOf(r.path) === dirOf(h.path)) && !folders.some(f => f.dir === dirOf(h.path))).slice(0, 3);
-        if (loose.length) {
-            const row = shelf('Son videolar');
-            loose.forEach(h => {
-                const b = document.createElement('button');
-                b.className = 'history-item';
-                b.innerHTML = `<span class="name">${escapeHtml(h.title)}</span><small>${h.done ? 'İzlendi' : fmt(h.t) + ' / ' + fmt(h.dur)}</small>`;
-                b.onclick = (e) => { e.stopPropagation(); api.openPath(h.path); };
-                row.appendChild(b);
-            });
-        }
+        // No "Son videolar" shelf: the recent videos are already the continue card's dots
     }
     const dirName = (dir) => dir.split(/[\\/]/).pop();
+    // A folder as people name it: the series title, not the release name ("Rascal.Does.Not...1080p.BD")
+    const showName = (dir) => MediaName.parse(dirName(dir)).title || dirName(dir);
     let resumeIdx = 0;
     function resumeDeck(recent, folders) {
         const deck = document.createElement('section');
         deck.className = 'resume-deck';
         deck.setAttribute('aria-roledescription', 'carousel');
         deck.setAttribute('aria-label', 'Son izlenenler');
+        // The card slot is announced when the arrows or names switch the show
+        const slot = document.createElement('div');
+        slot.className = 'resume-slot';
+        slot.setAttribute('aria-live', 'polite');
+        deck.appendChild(slot);
+        const folderOf = (h) => folders.find(f => f.dir === dirOf(h.path));
         const show = (i) => {
             resumeIdx = (i + recent.length) % recent.length;
             const h = recent[resumeIdx];
-            const card = resumeCard(h, folders.find(f => f.dir === dirOf(h.path)));
-            const old = deck.querySelector('.resume-card');
-            old ? old.replaceWith(card) : deck.prepend(card);
+            // Only the newest video of a show offers its next episode; an older one is shown as itself
+            const newest = recent.findIndex(r => dirOf(r.path) === dirOf(h.path)) === resumeIdx;
+            slot.replaceChildren(resumeCard(h, folderOf(h), undefined, !newest));
             deck.querySelectorAll('.resume-dot').forEach((d, j) => d.setAttribute('aria-current', j === resumeIdx));
         };
         if (recent.length > 1) {
+            // One dot per video; its name is the dot's label
+            // "B11 · Rascal…": the episode first, so two episodes of one show stay apart
+            const label = (h) => {
+                const m = MediaName.parse(h.path.split(/[\\/]/).pop()), f = folderOf(h);
+                const name = f ? showName(f.dir) : m.title || h.title;
+                return m.episode ? `B${String(m.episode).padStart(2, '0')} · ${name}` : name;
+            };
             const nav = document.createElement('div');
             nav.className = 'resume-nav';
             nav.innerHTML = '<button class="resume-arrow" data-d="-1" aria-label="Önceki"><i class="ph-bold ph-caret-left"></i></button>'
-                + recent.map((h, j) => `<button class="resume-dot" data-i="${j}" aria-label="${escapeHtml(h.title)}"></button>`).join('')
+                + recent.map((h, j) => `<button class="resume-dot" data-i="${j}" aria-label="${escapeHtml(label(h))}"></button>`).join('')
                 + '<button class="resume-arrow" data-d="1" aria-label="Sonraki"><i class="ph-bold ph-caret-right"></i></button>';
             nav.onclick = (e) => {
                 e.stopPropagation();
@@ -775,25 +787,34 @@
         return deck;
     }
     // The last video watched: its episode code large, time left, and one amber way forward
-    function resumeCard(h, folder) {
+    // The folder's episodes, listed once per start screen (the carousel re-renders cards)
+    const folderItems = new Map();
+    const listOnce = (f) => folderItems.get(f.dir) || folderItems.set(f.dir, api.listFolder(f.sample).catch(() => null)).get(f.dir);
+    function resumeCard(h, folder, items, older) {
         const m = MediaName.parse(h.path.split(/[\\/]/).pop());
-        const next = h.done && folder;   // finished: the folder goes on with the next episode
+        // Finished the last file of the folder: the season is over, there is no next episode to offer
+        const seasonEnd = !!(h.done && items && items.length && items[items.length - 1] === (h.key || h.path));
+        const next = h.done && folder && !seasonEnd && !older;   // finished: the folder goes on with the next episode
         const ep = m.episode ? m.episode + (next ? 1 : 0) : 0;
         const left = Math.max(1, Math.round((h.dur - h.t) / 60));
         const card = document.createElement('div');
         card.className = 'resume-card';
         card.innerHTML = (ep ? `<div class="resume-code"><b>B${String(ep).padStart(2, '0')}</b><span>${m.season || 1}. sezon</span></div>` : '<div class="resume-code"><b><i class="ph-bold ph-film-slate"></i></b></div>')
-            + `<div class="resume-info"><h3>${escapeHtml(folder ? dirName(folder.dir) : m.title)}</h3>`
-            + `<p>${next ? 'Sıradaki bölüm seni bekliyor' : h.done ? 'İzledin' : `${fmt(h.t)} izlendi · ${left} dakika kaldı`}</p>`
-            + `<div class="splash-actions"><button class="btn btn-go" data-a="go"><i class="ph-fill ph-play"></i> ${next ? 'Sıradakini oynat' : h.done ? 'Yeniden izle' : 'Devam et'}</button>`
+            + `<div class="resume-info"><h2>${escapeHtml(folder ? showName(folder.dir) : m.title)}</h2>`
+            + `<p>${seasonEnd ? 'Sezon tamamlandı, hepsini izledin' : next ? 'Sıradaki bölüm seni bekliyor' : h.done ? 'İzledin' : `${fmt(h.t)} izlendi · ${left} dakika kaldı`}</p>`
+            + `<div class="splash-actions">`
+            + (seasonEnd ? '<button class="btn btn-secondary" data-a="go"><i class="ph-bold ph-arrow-counter-clockwise"></i> Son bölümü yeniden izle</button>'
+                : `<button class="btn btn-go" data-a="go"><i class="ph-fill ph-play"></i> ${next ? 'Sıradakini oynat' : h.done ? 'Yeniden izle' : 'Devam et'}</button>`)
             + (!h.done ? '<button class="btn btn-secondary" data-a="restart">Baştan başlat</button>' : '') + '</div></div>'
             + (!h.done ? `<div class="resume-bar"><i style="width:${(100 * h.t / h.dur).toFixed(1)}%"></i></div>` : '');
+        // A folder's card is drawn again once its episode list is known: was that the season's last episode?
+        if (h.done && folder && !items && !older) listOnce(folder).then(list => { if (list && list.length && card.isConnected) card.replaceWith(resumeCard(h, folder, list)); });
         card.onclick = (e) => {
             const a = e.target.closest('[data-a]');
             e.stopPropagation();
             if (!a) return;
             if (a.dataset.a === 'restart') { delete state.positions[h.key]; persistState(); }
-            if (a.dataset.a === 'go' && next) openFolder(folder);
+            if (a.dataset.a === 'go' && next && !seasonEnd) openFolder(folder);
             else api.openPath(h.path);
         };
         return card;
@@ -806,21 +827,25 @@
         const inDir = state.history.filter(h => h.path && dirOf(h.path) === f.dir);
         const last = f.last || inDir.find(h => h.done || h.t >= 60) || inDir[0];
         const where = !last ? 'Henüz başlanmadı' : last.done ? `${escapeHtml(last.title)} izlendi` : `${escapeHtml(last.title)} · ${fmt(last.t)}`;
-        b.innerHTML = `<span class="name">${escapeHtml(f.dir.split(/[\\/]/).pop())}</span><small>${where}</small>`;
+        b.innerHTML = `<span class="name">${escapeHtml(showName(f.dir))}</span><small>${where}</small>`;
         b.onclick = (e) => { e.stopPropagation(); openFolder(f); };
-        api.listFolder(f.sample).then(items => {
+        listOnce(f).then(items => {
             if (!items || items.length < 2) return;
             const n = items.length, w = watchedCount(items);
-            const ticks = n > 60
-                ? `<div class="ticks bar"><i style="width:${(100 * w / n).toFixed(1)}%"></i></div>`
-                : `<div class="ticks">${items.map((_, i) => `<i class="${i < w ? 'w' : i === w ? 'c' : ''}"></i>`).join('')}</div>`;
             // Only the number that changed moves
             const roll = f.shownCount !== undefined && f.shownCount !== w ? ' class="roll"' : '';
-            b.insertAdjacentHTML('beforeend', ticks + (w >= n ? '<span class="season-done">Sezon tamamlandı</span>'
+            b.insertAdjacentHTML('beforeend', ticksHtml(items) + (w >= n ? '<span class="season-done">Sezon tamamlandı</span>'
                 : `<span class="count"><b${roll}>${w}</b>/${n} izlendi</span>`));
             if (f.shownCount !== w) { f.shownCount = w; persistState(); }
-        }).catch(() => {});
+        });
         return b;
+    }
+    // One tick per episode: watched in velvet, the next one in amber (a plain bar past 60)
+    function ticksHtml(items) {
+        const n = items.length, w = watchedCount(items);
+        return n > 60
+            ? `<div class="ticks bar" aria-hidden="true"><i style="width:${(100 * w / n).toFixed(1)}%"></i></div>`
+            : `<div class="ticks" aria-hidden="true">${items.map((_, i) => `<i class="${i < w ? 'w' : i === w ? 'c' : ''}"></i>`).join('')}</div>`;
     }
     stateReady.then(renderHistory);
 

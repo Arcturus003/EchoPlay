@@ -28,6 +28,26 @@ const streamToken = crypto.randomBytes(16).toString('hex');
 const SUPPORTED_AUDIO_CODECS = new Set(['aac', 'mp3', 'opus', 'vorbis', 'flac']);
 const SUPPORTED_VIDEO_CODECS = new Set(['h264', 'avc1', 'vp8', 'vp9', 'av1']);
 
+// Where the picture really stops, on the player's timeline. An MKV's duration can run seconds past it
+// (25:11 for a picture ending at 24:58, one audio track padded to the end): the player then shows a frozen
+// frame until the end. 0 when unknown or no video. Only the last minute is read.
+function videoEnd(filePath, base, duration, videoStream) {
+    return new Promise((resolve) => {
+        if (!(duration > 0) || !videoStream) return resolve(0);
+        execFile(getBinaryPath('ffprobe'), ['-v', 'error', '-read_intervals', `${Math.max(0, base + duration - 60)}%`,
+            '-select_streams', String(videoStream.index), '-show_entries', 'packet=pts_time,duration_time', '-of', 'csv=p=0', filePath],
+            { timeout: 10000, maxBuffer: 16 * 1024 * 1024 }, (err, stdout) => {
+                if (err) return resolve(0);
+                let end = 0;
+                for (const line of (stdout || '').split(/\r?\n/)) {
+                    const [pts, dur] = line.split(',').map(Number);
+                    if (isFinite(pts)) end = Math.max(end, pts + (isFinite(dur) ? dur : 0));
+                }
+                resolve(end > 0 ? end - base : 0);
+            });
+    });
+}
+
 function probeMedia(filePath) {
     return new Promise((resolve) => {
         if (!filePath) return resolve(null);
@@ -103,8 +123,10 @@ function probeMedia(filePath) {
                     title: c.tags?.title || ''
                 })).filter(c => isFinite(c.start)).sort((a, b) => a.start - b.start);
 
-                resolve({
-                    duration: parseFloat(data.format?.duration) || 0,
+                const duration = parseFloat(data.format?.duration) || 0;
+                videoEnd(filePath, base, duration, streams.find(s => s.codec_type === 'video' && !s.disposition?.attached_pic)).then(end => resolve({
+                    duration,
+                    videoEnd: end,
                     videoCodec,
                     fps,
                     needsVideoTranscode,
@@ -113,7 +135,7 @@ function probeMedia(filePath) {
                     audioTracks,
                     subtitleTracks,
                     chapters
-                });
+                }));
             } catch (parseErr) {
                 console.error('[StreamServer] probe json parse hatası:', parseErr);
                 resolve(null);

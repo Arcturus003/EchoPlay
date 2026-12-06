@@ -17,6 +17,8 @@
     .filter(x => x.src && area(x.v) >= 200 * 100)
     .sort((a, b) => area(b.v) - area(a.v) || a.v.paused - b.v.paused);
   if (videos.length) {
+    // DRM (Prime Video, Netflix...): neither the player nor the page in an iframe can show it
+    if (videos[0].v.mediaKeys) return { type: 'error', url: 'DRM' };
     const src = videos[0].src;
     // A blob: stream (MSE) can't be opened elsewhere: show the page's own player instead
     // referer: this frame's origin, which the video host may check (an embedded player, not the page)
