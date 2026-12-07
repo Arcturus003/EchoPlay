@@ -205,4 +205,29 @@ function saveState(file, state) {
     fs.renameSync(tmp, file);   // atomic replace: a crash mid-write never leaves a half file
 }
 
-module.exports = { VIDEO_EXT, pruneCache, loadState, saveState, adjacentEpisode, listVideos, screenshot, thumbnails, skipTimes, aniSkip, introByFingerprint, longestCommon, extractAss, FP_ITEM };
+// Parse echoplay://open?url=...&type=...&title=...&referer=...&ytSub=...&ytSubLabel=...
+function parseProtocolUrl(raw) {
+    if (typeof raw !== 'string' || !/^echoplay:\/\//i.test(raw)) return null;
+    try {
+        const u = new URL(raw);
+        const mediaUrl = u.searchParams.get('url') || '';
+        const parsed = new URL(mediaUrl);
+        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+        const safeHttp = (v) => {
+            if (!v) return '';
+            try { const x = new URL(v); return (x.protocol === 'http:' || x.protocol === 'https:') ? x.href : ''; } catch { return ''; }
+        };
+        const refererHref = safeHttp(u.searchParams.get('referer'));
+        return {
+            url: parsed.href,
+            host: parsed.hostname.toLowerCase(),
+            type: u.searchParams.get('type') || 'video',
+            title: u.searchParams.get('title') || '',
+            referer: refererHref ? new URL(refererHref).origin : '',
+            ytSub: safeHttp(u.searchParams.get('ytSub')),
+            ytSubLabel: u.searchParams.get('ytSubLabel') || 'Türkçe'
+        };
+    } catch { return null; }
+}
+
+module.exports = { parseProtocolUrl, VIDEO_EXT, pruneCache, loadState, saveState, adjacentEpisode, listVideos, screenshot, thumbnails, skipTimes, aniSkip, introByFingerprint, longestCommon, extractAss, FP_ITEM };

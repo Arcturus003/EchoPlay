@@ -107,3 +107,12 @@ test('downloads only from the subtitle sources the app itself returned', async (
         await assert.rejects(s.downloadCandidate(url, ''), /Bilinmeyen altyazı adresi/, url);
     }
 });
+
+test('ffmpeg input: local path as is; a browser stream with its Referer, HLS with any file extension', () => {
+    const s = require('../../subtitle-sources');
+    assert.deepStrictEqual(s.inputArgs('C:\v\a.mkv'), ['-i', 'C:\v\a.mkv']);
+    assert.deepStrictEqual(s.inputArgs({ url: 'https://cdn.example/master.txt', referer: 'https://player.example', hls: true }),
+        ['-headers', 'Referer: https://player.example/\r\nOrigin: https://player.example\r\n',
+         '-f', 'hls', '-extension_picky', '0', '-allowed_extensions', 'ALL', '-allowed_segment_extensions', 'ALL', '-i', 'https://cdn.example/master.txt']);
+    assert.deepStrictEqual(s.inputArgs({ url: 'https://cdn.example/a.mp4', referer: '' }), ['-i', 'https://cdn.example/a.mp4']);
+});

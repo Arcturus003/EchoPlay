@@ -46,3 +46,14 @@ test('cache pruning keeps the newest entries', () => {
     assert.strictEqual(mt.pruneCache(path.join(dir, 'missing'), 2), 0);
     fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test('echoplay:// links: only http(s) media, referer cut to its origin, unsafe extras dropped', () => {
+    const link = (p) => 'echoplay://open?' + new URLSearchParams(p);
+    const ok = mt.parseProtocolUrl(link({ url: 'https://cdn.example/a.m3u8', type: 'hls', title: 'Bölüm 1', referer: 'https://site.example/watch/1?x=2', ytSub: 'https://www.youtube.com/api/timedtext?v=1' }));
+    assert.deepStrictEqual(ok, { url: 'https://cdn.example/a.m3u8', host: 'cdn.example', type: 'hls', title: 'Bölüm 1', referer: 'https://site.example', ytSub: 'https://www.youtube.com/api/timedtext?v=1', ytSubLabel: 'Türkçe' });
+    for (const url of ['file:///C:/Windows/win.ini', 'javascript:alert(1)', 'not a url', '']) assert.strictEqual(mt.parseProtocolUrl(link({ url })), null, url);
+    assert.strictEqual(mt.parseProtocolUrl('https://cdn.example/a.mp4'), null);
+    const bad = mt.parseProtocolUrl(link({ url: 'https://cdn.example/a.mp4', referer: 'javascript:alert(1)', ytSub: 'file:///C:/x.json' }));
+    assert.strictEqual(bad.referer, '');
+    assert.strictEqual(bad.ytSub, '');
+});

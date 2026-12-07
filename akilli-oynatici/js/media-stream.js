@@ -32,6 +32,7 @@
         const isM3u8 = callbacks.isHls || url.toLowerCase().includes('.m3u8');
         const onFeedback = callbacks.onFeedback || function() {};
         const onManifestParsed = callbacks.onManifestParsed || function() {};
+        const onAudioTracks = callbacks.onAudioTracks || function() {};
 
         stopTransmux();
         if (window.hlsInstance) {
@@ -45,13 +46,13 @@
                     const filePath = localFilePath || decodeURIComponent(url.replace(/^file:\/\/\/?/, ''));
                     window.electronAPI.readLocalM3u8(filePath).then(dataUri => {
                         if (dataUri) {
-                            setupHls(videoElement, dataUri, onManifestParsed, onFeedback);
+                            setupHls(videoElement, dataUri, onManifestParsed, onFeedback, onAudioTracks);
                         } else {
-                            setupHls(videoElement, url, onManifestParsed, onFeedback);
+                            setupHls(videoElement, url, onManifestParsed, onFeedback, onAudioTracks);
                         }
-                    }).catch(() => setupHls(videoElement, url, onManifestParsed, onFeedback));
+                    }).catch(() => setupHls(videoElement, url, onManifestParsed, onFeedback, onAudioTracks));
                 } else {
-                    setupHls(videoElement, url, onManifestParsed, onFeedback);
+                    setupHls(videoElement, url, onManifestParsed, onFeedback, onAudioTracks);
                 }
             } else if (videoElement.canPlayType('application/vnd.apple.mpegurl')) {
                 videoElement.src = url;
@@ -76,7 +77,7 @@
         }
     }
 
-    function setupHls(videoElement, sourceUrl, onManifestParsed, onFeedback) {
+    function setupHls(videoElement, sourceUrl, onManifestParsed, onFeedback, onAudioTracks) {
         const hls = new Hls();
         window.hlsInstance = hls;
         hls.loadSource(sourceUrl);
@@ -87,6 +88,8 @@
             if (data.levels.length > 1) hls.currentLevel = best;
             onManifestParsed(data.levels, hls);
         });
+        // Alternate audio renditions of the master (#EXT-X-MEDIA: dub / original), in playlist order
+        hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, function(event, data) { if (onAudioTracks) onAudioTracks(data.audioTracks, hls); });
         attachHlsErrorRecovery(hls, onFeedback);
     }
 

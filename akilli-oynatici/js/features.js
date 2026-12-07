@@ -1234,6 +1234,7 @@
         settings[kind === 'audio' ? 'audioTrack' : 'subtitleTrack'] = { language: t.language || 'und', title: t.title || '' };
         saveSettings();
     };
+    window.preferredAudioTrack = (tracks) => MediaName.pickTrack(tracks, settings.audioTrack);
 
     // On open: an embedded Turkish track if the file has one, else the online search. Nothing if the
     // user already loaded a subtitle or opened another file meanwhile.

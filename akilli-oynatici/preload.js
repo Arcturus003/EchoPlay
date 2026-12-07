@@ -49,7 +49,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   saveState: (state, sync) => sync ? ipcRenderer.sendSync('state-save', state) : ipcRenderer.send('state-save', state),
   extractEmbeddedSubtitle: (filePath, subtitleIndex) => ipcRenderer.invoke('extract-embedded-subtitle', filePath, subtitleIndex),
   findSubtitles: (filePath, meta, force) => ipcRenderer.invoke('find-subtitles', filePath, meta, force),
-  downloadSubtitleCandidate: (url, filePath) => ipcRenderer.invoke('download-subtitle-candidate', url, filePath),
-  scoreSubtitle: (filePath, vtt) => ipcRenderer.invoke('score-subtitle', filePath, vtt)
+  downloadSubtitleCandidate: (url, filePath, audio) => ipcRenderer.invoke('download-subtitle-candidate', url, filePath, audio),
+  scoreSubtitle: (filePath, vtt, audio) => ipcRenderer.invoke('score-subtitle', filePath, vtt, audio)
 });
 

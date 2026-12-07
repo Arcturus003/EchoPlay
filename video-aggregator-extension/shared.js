@@ -2,12 +2,17 @@
 
 // Chooses which stream seen on a tab to open.
 // list: [{ url, type: 'hls' | 'mp4', size }] in the order they were seen. Always the best quality on offer.
+// A master playlist lists every quality; a media playlist only one
+const isMasterName = (url) => /master|playlist|index/i.test(new URL(url).pathname);
+// The audio rendition of a master with separate audio (sublist_aud1.txt, audio_eng.m3u8): no picture
+const isAudioOnly = (url) => /(?:^|[^a-z])aud(?:io)?(?:[^a-z]|$)/i.test(new URL(url).pathname.split('/').pop());
+
 function pickStream(list) {
   const newest = [...list].reverse();
-  const hls = newest.filter(i => i.type === 'hls');
-  // A master playlist lists every quality; a media playlist only one
-  const master = hls.find(i => /master|playlist|index/i.test(new URL(i.url).pathname));
+  const all = newest.filter(i => i.type === 'hls');
+  const master = all.find(i => isMasterName(i.url));
   if (master) return master;
+  const hls = all.some(i => !isAudioOnly(i.url)) ? all.filter(i => !isAudioOnly(i.url)) : all;
   // Only media playlists: the tallest resolution named in the URL (1080p, 720.m3u8), else the newest
   const res = (i) => Math.max(0, ...(new URL(i.url).pathname.match(/(?<!d)(2160|1440|1080|720|576|480|360|240)(?!d)/g) || []).map(Number));
   if (hls.length) return hls.reduce((b, i) => res(i) > res(b) ? i : b);
@@ -56,6 +61,7 @@ async function youTubeStream(url) {
 async function findVideo(tab) {
   if (isYouTubeVideo(tab.url || '')) return youTubeStream(tab.url);
   const best = pickStream(await capturedStreams(tab.id));
+  if (best && best.type === 'hls' && !isMasterName(best.url)) return (await siblingMaster(best)) || best;
   if (best) return best;
   try {
     const results = await chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, files: ['content.js'] });
@@ -66,6 +72,24 @@ async function findVideo(tab) {
   } catch (e) {
     return { error: 'Bu sayfaya erişilemiyor (tarayıcı sayfası veya kısıtlı site).' };
   }
+}
+
+// Only media playlists were seen (the master came from the browser cache, which webRequest doesn't report).
+// A media playlist plays one quality, and with separate audio no sound or no picture: try the master that
+// usually sits next to it under a common name, same extension and query (the CDN token).
+async function siblingMaster(media) {
+  const u = new URL(media.url);
+  const ext = (u.pathname.match(/\.[a-z0-9]+$/i) || [''])[0];
+  for (const name of ['master', 'playlist', 'index']) {
+    const m = new URL(u);
+    m.pathname = u.pathname.replace(/[^/]+$/, name + ext);
+    try {
+      const r = await fetch(m.href, { signal: AbortSignal.timeout(4000) });
+      const text = r.ok ? await r.text() : '';
+      if (text.startsWith('#EXTM3U') && text.includes('#EXT-X-STREAM-INF')) return { ...media, url: m.href };
+    } catch (e) {}
+  }
+  return null;
 }
 
 function openPlayer(tab, url, type, sub) {
@@ -91,10 +115,17 @@ function buildDesktopUrl(tab, url, type, sub, referer) {
   return 'echoplay://open?' + params.toString();
 }
 
-// An external protocol doesn't navigate the tab: the page stays and Chrome asks "EchoPlay açılsın mı?" over it.
-// No helper tab to close, so nothing can cut that question short.
-function openInDesktop(tab, url, type, sub, referer) {
-  return chrome.tabs.update(tab.id, { url: buildDesktopUrl(tab, url, type, sub, referer) });
+// The native helper starts EchoPlay with the link: Chrome blocks an external protocol set on a tab by an extension
+// unless the user clicked in that tab, and then nothing happens at all. Only without the helper, try the tab:
+// the page stays and Chrome may ask "EchoPlay açılsın mı?" over it. Returns { error } when the helper refused.
+async function openInDesktop(tab, url, type, sub, referer) {
+  const link = buildDesktopUrl(tab, url, type, sub, referer);
+  let r;
+  try { r = await chrome.runtime.sendNativeMessage('com.echoplay.youtube', { action: 'openDesktop', link }); } catch (e) {}
+  if (r && r.ok) return {};
+  if (r && r.error) return { error: r.error };
+  await chrome.tabs.update(tab.id, { url: link });
+  return {};
 }
 
-if (typeof module !== 'undefined') module.exports = { pickStream, rootDomain, isYouTubeVideo, buildDesktopUrl };
+if (typeof module !== 'undefined') module.exports = { pickStream, rootDomain, isYouTubeVideo, buildDesktopUrl, isAudioOnly };

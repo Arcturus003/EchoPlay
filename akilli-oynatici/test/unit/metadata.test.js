@@ -113,3 +113,9 @@ test('aniSkip: AniList id, then AniSkip times as skip segments; nothing on a mis
     assert.deepStrictEqual(await aniSkip(async () => { throw new Error('offline'); }, 'Frieren', 5, 1470), []);
     assert.deepStrictEqual(await aniSkip(reply(52991, found), 'Frieren', 0, 1470), []);   // no episode number
 });
+
+test('a browser tab title gives the name before the site parts', () => {
+    assert.strictEqual(parse('Limit Yok izle | Hdfilmcehennemi | Film izle | HD Film izle', {}, '').title, 'Limit Yok');
+    const ep = parse('Dr. Stone 2. Sezon 7. Bölüm izle | AnimeSite', {}, '');
+    assert.deepStrictEqual([ep.title, ep.season, ep.episode], ['Dr Stone', 2, 7]);
+});

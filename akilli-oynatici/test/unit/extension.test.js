@@ -78,6 +78,32 @@ function ask(message, env) {
     });
 }
 
+test('without a master playlist the extension never picks the audio rendition (no picture)', () => {
+    const { isAudioOnly } = require('../../../video-aggregator-extension/shared.js');
+    const b = 'https://srv12.cdn.example/hls/film.mp4/txt/';
+    const L = (names) => names.map(n => ({ url: b + n, type: 'hls' }));
+    assert.strictEqual(pickStream(L(['sublist_2.txt', 'sublist_aud1.txt'])).url, b + 'sublist_2.txt');
+    assert.strictEqual(pickStream(L(['sublist_aud1.txt'])).url, b + 'sublist_aud1.txt');   // nothing else seen
+    assert.strictEqual(pickStream(L(['sublist_aud1.txt', 'sublist_2.txt', 'master.txt'])).url, b + 'master.txt');
+    for (const n of ['sublist_aud1.txt', 'audio_eng.m3u8', 'aud-2.m3u8']) assert.ok(isAudioOnly(b + n), n);
+    for (const n of ['sublist_2.txt', '720p.m3u8', 'laudable.m3u8']) assert.ok(!isAudioOnly(b + n), n);
+});
+
+test('desktop hand-off: the helper opens only echoplay://open links', async () => {
+    for (const link of ['https://evil.example/', 'file:///C:/Windows/notepad.exe', 'echoplay://open?url=x" & calc', 42])
+        assert.match((await ask({ action: 'openDesktop', link })).error, /Geçersiz EchoPlay/, String(link));
+});
+
+test('desktop hand-off: the registered echoplay command gets the link in place of %1', () => {
+    const { protocolCommand } = require(HOST);
+    const link = 'echoplay://open?url=https%3A%2F%2Fcdn.example%2Fa.m3u8&type=hls';
+    const dev = '\r\nHKEY_CURRENT_USER\\Software\\Classes\\echoplay\\shell\\open\\command\r\n    (Default)    REG_SZ    "C:\\p\\electron.exe" "C:\\Dev Folder\\app" "%1"\r\n';
+    assert.deepStrictEqual(protocolCommand(dev, link), { exe: 'C:\\p\\electron.exe', args: ['C:\\Dev Folder\\app', link] });
+    const installed = '    (Varsayılan)    REG_SZ    "C:\\Users\\u\\AppData\\Local\\Programs\\echoplay\\EchoPlay.exe" "%1"';
+    assert.deepStrictEqual(protocolCommand(installed, link), { exe: 'C:\\Users\\u\\AppData\\Local\\Programs\\echoplay\\EchoPlay.exe', args: [link] });
+    assert.strictEqual(protocolCommand('ERROR: not found', link), null);
+});
+
 test('YouTube helper answers over native messaging and runs yt-dlp only for YouTube', async () => {
     assert.match((await ask({ url: 'https://evil.example/watch?v=abc' })).error, /YouTube/);
     assert.match((await ask({ url: 'https://www.youtube.com/watch?v=abc' }, { ECHOPLAY_YTDLP: path.join(__dirname, 'no-such-ytdlp') })).error, /yt-dlp bulunamad/);

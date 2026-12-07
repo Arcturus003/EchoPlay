@@ -24,8 +24,9 @@
             pathname = decodeURIComponent(parsedUrl.pathname);
             filename = pathname.split(/[\\/]/).pop();
         } catch (e) {
-            pathname = src;
-            filename = src.split(/[\\/]/).pop();
+            // A browser tab title: "Limit Yok izle | Site | Film izle | HD Film izle" names the video first
+            pathname = String(src).split(/\s+\|\s+/)[0];
+            filename = pathname.split(/[\\/]/).pop();
         }
 
         // Kalıp 1: OpenAni / Zyapbot CDN (/animes/<slug>/<season>/<episode>-...)
