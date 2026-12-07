@@ -108,8 +108,21 @@
         MediaStreamAdapter.load(video, videoSrc, '', {
             isHls,
             onFeedback: (html) => showFeedback(html, window.innerWidth / 2),
-            onManifestParsed: (levels) => onHlsManifest(null, { levels })
+            onManifestParsed: (levels) => onHlsManifest(null, { levels }),
+            onAudioTracks: onHlsAudioTracks
         });
+    }
+
+    // A master with separate audio (dub / original): offer the choice, and start on the language picked before
+    function onHlsAudioTracks(tracks, hls) {
+        if (window.hlsInstance !== hls) return;
+        const audio = tracks.map((t, i) => ({ title: t.name || '', language: t.lang || '', isSupported: true, audioIndex: i, hls: true }));
+        updateTrackMenus({ audioTracks: audio, subtitleTracks: [] }, currentLocalVideoPath);
+        // hls.js starts on the playlist's DEFAULT rendition (often the dub)
+        activeAudioTrackIndex = Math.max(0, hls.audioTrack);
+        document.querySelectorAll('#audioTracksList .menu-btn').forEach((b, i) => b.classList.toggle('active', i === activeAudioTrackIndex));
+        const pref = window.preferredAudioTrack && preferredAudioTrack(audio);
+        if (pref) switchAudioTrack(pref, audio.indexOf(pref));
     }
 
     // =========================================================================
@@ -124,7 +137,7 @@
     // Reopening a file: the search candidate picked for it last time (true if it loaded)...
     async function loadSavedCandidate(url) {
         const src = videoSrc;
-        const r = await window.electronAPI.downloadSubtitleCandidate(url, currentLocalVideoPath).catch(() => null);
+        const r = await window.electronAPI.downloadSubtitleCandidate(url, currentLocalVideoPath, syncAudio()).catch(() => null);
         if (!r || src !== videoSrc) return false;
         applySubtitle(r.vtt, 'Kayıtlı altyazı');
         currentSubtitleMode = 'auto';
@@ -303,12 +316,14 @@
                 showFeedback('<i class="ph-bold ph-spinner-gap"></i> Altyazı indiriliyor...', window.innerWidth / 2);
                 try {
                     const src = videoSrc;
-                    const r = await window.electronAPI.downloadSubtitleCandidate(c.url, currentLocalVideoPath || '');
+                    const r = await window.electronAPI.downloadSubtitleCandidate(c.url, syncSource(), syncAudio());
                     if (src !== videoSrc) return;
                     applySubtitle(r.vtt, `${c.source} (${c.lang.toUpperCase()})`);
                     currentSubUrl = c.url;
                     currentSubtitleMode = 'auto';
                     list.querySelectorAll('.menu-btn').forEach(b => b.classList.remove('active'));
+                    // "Kapalı" and the file's own tracks are not what is on screen any more
+                    document.querySelectorAll('#subtitleTracksList .menu-btn').forEach(b => b.classList.remove('active'));
                     btn.classList.add('active');
                     if (noFit(r.audio)) {
                         showFeedback('<i class="ph-bold ph-warning"></i> Bu altyazı bu bölümün sesine uymuyor (başka sezon ya da bölüm olabilir)', window.innerWidth / 2);
@@ -318,7 +333,7 @@
                     const fit = r.audio ? ` · Sese uyum %${Math.round((shift ? r.audio.score : r.audio.atZero) * 100)}` : '';
                     showFeedback(`<i class="ph-bold ph-subtitles"></i> ${escapeHtml(c.source)} (${parsedDialogues.length} diyalog)${fit}${shift ? ` · ${shift > 0 ? '+' : ''}${shift.toFixed(1)}s senkronlandı` : ''}`, window.innerWidth / 2);
                 } catch (err) {
-                    showFeedback(`<i class="ph-bold ph-warning"></i> Video indirilemedi. Bağlantını kontrol edip yeniden dene.`, window.innerWidth / 2);
+                    showFeedback(`<i class="ph-bold ph-warning"></i> Altyazı indirilemedi. Bağlantını kontrol edip yeniden dene.`, window.innerWidth / 2);
                 }
             };
             list.appendChild(btn);
@@ -416,6 +431,11 @@
     // Audio tracks and embedded subtitles
     // =========================================================================
     let currentLocalVideoPath = '';
+    // A stream from the browser extension: the main process lets ffmpeg read it for subtitle sync
+    let externalStream = '';
+    const syncSource = () => currentLocalVideoPath || (externalStream && videoSrc === externalStream ? externalStream : '');
+    // The audio track the user hears (a:N of the file or stream): sync analyses that one, not always the first
+    const syncAudio = () => { const t = (currentMediaTracks.audioTracks || [])[activeAudioTrackIndex]; return t ? t.audioIndex : 0; };
     let currentMediaTracks = { audioTracks: [], subtitleTracks: [] };
     let activeAudioTrackIndex = 0;
 
@@ -523,6 +543,8 @@
                     if (wasPaused) video.pause();
                 }, { once: true });
             }
+        } else if (track.hls && window.hlsInstance) {
+            window.hlsInstance.audioTrack = track.audioIndex;
         } else if (video.audioTracks) {
             // Web: the browser switches tracks itself where it supports it (tracks are only listed then)
             for (let i = 0; i < video.audioTracks.length; i++) video.audioTracks[i].enabled = i === track.audioIndex;
@@ -605,10 +627,21 @@
         
         try {
             // Desktop: whole-file audio correlation instead of the first-burst guess
-            if (window.electronAPI && typeof window.electronAPI.scoreSubtitle === 'function' && currentLocalVideoPath) {
-                const syncPath = currentLocalVideoPath;
-                const fit = await window.electronAPI.scoreSubtitle(syncPath, SubtitleEngine.generateVtt(parsedDialogues));
-                if (syncPath !== currentLocalVideoPath) return;
+            if (window.electronAPI && typeof window.electronAPI.scoreSubtitle === 'function' && syncSource()) {
+                const syncPath = syncSource();
+                if (!currentLocalVideoPath) showFeedback('<i class="ph-bold ph-waveform"></i> Akışın sesi analiz ediliyor (ilk 20 dk)...', window.innerWidth / 2);
+                const vtt = SubtitleEngine.generateVtt(parsedDialogues);
+                let fit = await window.electronAPI.scoreSubtitle(syncPath, vtt, syncAudio());
+                if (syncPath !== syncSource()) return;
+                // Every audio track follows the same picture. A weak answer on this one (measured: original English
+                // margin 0.003 where the Turkish dub gave 0.076 for the same subtitle): the other tracks may speak clearer
+                for (const t of currentMediaTracks.audioTracks || []) {
+                    if ((fit && fit.margin >= 0.05) || t.audioIndex === syncAudio()) continue;
+                    showFeedback(`<i class="ph-bold ph-waveform"></i> ${escapeHtml(t.title || 'Diğer ses')} parçasıyla deneniyor...`, window.innerWidth / 2);
+                    const f = await window.electronAPI.scoreSubtitle(syncPath, vtt, t.audioIndex);
+                    if (syncPath !== syncSource()) return;
+                    if (f && (!fit || f.margin > fit.margin)) fit = f;
+                }
                 // The file is analysed as stored; the user's audio delay moves what is heard by that much
                 if (fit) fit.offset += window.echoAudioDelay || 0;
                 // Thresholds measured on Tears of Steel / Sintel with their official subtitles:
@@ -1665,7 +1698,7 @@
             document.getElementById('bigPlayBtn').style.display = 'none';
             currentLocalVideoPath = '';
             resetFreezeWatch();
-            videoSrc = data.url;
+            videoSrc = externalStream = data.url;
             currentMeta = detectVideoMetadata(data.title || data.url);
             document.getElementById('videoTitle').textContent = currentMeta.displayTitle;
             updateTrackMenus(null, '');
@@ -1744,8 +1777,21 @@
         MediaStreamAdapter.load(video, url, localFilePath, {
             isHls,
             onFeedback: (html) => showFeedback(html, window.innerWidth / 2),
-            onManifestParsed: (levels) => onHlsManifest(null, { levels })
+            onManifestParsed: (levels) => onHlsManifest(null, { levels }),
+            onAudioTracks: onHlsAudioTracks
         });
+    }
+
+    // A master with separate audio (dub / original): offer the choice, and start on the language picked before
+    function onHlsAudioTracks(tracks, hls) {
+        if (window.hlsInstance !== hls) return;
+        const audio = tracks.map((t, i) => ({ title: t.name || '', language: t.lang || '', isSupported: true, audioIndex: i, hls: true }));
+        updateTrackMenus({ audioTracks: audio, subtitleTracks: [] }, currentLocalVideoPath);
+        // hls.js starts on the playlist's DEFAULT rendition (often the dub)
+        activeAudioTrackIndex = Math.max(0, hls.audioTrack);
+        document.querySelectorAll('#audioTracksList .menu-btn').forEach((b, i) => b.classList.toggle('active', i === activeAudioTrackIndex));
+        const pref = window.preferredAudioTrack && preferredAudioTrack(audio);
+        if (pref) switchAudioTrack(pref, audio.indexOf(pref));
     }
     
     // Kalite only picks between the renditions an HLS source offers; it can't add detail.

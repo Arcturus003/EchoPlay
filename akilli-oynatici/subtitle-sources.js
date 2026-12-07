@@ -146,10 +146,21 @@ function modelDir() {
 // music-heavy film (Sintel) aligned 30+ s off; with RNNoise it lands within 0.4 s.
 // Raw PCM starts at the first audio sample, but the player's clock starts at the container start.
 // When the audio track starts later (or earlier), the mask must be shifted by that lead.
-function audioLead(filePath) {
+// A local file path, or { url, referer, hls } for a stream from the browser extension: the host checks the
+// site's Referer, and such sites name HLS playlists and segments .txt/.jpg, which ffmpeg refuses by default
+function inputArgs(src) {
+    if (typeof src === 'string') return ['-i', src];
+    const a = [];
+    if (src.referer) a.push('-headers', `Referer: ${src.referer}/\r\nOrigin: ${src.referer}\r\n`);
+    // -f hls: ffmpeg won't detect a playlist named .txt by its content
+    if (src.hls) a.push('-f', 'hls', '-extension_picky', '0', '-allowed_extensions', 'ALL', '-allowed_segment_extensions', 'ALL');
+    return [...a, '-i', src.url];
+}
+
+function audioLead(filePath, audio = 0) {
     return new Promise((resolve) => {
-        execFile(getBinaryPath('ffprobe'), ['-v', 'error', '-select_streams', 'a:0', '-show_entries', 'stream=start_time:format=start_time',
-            '-of', 'json', filePath], { timeout: 15000 }, (err, stdout) => {
+        execFile(getBinaryPath('ffprobe'), ['-v', 'error', '-select_streams', `a:${audio}`, '-show_entries', 'stream=start_time:format=start_time',
+            '-of', 'json', ...inputArgs(filePath)], { timeout: 30000 }, (err, stdout) => {
             try {
                 const d = JSON.parse(stdout);
                 const a = parseFloat(d.streams[0].start_time), f = parseFloat(d.format.start_time);
@@ -160,14 +171,15 @@ function audioLead(filePath) {
 }
 
 const maskCache = new Map();
-function speechMask(filePath) {
+function speechMask(src, audio = 0) {
+    const filePath = (typeof src === 'string' ? src : src.url) + '|' + audio;   // cache key
     if (maskCache.has(filePath)) return maskCache.get(filePath);
     if (maskCache.size >= 50) maskCache.delete(maskCache.keys().next().value);
     const p = new Promise((resolve) => {
         const dir = modelDir();
         const filter = (dir ? 'aresample=48000,arnndn=m=sh.rnnn,' : '') + 'highpass=f=300,lowpass=f=3400';
-        const lead = audioLead(filePath);
-        const proc = spawn(getBinaryPath('ffmpeg'), ['-v', 'quiet', '-t', String(MASK_SECONDS), '-i', filePath, '-map', '0:a:0',
+        const lead = audioLead(src, audio);
+        const proc = spawn(getBinaryPath('ffmpeg'), ['-v', 'quiet', '-t', String(MASK_SECONDS), ...inputArgs(src), '-map', `0:a:${audio}`,
             '-af', filter, '-ac', '1', '-ar', '8000', '-f', 's16le', 'pipe:1'], dir ? { cwd: dir } : undefined);
         const chunks = [];
         proc.stdout.on('data', c => chunks.push(c));
@@ -242,8 +254,8 @@ function alignScore(mask, cues, maxShift = 1200) {
 // The shift found for a subtitle can be trusted: a clear lead, or both halves agreeing on it
 const sureFit = (a) => !!a && (a.margin >= 0.05 || a.agree === true);
 
-async function scoreSubtitle(filePath, vtt) {
-    const mask = filePath ? await speechMask(filePath) : null;
+async function scoreSubtitle(filePath, vtt, audio = 0) {
+    const mask = filePath ? await speechMask(filePath, audio) : null;
     if (!mask) return null;
     // ~7M comparisons per candidate: keep it off the main thread
     const align = (cues) => runPure(`const WIN = ${WIN};
@@ -327,11 +339,11 @@ async function findSubtitles({ filePath, meta, userDataDir, force = false }) {
     return result;
 }
 
-async function downloadCandidate(url, filePath) {
+async function downloadCandidate(url, filePath, audio = 0) {
     // Only fetch from the sources this module itself returned
     if (!/^https:\/\/([a-z0-9-]+\.)*(strem\.io|gestdown\.info)\//.test(url)) throw new Error('Bilinmeyen altyazı adresi');
     const vtt = toVtt(await getText(url));
-    return { vtt, audio: await scoreSubtitle(filePath, vtt) };
+    return { vtt, audio: await scoreSubtitle(filePath, vtt, audio) };
 }
 
-module.exports = { getJson, findSubtitles, searchGestdown, downloadCandidate, scoreSubtitle, openSubtitlesHash, rankCandidates, alignScore, cueTimes, toVtt, resolveImdb };
+module.exports = { getJson, findSubtitles, searchGestdown, downloadCandidate, scoreSubtitle, inputArgs, openSubtitlesHash, rankCandidates, alignScore, cueTimes, toVtt, resolveImdb };

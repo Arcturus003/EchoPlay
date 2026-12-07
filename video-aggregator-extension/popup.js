@@ -10,7 +10,7 @@ async function open(tab, url, type, sub) {
 // The protocol hand-off can't report back: say what happens next, and what it needs
 function sentToDesktop() {
   statusDiv.className = 'info';
-  statusDiv.textContent = "EchoPlay'e gönderildi. Chrome sorarsa \"EchoPlay'i aç\" de. Açılmazsa masaüstü uygulamasının kurulu olması gerekir.";
+  statusDiv.textContent = "EchoPlay'e gönderildi. Açılmazsa masaüstü uygulaması ve yardımcı program (native-host) kurulu olmalı.";
   statusDiv.hidden = false;
 }
 const showError = (text) => { statusDiv.className = ''; statusDiv.textContent = text; statusDiv.hidden = false; };
@@ -51,7 +51,8 @@ const sizeLabel = (b) => (b >= 1e9 ? (b / 1e9).toFixed(1) + ' GB' : b >= 1e6 ? M
     b.className = 'stream' + (best && s.url === best.url ? ' best' : '');
     b.title = s.url;
     b.innerHTML = '<span class="tag"></span><span class="name"></span><span class="meta"></span>';
-    b.querySelector('.tag').textContent = s.type.toUpperCase();
+    // An audio rendition plays with no picture: say so, or it looks like the film
+    b.querySelector('.tag').textContent = s.type === 'hls' && isAudioOnly(s.url) ? 'SES' : s.type.toUpperCase();
     const rawName = u.pathname.split('/').filter(Boolean).pop() || u.hostname;
     let safeName = rawName;
     try { safeName = decodeURIComponent(rawName); } catch {}
@@ -63,7 +64,7 @@ const sizeLabel = (b) => (b >= 1e9 ? (b / 1e9).toFixed(1) + ' GB' : b >= 1e6 ? M
     d.title = 'Masaüstü EchoPlay uygulamasında aç';
     d.setAttribute('aria-label', d.title);
     d.innerHTML = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>';
-    d.addEventListener('click', async () => { await openInDesktop(tab, s.url, s.type, null, s.referer); sentToDesktop(); });
+    d.addEventListener('click', async () => { const r = await openInDesktop(tab, s.url, s.type, null, s.referer); if (r.error) showError(r.error); else sentToDesktop(); });
     row.append(b, d);
     list.appendChild(row);
   }

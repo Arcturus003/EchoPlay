@@ -26,7 +26,8 @@ const encryptedCache = new Map();
 function isEncrypted(url) {
   if (!encryptedCache.has(url)) {
     encryptedCache.set(url, (async () => {
-      const r = await fetch(url, { headers: { Range: 'bytes=0-65535' } });
+      // Time limit: this runs inside TabManager.queue, so a host that never answers would stall every tab
+      const r = await fetch(url, { headers: { Range: 'bytes=0-65535' }, signal: AbortSignal.timeout(5000) });
       if (!r.ok || !r.body) return false;
       // A host that ignores Range sends the whole film: read the first 64 KB only
       const reader = r.body.getReader();
@@ -183,7 +184,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       if (r.error) return sendResponse({ error: r.error });
       if (msg.target === 'desktop') {
         if (r.type === 'iframe') return sendResponse({ error: 'Bu sayfa yalnızca tarayıcı içi gömülü oynatıcı (iframe) destekliyor.' });
-        await openInDesktop(tab, r.url, r.type, r.sub, r.referer);
+        const d = await openInDesktop(tab, r.url, r.type, r.sub, r.referer);
+        if (d.error) return sendResponse({ error: d.error });
       } else {
         await openPlayer(tab, r.url, r.type, r.sub);
       }

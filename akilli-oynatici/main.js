@@ -23,32 +23,14 @@ app.commandLine.appendSwitch('disable-background-media-suspend');
 if (process.platform === 'win32' && app.isPackaged) {
   app.setAppUserModelId('com.vega.echoplay');
   app.setAsDefaultProtocolClient('echoplay');
+} else if (process.platform === 'win32' && !process.argv.some(a => a.startsWith('--user-data-dir'))) {
+  // Run from the project folder (the shortcut starts electron.exe on it): register echoplay:// for that, or the
+  // extension's "open in desktop" goes nowhere. Test runs pass their own profile and must not take the link over.
+  app.setAsDefaultProtocolClient('echoplay', process.execPath, [app.getAppPath()]);
 }
 
-// Parse echoplay://open?url=...&type=...&title=...&referer=...&ytSub=...&ytSubLabel=...
-function parseProtocolUrl(raw) {
-  if (typeof raw !== 'string' || !/^echoplay:\/\//i.test(raw)) return null;
-  try {
-    const u = new URL(raw);
-    const mediaUrl = u.searchParams.get('url') || '';
-    const parsed = new URL(mediaUrl);
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
-    const safeHttp = (v) => {
-      if (!v) return '';
-      try { const x = new URL(v); return (x.protocol === 'http:' || x.protocol === 'https:') ? x.href : ''; } catch { return ''; }
-    };
-    const refererHref = safeHttp(u.searchParams.get('referer'));
-    return {
-      url: parsed.href,
-      host: parsed.hostname.toLowerCase(),
-      type: u.searchParams.get('type') || 'video',
-      title: u.searchParams.get('title') || '',
-      referer: refererHref ? new URL(refererHref).origin : '',
-      ytSub: safeHttp(u.searchParams.get('ytSub')),
-      ytSubLabel: u.searchParams.get('ytSubLabel') || 'Türkçe'
-    };
-  } catch { return null; }
-}
+// echoplay:// links come from any web page: parsed in media-tools so a unit test can cover the checks
+const { parseProtocolUrl } = mediaTools;
 
 function extractProtocolUrl(args) {
   if (!Array.isArray(args)) return null;
@@ -60,8 +42,15 @@ function extractProtocolUrl(args) {
 }
 
 const remoteReferers = new Map();
+// The stream the extension sent last: ffmpeg may read only this URL (subtitle sync), with the site's Referer
+let lastRemote = null;
+function mediaSource(p) {
+  if (typeof p !== 'string' || !/^https?:/i.test(p)) return p;
+  return lastRemote && p === lastRemote.url ? lastRemote : null;
+}
 function dispatchExternalUrl(win, parsed) {
   if (!win || !parsed) return;
+  lastRemote = { url: parsed.url, referer: parsed.referer, hls: parsed.type === 'hls' };
   if (parsed.referer && parsed.host) {
     if (remoteReferers.size >= 50) remoteReferers.delete(remoteReferers.keys().next().value);
     remoteReferers.set(parsed.host, parsed.referer);
@@ -105,6 +94,9 @@ if (!gotTheLock) {
   app.on('second-instance', (event, commandLine) => {
     if (mainWindow) {
       if (mainWindow.isMinimized()) mainWindow.restore();
+      // A first copy started with a hidden-window flag (e.g. by a helper process) never showed its window:
+      // every later launch then went to an invisible app
+      if (!mainWindow.isVisible()) mainWindow.show();
       mainWindow.focus();
     }
     if (mainWindow && pageReady) openFromArgs(commandLine);
@@ -135,6 +127,7 @@ if (!gotTheLock) {
     mainWindow.webContents.on('did-finish-load', () => {
       if (pageReady) return;
       pageReady = true;
+      if (!mainWindow.isVisible()) mainWindow.show();   // started with a hidden-window flag: see second-instance
       for (const args of [process.argv, ...pendingArgs.splice(0)]) openFromArgs(args);
     });
 
@@ -218,12 +211,14 @@ if (!gotTheLock) {
     return await subtitleSources.findSubtitles({ filePath, meta, force, userDataDir: app.getPath('userData') });
   });
 
-  ipcMain.handle('download-subtitle-candidate', async (_event, url, filePath) => {
-    return await subtitleSources.downloadCandidate(url, filePath);
+  // audio: which audio track (a:N) the user hears; the subtitle is fitted to that one
+  const audioArg = (a) => (Number.isInteger(a) && a >= 0 && a < 64 ? a : 0);
+  ipcMain.handle('download-subtitle-candidate', async (_event, url, filePath, audio) => {
+    return await subtitleSources.downloadCandidate(url, mediaSource(filePath), audioArg(audio));
   });
 
-  ipcMain.handle('score-subtitle', async (_event, filePath, vtt) => {
-    return await subtitleSources.scoreSubtitle(filePath, vtt);
+  ipcMain.handle('score-subtitle', async (_event, filePath, vtt, audio) => {
+    return await subtitleSources.scoreSubtitle(mediaSource(filePath), vtt, audioArg(audio));
   });
 
   // Mini player: the window itself becomes a small always-on-top player in a screen corner, at the
