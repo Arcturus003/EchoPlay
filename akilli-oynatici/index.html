@@ -351,7 +351,9 @@
         .splash-access { margin-top: 10px; width: min(280px, 100%); white-space: normal; }
         /* The stage behind the content: a velvet valance across the top, and a film-set Fresnel hung behind it in each
            corner, aimed at the stage floor. Everything here is set dressing: dim, soft and under the content. */
-        .stage { position: absolute; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; container-type: size; }
+        /* fixed, not absolute: the splash scrolls (history), and the room must stay put behind it like the curtains do */
+        .stage { position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; container-type: size; }
+        body.framed .stage { top: 32px; }
         .stage .valance, .stage .fringe {
             position: absolute; left: 0; right: 0; top: 0;
             /* swags: a straight band, then a row of 120px scallops along the bottom edge */
