@@ -42,7 +42,7 @@ function mergeState(a, b) {
  *   backupFile: a second copy of the state outside dataDir (Android: Documents/, which survives
  *   an uninstall). Merged into the state once, then every save goes to both.
  */
-function createHandlers({ dataDir, picturesDir, fontDirs, mediaSource = localOnly, backupFile }) {
+function createHandlers({ dataDir, picturesDir, fontDirs, mediaSource = localOnly, backupFile, platform }) {
     const stateFile = path.join(dataDir, 'watch-state.json');
     // The backup is written only after it was read in: never overwrite a backup this install hasn't
     // merged (e.g. before all-files access is granted it can't be read). The flag lives in the state file.
@@ -85,8 +85,10 @@ function createHandlers({ dataDir, picturesDir, fontDirs, mediaSource = localOnl
         'skip-times': (filePath, meta, duration) => mediaTools.skipTimes(filePath, meta, duration),
         'extract-ass': async (filePath, subtitleIndex) => {
             const r = await mediaTools.extractAss(filePath, subtitleIndex);
-            // Fonts go to the renderer as bytes: the subtitle worker can't fetch file:// URLs
-            return r && { ass: r.ass, fonts: r.fonts.map(f => fs.readFileSync(f)) };
+            // Fonts go to the renderer as bytes: the subtitle worker can't fetch file:// URLs.
+            // Android: paths, the page fetches them from Node's file server. Bytes would cross the bridge as
+            // one JSON string, and an MKV's fonts (37 MB on Lord of Mysteries) ran the app out of memory.
+            return r && { ass: r.ass, fonts: platform === 'android' ? r.fonts : r.fonts.map(f => fs.readFileSync(f)) };
         },
         'system-font': (id) => (SUB_FONT_FILES[id] || []).map(n => n.includes('.') ? n : n + '.ttf')
             .map(n => fontDirs.map(d => path.join(d, n)).find(f => fs.existsSync(f)))
