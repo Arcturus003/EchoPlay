@@ -126,12 +126,19 @@
     const api = root.electronAPI;
     const pathOf = (info) => (info && (info.path || root.safToPath(info.docId))) || null;
     api.hasAllFilesAccess = () => files('hasAllFilesAccess').then(r => !!r.value, () => false);
+    // The backup in Documents/ is readable only with that access: Node must know whether "missing" is real
+    const loadState = api.loadState;
+    api.loadState = () => api.hasAllFilesAccess().then(loadState);
     api.requestAllFilesAccess = () => files('requestAllFilesAccess').catch(() => {});
     // Native pickers: a path for ffmpeg; '' when cancelled; null when the web <input type=file> must
     // be used instead (no all-files access, or a document that is not a plain file)
     const picked = async (method) => {
         if (!(await api.hasAllFilesAccess())) return null;
-        return files(method).then(pathOf, (e) => (/cancel/i.test(String(e && e.message)) ? '' : null));
+        return files(method).then(pathOf, (e) => {
+            const msg = String(e && e.message);
+            if (/nospace/i.test(msg)) throw new Error('nospace');   // a cloud file too big to copy to the phone
+            return /cancel/i.test(msg) ? '' : null;
+        });
     };
     api.pickFile = () => picked('pickFile');
     api.pickFolder = () => picked('pickFolder');

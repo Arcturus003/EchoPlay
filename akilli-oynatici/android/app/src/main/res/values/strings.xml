@@ -3,5 +3,6 @@
     <string name="app_name">EchoPlay</string>
     <string name="title_activity_main">EchoPlay</string>
     <string name="package_name">com.vega.echoplay</string>
+    <string name="share_play">EchoPlay\'de oynat</string>
     <string name="custom_url_scheme">com.vega.echoplay</string>
 </resources>
