@@ -17,7 +17,7 @@ OUT=$WORK/results.txt
 mkdir -p "$WORK/subs"
 : > "$OUT"
 log() { echo "$*" | tee -a "$OUT"; }
-cdp() { CDP_PORT=9334 node android-build/cdp.mjs "$@"; }
+cdp() { CDP_PORT=9334 node scripts/android-cdp.mjs "$@"; }
 
 "$ADB" get-state >/dev/null || { echo "Phone not connected"; exit 1; }
 
