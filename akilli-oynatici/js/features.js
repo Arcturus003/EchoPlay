@@ -636,12 +636,29 @@
     let stateLoaded = !(desktop && api.loadState);
     const stateReady = desktop && api.loadState
         ? api.loadState()
-            .then(s => { state = { positions: s.positions || {}, history: s.history || [], subs: s.subs || {}, folders: s.folders || [] }; stateLoaded = true; })
+            .then(s => { state = { positions: s.positions || {}, history: s.history || [], subs: s.subs || {}, folders: s.folders || [] }; stateLoaded = true; restorePrefs(s.prefs); })
             .catch(() => { stateLoaded = true; })
         : Promise.resolve();
+    // Settings live in localStorage, which goes with the app; they ride along in the state file so a
+    // reinstall (Android keeps a copy in Documents/) gets them back
+    const PREF_KEYS = ['echoplay:settings', 'echoplay:titleAliases'];
+    function restorePrefs(prefs) {
+        // Once per install, and only from a copy that has settings (a fresh install's state has none yet)
+        if (!prefs || !Object.keys(prefs).length || localStorage.getItem('echoplay:prefsRestored')) return;
+        localStorage.setItem('echoplay:prefsRestored', '1');
+        let changed = false;
+        for (const k of PREF_KEYS) {
+            if (typeof prefs[k] === 'string' && localStorage.getItem(k) !== prefs[k]) { localStorage.setItem(k, prefs[k]); changed = true; }
+        }
+        if (changed) location.reload();   // settings are read once at start
+    }
     function persistState(sync) {
         if (!stateLoaded) return;
-        if (desktop && api.saveState) api.saveState(state, sync);
+        if (desktop && api.saveState) {
+            const prefs = {};
+            for (const k of PREF_KEYS) { const v = localStorage.getItem(k); if (v !== null) prefs[k] = v; }
+            api.saveState({ ...state, prefs }, sync);
+        }
         else { store.set('echoplay:positions', state.positions); store.set('echoplay:history', state.history); }
     }
 

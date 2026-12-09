@@ -20,12 +20,33 @@ const localOnly = (p) => (typeof p === 'string' && /^https?:/i.test(p) ? null : 
 // audio: which audio track (a:N) the user hears; the subtitle is fitted to that one
 const audioArg = (a) => (Number.isInteger(a) && a >= 0 && a < 64 ? a : 0);
 
+// This install's state (a) with an older copy (b): lists by key, newest first; a wins on the same key
+function mergeState(a, b) {
+    const union = (x = [], y = [], id, cap) => {
+        const seen = new Set(), out = [];
+        for (const e of [...x, ...y]) if (e && !seen.has(e[id])) { seen.add(e[id]); out.push(e); }
+        return out.sort((p, q) => (q.ts || 0) - (p.ts || 0)).slice(0, cap);
+    };
+    const m = { ...b, ...a,
+        positions: { ...(b.positions || {}), ...(a.positions || {}) },
+        history: union(a.history, b.history, 'key', 15),
+        subs: { ...(b.subs || {}), ...(a.subs || {}) } };
+    if (a.folders || b.folders) m.folders = union(a.folders, b.folders, 'dir', 6);
+    if (a.prefs || b.prefs) m.prefs = { ...(b.prefs || {}), ...(a.prefs || {}) };
+    return m;
+}
+
 /**
  * @param {{ dataDir: string, picturesDir: string, fontDirs: string[], platform: string,
- *           mediaSource?: (p: string) => any }} env
+ *           mediaSource?: (p: string) => any, backupFile?: string }} env
+ *   backupFile: a second copy of the state outside dataDir (Android: Documents/, which survives
+ *   an uninstall). Merged into the state once, then every save goes to both.
  */
-function createHandlers({ dataDir, picturesDir, fontDirs, mediaSource = localOnly }) {
+function createHandlers({ dataDir, picturesDir, fontDirs, mediaSource = localOnly, backupFile }) {
     const stateFile = path.join(dataDir, 'watch-state.json');
+    // The backup is written only after it was read in: never overwrite a backup this install hasn't
+    // merged (e.g. before all-files access is granted it can't be read). The flag lives in the state file.
+    let backupMerged = !backupFile;
     return {
         // Local m3u8: relative segment paths become absolute file:// URLs
         'read-local-m3u8': (filePath) => {
@@ -71,9 +92,26 @@ function createHandlers({ dataDir, picturesDir, fontDirs, mediaSource = localOnl
             .map(n => fontDirs.map(d => path.join(d, n)).find(f => fs.existsSync(f)))
             .filter(Boolean).map(f => fs.readFileSync(f)),
         'asset-url': (name) => streamServer.getAssetUrl(name),
-        'state-load': () => mediaTools.loadState(stateFile),
+        'state-load': () => {
+            let s = mediaTools.loadState(stateFile);
+            if (!backupFile) return s;
+            backupMerged = !!s.backupMerged;
+            if (!backupMerged) {
+                let text = null;
+                try { text = fs.readFileSync(backupFile, 'utf8'); backupMerged = true; } catch (e) { backupMerged = e.code === 'ENOENT'; }
+                let b = null;
+                try { b = text && JSON.parse(text); } catch (e) { backupMerged = false; }   // keep an unreadable backup
+                if (b) s = mergeState(s, b);
+            }
+            delete s.backupMerged;
+            return s;
+        },
         'state-save': (state) => {
-            try { mediaTools.saveState(stateFile, state); } catch (e) { console.warn('[EchoPlay] state save failed:', e.message); }
+            try { mediaTools.saveState(stateFile, backupFile ? { ...state, backupMerged } : state); } catch (e) { console.warn('[EchoPlay] state save failed:', e.message); }
+            if (backupMerged && backupFile) {
+                try { fs.mkdirSync(path.dirname(backupFile), { recursive: true }); mediaTools.saveState(backupFile, state); }
+                catch (e) { console.warn('[EchoPlay] state backup failed:', e.message); }
+            }
             return true;
         },
         'extract-embedded-subtitle': (filePath, subtitleIndex) => streamServer.extractSubtitle(filePath, subtitleIndex),

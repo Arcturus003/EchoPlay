@@ -29,7 +29,9 @@ const handlers = createHandlers({
     dataDir: app.datadir(),
     picturesDir: '/storage/emulated/0/Pictures',   // media-tools adds EchoPlay/
     fontDirs: ['/system/fonts'],
-    platform: 'android'
+    platform: 'android',
+    // app.datadir() goes with the app on uninstall; Documents/ stays, so a reinstall gets history and settings back
+    backupFile: '/storage/emulated/0/Documents/EchoPlay/watch-state.json'
 });
 
 // The bridge carries JSON: bytes (fonts, subtitle files) travel as base64

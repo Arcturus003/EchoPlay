@@ -27,6 +27,37 @@ test('state-save then state-load returns the same state', () => {
     fs.rmSync(dir, { recursive: true, force: true });
 });
 
+test('backupFile: a fresh install gets the history back from the backup', () => {
+    const dir = tmp(), keep = tmp();
+    const backupFile = path.join(keep, 'EchoPlay', 'watch-state.json');
+    fs.mkdirSync(path.dirname(backupFile));
+    fs.writeFileSync(backupFile, JSON.stringify({ positions: { a: 5 }, history: [{ key: 'a', ts: 1 }], folders: [{ dir: '/m', ts: 1 }], prefs: { settings: { speed: 1.5 } } }));
+    const h = createHandlers({ dataDir: dir, picturesDir: dir, fontDirs: [], platform: 'android', backupFile });
+    const s = h['state-load']();
+    assert.deepStrictEqual(s.history, [{ key: 'a', ts: 1 }]);
+    assert.deepStrictEqual(s.folders, [{ dir: '/m', ts: 1 }]);
+    assert.deepStrictEqual(s.positions, { a: 5 });
+    assert.deepStrictEqual(s.prefs, { settings: { speed: 1.5 } });
+    fs.rmSync(dir, { recursive: true, force: true }); fs.rmSync(keep, { recursive: true, force: true });
+});
+
+test('backupFile: what the new install saved first is merged with the backup, and saves reach both', () => {
+    const dir = tmp(), keep = tmp();
+    const backupFile = path.join(keep, 'EchoPlay', 'watch-state.json');
+    fs.mkdirSync(path.dirname(backupFile));
+    fs.writeFileSync(backupFile, JSON.stringify({ positions: { old: 1, both: 1 }, history: [{ key: 'old', ts: 1 }, { key: 'both', ts: 2 }] }));
+    fs.writeFileSync(path.join(dir, 'watch-state.json'), JSON.stringify({ positions: { both: 9, new: 3 }, history: [{ key: 'new', ts: 5 }, { key: 'both', ts: 4 }] }));
+    const h = createHandlers({ dataDir: dir, picturesDir: dir, fontDirs: [], platform: 'android', backupFile });
+    const s = h['state-load']();
+    assert.deepStrictEqual(s.history.map(e => e.key), ['new', 'both', 'old']);
+    assert.deepStrictEqual(s.positions, { old: 1, both: 9, new: 3 });
+    h['state-save']({ positions: { x: 1 }, history: [{ key: 'x', ts: 9 }] });
+    assert.deepStrictEqual(JSON.parse(fs.readFileSync(backupFile, 'utf8')).history, [{ key: 'x', ts: 9 }]);
+    // merged once: a later load does not bring back what the user removed since
+    assert.deepStrictEqual(h['state-load']().history, [{ key: 'x', ts: 9 }]);
+    fs.rmSync(dir, { recursive: true, force: true }); fs.rmSync(keep, { recursive: true, force: true });
+});
+
 test('system-font reads the first matching file in fontDirs', () => {
     const a = tmp(), b = tmp();
     fs.writeFileSync(path.join(b, 'arial.ttf'), 'B');
