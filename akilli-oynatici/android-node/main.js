@@ -18,6 +18,10 @@ const binDir = nativeLibDir();
 if (binDir) process.env.ECHOPLAY_BIN_DIR = binDir;   // before stream-server is loaded
 
 const { app, channel } = require('bridge');
+// os.tmpdir() is /tmp, which Android doesn't have (font dumps go there); this Node ignores TMPDIR
+const tmpDir = path.join(app.datadir(), 'tmp');
+fs.mkdirSync(tmpDir, { recursive: true });
+require('node:os').tmpdir = () => tmpDir;
 const streamServer = require('./stream-server.js');
 const { createHandlers } = require('./handlers.js');
 

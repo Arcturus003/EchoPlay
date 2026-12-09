@@ -1203,6 +1203,8 @@
     // Android back button (MainActivity): close a menu, leave full screen, then back to the start
     // screen. false = nothing left to do here, Android leaves the app.
     window.echoBack = () => {
+        const dlg = document.querySelector('dialog[open]');
+        if (dlg) { dlg.close(''); return true; }
         const pl = document.getElementById('playlistMenu');
         if (settingsMenu.classList.contains('show') || fansubMenu.classList.contains('show') || (pl && pl.classList.contains('show'))) {
             closeAllMenus();

@@ -757,15 +757,44 @@
                 x.innerHTML = '<i class="ph-bold ph-x" aria-hidden="true"></i>';
                 x.onclick = (e) => {
                     e.stopPropagation();
-                    state.folders = state.folders.filter(o => o.dir !== f.dir);
-                    persistState();
-                    renderHistory();
+                    askConfirm({
+                        title: `${showName(f.dir)} listeden kaldırılsın mı?`,
+                        text: 'Klasördeki dosyalar silinmez, yalnızca bu listeden çıkar.',
+                        ok: 'Kaldır'
+                    }).then((yes) => {
+                        if (!yes) return;
+                        state.folders = state.folders.filter(o => o.dir !== f.dir);
+                        persistState();
+                        renderHistory();
+                    });
                 };
                 slot.append(folderCard(f), x);
                 row.appendChild(slot);
             });
         }
         // No "Son videolar" shelf: the recent videos are already the continue card's dots
+    }
+    // Resolves true only for the confirm button; Vazgeç, Esc, a tap outside and Android back all cancel
+    function askConfirm({ title, text, ok }) {
+        return new Promise((resolve) => {
+            const d = document.createElement('dialog');
+            d.className = 'echo-confirm';
+            d.innerHTML = '<h3></h3><p></p><div class="confirm-row">'
+                + '<button class="btn btn-secondary btn-sm" value="">Vazgeç</button>'
+                + '<button class="btn btn-primary btn-sm" value="ok"></button></div>';
+            d.querySelector('h3').textContent = title;
+            d.querySelector('p').textContent = text;
+            d.querySelector('[value="ok"]').textContent = ok;
+            d.addEventListener('click', (e) => {
+                const b = e.target.closest('button');
+                if (b) d.close(b.value);
+                else if (e.target === d) d.close('');   // the backdrop
+            });
+            d.addEventListener('close', () => { d.remove(); resolve(d.returnValue === 'ok'); });
+            document.body.appendChild(d);
+            d.showModal();
+            d.querySelector('button').focus();
+        });
     }
     const dirName = (dir) => dir.split(/[\\/]/).pop();
     // A folder as people name it: the series title, not the release name ("Rascal.Does.Not...1080p.BD")
@@ -1434,7 +1463,8 @@
             const gen = assLoadGen;
             for (const t of video.textTracks) t.mode = 'disabled';
             // Desktop page is file://, where the worker can't fetch(); serve wasm/font over the local server
-            const asset = async (name) => (desktop && api.assetUrl ? await api.assetUrl(name) : null) || 'vendor/jassub/' + name;
+            // Absolute: the worker resolves a relative URL against its own (vendor/jassub/) address
+            const asset = async (name) => (desktop && api.assetUrl ? await api.assetUrl(name) : null) || new URL('vendor/jassub/' + name, location.href).href;
             const [wasmUrl, modernWasmUrl, fontUrl, own] = await Promise.all([
                 asset('jassub-worker.wasm'),
                 asset('jassub-worker-modern.wasm'),
@@ -1484,7 +1514,7 @@
         if (desktop && currentLocalVideoPath && /^(ass|ssa)$/i.test(sub.codec || '')) {
             fb(`<i class="ph-bold ph-download-simple"></i> Altyazı ayıklanıyor: ${escapeHtml(sub.title)}`);
             const path = currentLocalVideoPath;
-            const r = await api.extractAss(path, sub.subtitleIndex);
+            const r = await api.extractAss(path, sub.subtitleIndex).catch(() => null);
             if (path !== currentLocalVideoPath) return true;   // another video was opened meanwhile
             if (!r) { fb('<i class="ph-bold ph-warning"></i> Gömülü altyazı okunamadı'); return true; }
             await EchoAss.load(r.ass, sub.title, r.fonts.map(f => new Uint8Array(f)));

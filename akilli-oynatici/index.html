@@ -484,6 +484,18 @@
         .folder-slot:hover .folder-remove, .folder-remove:focus-visible { opacity: 1; }
         .folder-remove:hover { color: var(--text); background: rgba(244, 239, 230, 0.08); }
         .folder-remove:focus-visible { outline: 2px solid var(--go); outline-offset: 1px; }
+        /* The app's own confirm (features.js askConfirm): the system dialog is out of place in the theatre */
+        .echo-confirm {
+            width: min(340px, calc(100vw - 32px)); padding: 20px; box-sizing: border-box;
+            border: 1px solid var(--line-strong); border-radius: var(--radius);
+            background: var(--surface-2); color: var(--text); box-shadow: var(--shadow); font-family: var(--font);
+        }
+        .echo-confirm::backdrop { background: rgba(8, 6, 5, 0.6); }
+        .echo-confirm h3 { margin: 0; font: 400 22px/1.2 var(--font-name); overflow-wrap: anywhere; }
+        .echo-confirm p { margin: 8px 0 0; color: var(--text-2); font-size: var(--fs-md); line-height: 1.45; }
+        .echo-confirm .confirm-row { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
+        /* Touch screens have no hover: keep the cross visible, with a finger-sized target */
+        @media (hover: none) { .folder-remove { opacity: 1; top: 0; right: 0; width: 40px; height: 40px; } }
         .history-item .name { font: 500 19px/1.25 var(--font-name); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         .history-item small { color: var(--text-3); font-size: var(--fs-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
         .ticks { display: flex; gap: 3px; margin-top: 12px; height: 6px; }

@@ -23,7 +23,8 @@
         readLocalM3u8: 'read-local-m3u8', probeMedia: 'probe-media', hasVideoFrames: 'has-video-frames',
         getTransmuxStreamUrl: 'get-transmux-url', adjacentEpisode: 'adjacent-episode', listFolder: 'list-folder',
         screenshot: 'screenshot', thumbnails: 'thumbnails', skipTimes: 'skip-times', extractAss: 'extract-ass',
-        assetUrl: 'asset-url', systemFont: 'system-font', loadState: 'state-load',
+        // No assetUrl: the page is http://localhost and loads vendor/ itself (Node's asset server has no CORS)
+        systemFont: 'system-font', loadState: 'state-load',
         extractEmbeddedSubtitle: 'extract-embedded-subtitle', findSubtitles: 'find-subtitles',
         downloadSubtitleCandidate: 'download-subtitle-candidate', scoreSubtitle: 'score-subtitle',
         readSubtitleFile: 'read-subtitle-file'
