@@ -32,3 +32,10 @@ test('Addic7ed (Gestdown) returns episode subtitles that download', async () => 
     const r = await s.downloadCandidate(list[0].url, '');
     assert.ok(s.cueTimes(r.vtt).length > 50);
 });
+
+test('TürkçeAltyazı returns episode subtitles that download', async () => {
+    const list = await s.searchTurkceAltyazi({ imdb: 'tt0903747', season: 3, episode: 13 });
+    assert.ok(list.length > 0, 'no TürkçeAltyazı results');
+    const r = await s.downloadCandidate(list[0].url, '');
+    assert.ok(s.cueTimes(r.vtt).length > 50);
+});

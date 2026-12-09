@@ -21,6 +21,7 @@ const cases = {
         ['Steins;Gate 12. Bölüm', 'Steins;Gate', 1, 12],
     ],
     'scene releases': [
+        ['Lord of Mysteries - S01E03 1080p.mkv', 'Lord of Mysteries', 1, 3],   // no "-" left before the cut code
         ['Breaking.Bad.S01E05.1080p.WEB-DL.x264.mkv', 'Breaking Bad', 1, 5],
         ['Rascal.Does.Not.Dream.of.Bunny.Girl.Senpai.2018.S01E02.GERMAN.ML.1080p.BD.Opus.2.0.10bit.AV1-PHTMini.mkv', 'Rascal Does Not Dream of Bunny Girl Senpai', 1, 2],
         ['Attack on Titan S04E28v2 [1080p].mkv', 'Attack on Titan', 4, 28],

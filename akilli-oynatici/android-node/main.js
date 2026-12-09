@@ -1,0 +1,104 @@
+// Android Node entry: the desktop main process's file and media calls (handlers.js), answered over the
+// Capacitor Node plugin. The page side is js/android-bridge.js: { id, method, args } on 'rpc',
+// reply { id, ok, value | error }; { name, data } on 'event'.
+const fs = require('node:fs');
+const path = require('node:path');
+const http = require('node:http');
+const crypto = require('node:crypto');
+
+// ffmpeg/ffprobe ship as lib*.so next to libnode.so in the app's native library dir;
+// Node cannot ask Android for that dir, but it is visible in our own memory map.
+function nativeLibDir() {
+    let maps = '';
+    try { maps = fs.readFileSync('/proc/self/maps', 'utf8'); } catch (_) { return null; }   // not Linux: desktop smoke test
+    const line = maps.split('\n').find(l => l.endsWith('/libnode.so'));
+    return line ? path.dirname(line.slice(line.indexOf('/'))) : null;
+}
+const binDir = nativeLibDir();
+if (binDir) process.env.ECHOPLAY_BIN_DIR = binDir;   // before stream-server is loaded
+
+const { app, channel } = require('bridge');
+const streamServer = require('./stream-server.js');
+const { createHandlers } = require('./handlers.js');
+
+const handlers = createHandlers({
+    dataDir: app.datadir(),
+    picturesDir: '/storage/emulated/0/Pictures/EchoPlay',
+    fontDirs: ['/system/fonts'],
+    platform: 'android'
+});
+
+// The bridge carries JSON: bytes (fonts, subtitle files) travel as base64
+function encode(v) {
+    if (v instanceof Uint8Array) return { __b64: Buffer.from(v.buffer, v.byteOffset, v.byteLength).toString('base64') };
+    if (Array.isArray(v)) return v.map(encode);
+    if (v && typeof v === 'object' && Object.getPrototypeOf(v) === Object.prototype) {
+        const o = {};
+        for (const k of Object.keys(v)) o[k] = encode(v[k]);
+        return o;
+    }
+    return v;
+}
+
+channel.on('rpc', async (req) => {
+    if (!req || typeof req.id !== 'number') return;
+    const fn = Object.prototype.hasOwnProperty.call(handlers, req.method) ? handlers[req.method] : null;
+    try {
+        if (!fn) throw new Error('unknown method ' + req.method);
+        const value = await fn(...(Array.isArray(req.args) ? req.args : []));
+        if (req.method !== 'state-save') channel.post('rpc', { id: req.id, ok: true, value: encode(value) });
+    } catch (e) {
+        channel.post('rpc', { id: req.id, ok: false, error: String((e && e.message) || e) });
+    }
+});
+
+// Files for <video>/<img>: the page is http://localhost and can't load file://.
+// Per-run token: other apps on the phone can reach 127.0.0.1 too.
+const TOKEN = crypto.randomBytes(16).toString('hex');
+const TYPES = {
+    '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.mov': 'video/quicktime', '.webm': 'video/webm', '.mkv': 'video/x-matroska',
+    '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.ogg': 'audio/ogg', '.opus': 'audio/ogg', '.flac': 'audio/flac', '.wav': 'audio/wav',
+    '.jpg': 'image/jpeg', '.png': 'image/png', '.m3u8': 'application/vnd.apple.mpegurl', '.ts': 'video/mp2t',
+    '.vtt': 'text/vtt', '.srt': 'text/plain', '.ass': 'text/plain', '.ssa': 'text/plain'
+};
+const fileServer = http.createServer((req, res) => {
+    const u = new URL(req.url, 'http://127.0.0.1');
+    const file = u.searchParams.get('path');
+    if (u.pathname !== '/file' || u.searchParams.get('token') !== TOKEN || !file) { res.writeHead(403); return res.end(); }
+    fs.stat(file, (err, st) => {
+        if (err || !st.isFile()) { res.writeHead(404); return res.end(); }
+        const headers = {
+            'Content-Type': TYPES[path.extname(file).toLowerCase()] || 'application/octet-stream',
+            'Accept-Ranges': 'bytes',
+            'Access-Control-Allow-Origin': '*'
+        };
+        // <video> seeks with Range requests
+        const m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
+        let start = 0, end = st.size - 1, status = 200;
+        if (m && (m[1] || m[2])) {
+            if (m[1]) { start = +m[1]; if (m[2]) end = Math.min(+m[2], end); } else start = Math.max(0, st.size - +m[2]);
+            if (start > end || start >= st.size) { res.writeHead(416, { 'Content-Range': `bytes */${st.size}` }); return res.end(); }
+            status = 206;
+            headers['Content-Range'] = `bytes ${start}-${end}/${st.size}`;
+        }
+        headers['Content-Length'] = end - start + 1;
+        res.writeHead(status, headers);
+        if (req.method === 'HEAD') return res.end();
+        fs.createReadStream(file, { start, end }).pipe(res);
+    });
+});
+
+// A new Node process gets a new boot id: the page resends what it was still waiting for
+const BOOT = crypto.randomBytes(8).toString('hex');
+let fileBase = '';
+const ready = () => channel.post('event', { name: 'ready', data: { boot: BOOT, fileBase } });
+channel.on('ping', () => { if (fileBase) ready(); });
+
+Promise.all([
+    streamServer.startServer(),
+    new Promise(resolve => fileServer.listen(0, '127.0.0.1', resolve))
+]).then(() => {
+    fileBase = `http://127.0.0.1:${fileServer.address().port}/file?token=${TOKEN}&path=`;
+    console.log(`[EchoPlay] Node ready, ffmpeg in ${binDir}`);
+    ready();
+});

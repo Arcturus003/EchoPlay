@@ -1,0 +1,5 @@
+
+# Android build: downloaded sources and built binaries
+android-build/ffmpeg/dl/
+android/app/src/main/jniLibs/
+android-build/test-media/

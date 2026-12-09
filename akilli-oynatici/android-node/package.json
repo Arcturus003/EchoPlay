@@ -1,0 +1,5 @@
+{
+  "name": "echoplay-android-node",
+  "private": true,
+  "main": "main.js"
+}

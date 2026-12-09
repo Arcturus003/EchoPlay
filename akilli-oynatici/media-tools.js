@@ -196,7 +196,13 @@ function pruneCache(dir, keep) {
 
 // ---- Watch state (positions + history) as a JSON file: survives crashes, unlike localStorage
 function loadState(file) {
-    try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { return { positions: {}, history: [] }; }
+    let text;
+    try { text = fs.readFileSync(file, 'utf8'); } catch (e) { return { positions: {}, history: [] }; }
+    try { return JSON.parse(text); } catch (e) {
+        // Keep the unreadable file: the next save would overwrite it with an empty history
+        try { fs.renameSync(file, file + '.bad'); } catch (_) {}
+        return { positions: {}, history: [] };
+    }
 }
 
 function saveState(file, state) {

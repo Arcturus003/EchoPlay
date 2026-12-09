@@ -5,6 +5,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const zlib = require('node:zlib');
 const { spawn, execFile } = require('node:child_process');
 const { getBinaryPath } = require('./stream-server');
 const { runPure } = require('./run-pure');
@@ -13,10 +14,18 @@ const SubtitleEngine = require('./js/subtitle-engine.js');
 const CINEMETA = 'https://v3-cinemeta.strem.io';
 const OS_V3 = 'https://opensubtitles-v3.strem.io';
 const GESTDOWN = 'https://api.gestdown.info';
+const WYZIE = 'https://sub.wyzie.io';
+const SUBSOURCE = 'https://api.subsource.net/api/v1';
+const SUBDL = 'https://api.subdl.com/api/v1';
+const TA = 'https://turkcealtyazi.org';
+// Keys ship inside the app (subtitle-keys.json, kept out of git); a missing key skips that source
+const KEYS = (() => { try { return require('./subtitle-keys.json'); } catch { return {}; } })();
 const LANGS = { tur: 'tr', tr: 'tr', eng: 'en', en: 'en' };
 const WIN = 0.1;            // speech mask resolution, seconds
 const MASK_SECONDS = 1200;  // shortcut: only the first 20 min are analysed; enough for alignment
-const AUDIO_SCORE_TOP = 4;  // how many candidates get downloaded and audio-scored
+const AUDIO_SCORE_TOP = 4;  // how many candidates get audio-scored
+const LIST_SIZE = 8;        // distinct files offered in the list
+const MAX_DOWNLOADS = 24;   // shortcut: stops looking for distinct files after this many downloads
 
 async function getJson(url, opts = {}) {
     const res = await fetch(url, { signal: AbortSignal.timeout(8000), ...opts, headers: { 'User-Agent': 'EchoPlay', ...(opts.headers || {}) } });
@@ -24,11 +33,33 @@ async function getJson(url, opts = {}) {
     return res.json();
 }
 
+// SubSource wants its key as a header on downloads too; the URL the renderer holds stays key-free
+const authHeaders = (url) => (url.startsWith(SUBSOURCE) && KEYS.subsource ? { 'X-API-Key': KEYS.subsource } : {});
+
 async function getText(url, ms = 10000) {
-    const res = await fetch(url, { signal: AbortSignal.timeout(ms), headers: { 'User-Agent': 'EchoPlay' } });
+    const res = url.startsWith(TA) ? await turkceAltyaziDownload(url, ms) : await fetch(url, { signal: AbortSignal.timeout(ms), headers: { 'User-Agent': 'EchoPlay', ...authHeaders(url) } });
     if (!res.ok) throw new Error(`${res.status} ${url}`);
+    let buf = Buffer.from(await res.arrayBuffer());
+    if (buf[0] === 0x50 && buf[1] === 0x4b) buf = unzipSubtitle(buf);
     // UTF-16 BOM, UTF-8, else Windows-1254 (legacy Turkish files): the same rule as a file opened in the player
-    return SubtitleEngine.decodeBuffer(await res.arrayBuffer());
+    return SubtitleEngine.decodeBuffer(buf);
+}
+
+// SubDL and SubSource send zips: return the first .srt/.vtt inside
+function unzipSubtitle(buf) {
+    const end = buf.lastIndexOf(Buffer.from([0x50, 0x4b, 5, 6]));
+    if (end < 0) throw new Error('Bozuk zip');
+    let p = buf.readUInt32LE(end + 16);
+    for (let i = buf.readUInt16LE(end + 10); i > 0; i--) {
+        const method = buf.readUInt16LE(p + 10), size = buf.readUInt32LE(p + 20), nameLen = buf.readUInt16LE(p + 28);
+        const local = buf.readUInt32LE(p + 42), name = buf.toString('latin1', p + 46, p + 46 + nameLen);
+        p += 46 + nameLen + buf.readUInt16LE(p + 30) + buf.readUInt16LE(p + 32);
+        if (!/\.(srt|vtt)$/i.test(name)) continue;
+        const start = local + 30 + buf.readUInt16LE(local + 26) + buf.readUInt16LE(local + 28);
+        const data = buf.subarray(start, start + size);
+        return method === 8 ? zlib.inflateRawSync(data) : data;
+    }
+    throw new Error('Zip içinde altyazı yok');
 }
 
 // OpenSubtitles hash: file size + 64-bit sum of the first and last 64 KiB
@@ -101,6 +132,100 @@ async function searchGestdown(name, season, episode) {
     return out;
 }
 
+// The three keyed sources: id = { imdb, season, episode } (season/episode only for series)
+async function searchWyzie(id) {
+    const ep = id.episode ? `&season=${id.season}&episode=${id.episode}` : '';
+    const data = await getJson(`${WYZIE}/search?id=${id.imdb}${ep}&language=tr,en&format=srt&key=${encodeURIComponent(KEYS.wyzie)}`);
+    return (Array.isArray(data) ? data : []).filter(s => LANGS[s.language] && !s.ai && !s.machine).map(s => ({ // ai/machine: auto-translated
+        source: 'Wyzie', lang: LANGS[s.language], release: s.release || s.fileName || '',
+        downloads: s.downloadCount || 0, hashMatch: false, url: s.url
+    }));
+}
+
+async function searchSubSource(id) {
+    const headers = { 'X-API-Key': KEYS.subsource };
+    const season = id.episode ? `&season=${id.season}` : '';
+    const movies = (await getJson(`${SUBSOURCE}/movies/search?searchType=imdb&imdb=${id.imdb}${season}`, { headers })).data || [];
+    if (!movies.length) return [];
+    // One series entry holds the whole season: keep the files that name this episode
+    const epRe = id.episode ? new RegExp(`E0*${id.episode}(?!\\d)`, 'i') : null;
+    const out = [];
+    for (const [language, lang] of [['turkish', 'tr'], ['english', 'en']]) {
+        const d = await getJson(`${SUBSOURCE}/subtitles?movieId=${movies[0].movieId}&language=${language}&limit=50&sort=popular`, { headers });
+        for (const s of d.data || []) {
+            const release = [].concat(s.releaseInfo || []).join(' ');
+            if (s.files > 1 || (epRe && !epRe.test(release))) continue;
+            out.push({ source: 'SubSource', lang, release, downloads: s.downloads || 0, hashMatch: false, url: `${SUBSOURCE}/subtitles/${s.subtitleId}/download` });
+        }
+        if (lang === 'tr' && out.length) break;
+    }
+    return out;
+}
+
+async function searchSubDL(id) {
+    const ep = id.episode ? `&type=tv&season_number=${id.season}&episode_number=${id.episode}&full_season=0` : '&type=movie';
+    // Turkish first: with TR,EN together a page of English hides the Turkish ones
+    for (const language of ['TR', 'EN']) {
+        const data = await getJson(`${SUBDL}/subtitles?api_key=${encodeURIComponent(KEYS.subdl)}&imdb_id=${id.imdb}${ep}&languages=${language}&subs_per_page=30&client=custom_integration`);
+        if (data.status === false) throw new Error(data.error || 'SubDL hatası');
+        const out = (data.subtitles || [])
+            // A file spanning several episodes (S01E02-E04) would open on the wrong one
+            .filter(s => s.url && !(id.episode && s.episode_end > s.episode_from))
+            .map(s => ({
+                // Download links work without the key, so it is cut off and never reaches the renderer or the cache
+                source: 'SubDL', lang: LANGS[language.toLowerCase()], release: s.release_name || s.name || '', downloads: 0, hashMatch: false, url: 'https://dl.subdl.com' + s.url.split('?')[0]
+            }));
+        if (out.length) return out;
+    }
+    return [];
+}
+
+// turkcealtyazi.org has no API: an IMDb search redirects to the title page, whose rows link to /sub/<id> pages
+const TA_HEADERS = { 'User-Agent': 'Mozilla/5.0 EchoPlay' };
+const stripTags = (h) => (h || '').replace(/<[^>]+>/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
+
+function parseTurkceAltyazi(html, season, episode) {
+    const out = [];
+    for (const row of html.split('<div class="altsonsez').slice(1)) {
+        const href = row.match(/href="(\/sub\/\d+\/[^"]+)"/), flag = row.match(/class="aldil"><span class="flag(\w+)/);
+        const lang = flag && LANGS[flag[1]];
+        if (!href || !lang) continue;
+        const cd = stripTags((row.match(/class="alcd">([\s\S]*?)<\/div>/) || [])[1]);
+        if (episode) {
+            // Season packs are multi-file zips and specials have no number: only this exact episode
+            const s = cd.match(/S\s*(\d+)/), e = cd.match(/E\s*(\d+)/);
+            if (!s || !e || +s[1] !== +season || +e[1] !== +episode) continue;
+        } else if (cd !== '1') continue;   // multi-CD films come as several files
+        out.push({
+            source: 'TürkçeAltyazı', lang,
+            release: stripTags((row.match(/class="ripdiv">([\s\S]*?)<\/div>/) || [])[1]),
+            downloads: parseInt(stripTags((row.match(/class="alindirme">([^<]*)/) || [])[1]).replace(/\D/g, ''), 10) || 0,
+            hashMatch: false, url: TA + href[1]
+        });
+    }
+    return out;
+}
+
+async function searchTurkceAltyazi(id) {
+    const res = await fetch(`${TA}/find.php?cat=sub&find=${id.imdb}`, { signal: AbortSignal.timeout(10000), headers: TA_HEADERS });
+    if (!res.ok) throw new Error(`${res.status} turkcealtyazi.org`);
+    return parseTurkceAltyazi(SubtitleEngine.decodeBuffer(Buffer.from(await res.arrayBuffer())), id.season, id.episode);
+}
+
+// The /sub page holds a one-time form; posting it returns the zip
+async function turkceAltyaziDownload(url, ms) {
+    const page = await fetch(url, { signal: AbortSignal.timeout(ms), headers: TA_HEADERS });
+    if (!page.ok) throw new Error(`${page.status} ${url}`);
+    const html = await page.text();
+    const field = (n) => (html.match(new RegExp(`name="${n}" value="([^"]*)"`)) || [])[1];
+    if (!field('idid') || !field('altid') || !field('sidid')) throw new Error('turkcealtyazi.org indirme formu bulunamadı');
+    return fetch(`${TA}/ind`, {
+        method: 'POST', signal: AbortSignal.timeout(ms),
+        headers: { ...TA_HEADERS, Referer: url, 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ idid: field('idid'), altid: field('altid'), sidid: field('sidid') })
+    });
+}
+
 function rankCandidates(cands, fileName) {
     const fileTok = tokens(fileName);
     for (const c of cands) {
@@ -120,6 +245,10 @@ function rankCandidates(cands, fileName) {
 }
 
 const toVtt = SubtitleEngine.srtToVtt;
+
+// Same file whatever the site, file name, encoding or <i> tags: its cue times and words.
+// A resynced copy has other times, so it counts as its own file.
+const subtitleFingerprint = (vtt) => crypto.createHash('sha1').update(norm(vtt.replace(/<[^>]*>/g, ''))).digest('hex');
 
 function cueTimes(vtt) {
     const out = [];
@@ -274,7 +403,8 @@ ${alignScore}`, 'alignScore', [mask, cues]);
 }
 
 function cachePath(userDataDir, filePath, meta) {
-    let key = JSON.stringify([meta.title, meta.season, meta.episode]);
+    // Keyed sources in the key: a result saved before a key was added would hide that source's files
+    let key = JSON.stringify([meta.title, meta.season, meta.episode, Object.keys(KEYS).filter(k => KEYS[k]).sort(), 'dedupe']);
     try { const st = fs.statSync(filePath); key += st.size + ':' + st.mtimeMs; } catch {}
     return path.join(userDataDir, 'subtitle-cache', crypto.createHash('sha1').update(key).digest('hex') + '.json');
 }
@@ -298,6 +428,13 @@ async function findSubtitles({ filePath, meta, userDataDir, force = false }) {
     if (id) {
         const key = id.type === 'series' ? `${id.imdb}:${meta.season || 1}:${meta.episode || 1}` : id.imdb;
         jobs.push(searchOpenSubtitlesV3({ type: id.type, key }, hashInfo).catch(e => { errors.push('OpenSubtitles: ' + e.message); return []; }));
+        jobs.push(searchTurkceAltyazi({ imdb: id.imdb, season: meta.season || 1, episode: isEpisode ? meta.episode : 0 }).catch(e => { errors.push('TürkçeAltyazı: ' + e.message); return []; }));
+    }
+    if (id) {
+        const keyed = { imdb: id.imdb, season: isEpisode ? (meta.season || 1) : 0, episode: isEpisode ? meta.episode : 0 };
+        for (const [name, key, search] of [['Wyzie', 'wyzie', searchWyzie], ['SubSource', 'subsource', searchSubSource], ['SubDL', 'subdl', searchSubDL]]) {
+            if (KEYS[key]) jobs.push(search(keyed).catch(e => { errors.push(`${name}: ${e.message.replace(/(key|api_key)=[^&\s]+/g, '$1=***')}`); return []; }));
+        }
     }
     if (isEpisode) {
         jobs.push(searchGestdown(meta.title || (id && id.name), meta.season || 1, meta.episode).catch(e => { errors.push('Addic7ed: ' + e.message); return []; }));
@@ -310,16 +447,29 @@ async function findSubtitles({ filePath, meta, userDataDir, force = false }) {
         return { best: null, candidates: [], reason, errors };
     }
 
-    // Download and audio-score the top few; the rest stay as manual choices
-    const top = cands.slice(0, AUDIO_SCORE_TOP);
-    await Promise.all(top.map(async (c) => {
-        try {
-            c.vtt = toVtt(await getText(c.url));
-            c.audio = await scoreSubtitle(filePath, c.vtt);
-        } catch (e) { errors.push(`${c.source}: ${e.message}`); }
+    // Sites re-host each other's files under other names: download in rank order and list each file once
+    const listed = [];
+    const prints = new Set();
+    for (let i = 0; i < Math.min(cands.length, MAX_DOWNLOADS) && listed.length < LIST_SIZE; i += 4) {
+        const batch = cands.slice(i, Math.min(i + 4, MAX_DOWNLOADS));
+        await Promise.all(batch.map(async (c) => {
+            try { c.vtt = toVtt(await getText(c.url)); } catch (e) { errors.push(`${c.source}: ${e.message}`); }
+        }));
+        for (const c of batch) {
+            if (!c.vtt || listed.length >= LIST_SIZE) continue;
+            const print = subtitleFingerprint(c.vtt);
+            if (prints.has(print)) continue;
+            prints.add(print);
+            listed.push(c);
+        }
+    }
+    if (!listed.length) return { best: null, candidates: [], reason: 'Altyazı dosyaları indirilemedi', errors };
+
+    // Audio-score the top few; the rest stay as manual choices
+    const usable = listed.slice(0, AUDIO_SCORE_TOP);
+    await Promise.all(usable.map(async (c) => {
+        try { c.audio = await scoreSubtitle(filePath, c.vtt); } catch (e) { errors.push(`${c.source}: ${e.message}`); }
     }));
-    const usable = top.filter(c => c.vtt);
-    if (!usable.length) return { best: null, candidates: [], reason: 'Altyazı dosyaları indirilemedi', errors };
 
     // Hash match wins; then how well each fits the audio: after its shift when that shift is certain
     // (the player applies it), else as it is. A subtitle made for another cut of the episode (TV vs BD)
@@ -330,7 +480,7 @@ async function findSubtitles({ filePath, meta, userDataDir, force = false }) {
     usable.sort((a, b) => (b.hashMatch - a.hashMatch) || (fit(b) - fit(a)) || (b.rank - a.rank));
     const best = usable[0];
     const strip = ({ vtt, ...c }) => c;
-    const result = { best: { ...strip(best), vtt: best.vtt, lang: best.lang }, candidates: cands.slice(0, 8).map(strip), reason: null, errors };
+    const result = { best: { ...strip(best), vtt: best.vtt, lang: best.lang }, candidates: listed.map(strip), reason: null, errors };
     // A source that failed (timeout, 5xx) may hold the better subtitle: don't keep a partial answer
     if (cacheFile && !errors.length) {
         fs.mkdirSync(path.dirname(cacheFile), { recursive: true });
@@ -341,9 +491,9 @@ async function findSubtitles({ filePath, meta, userDataDir, force = false }) {
 
 async function downloadCandidate(url, filePath, audio = 0) {
     // Only fetch from the sources this module itself returned
-    if (!/^https:\/\/([a-z0-9-]+\.)*(strem\.io|gestdown\.info)\//.test(url)) throw new Error('Bilinmeyen altyazı adresi');
+    if (!/^https:\/\/([a-z0-9-]+\.)*(strem\.io|gestdown\.info|wyzie\.io|subsource\.net|subdl\.com|turkcealtyazi\.org)\//.test(url)) throw new Error('Bilinmeyen altyazı adresi');
     const vtt = toVtt(await getText(url));
     return { vtt, audio: await scoreSubtitle(filePath, vtt, audio) };
 }
 
-module.exports = { getJson, findSubtitles, searchGestdown, downloadCandidate, scoreSubtitle, inputArgs, openSubtitlesHash, rankCandidates, alignScore, cueTimes, toVtt, resolveImdb };
+module.exports = { subtitleFingerprint, unzipSubtitle, getJson, findSubtitles, searchGestdown, searchTurkceAltyazi, parseTurkceAltyazi, downloadCandidate, scoreSubtitle, inputArgs, openSubtitlesHash, rankCandidates, alignScore, cueTimes, toVtt, resolveImdb };

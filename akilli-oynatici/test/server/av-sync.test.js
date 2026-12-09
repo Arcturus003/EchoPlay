@@ -6,7 +6,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const http = require('node:http');
-const { media, tmp } = require('../helpers');
+const { media, tmp, ffmpeg } = require('../helpers');
 const ss = require('../../stream-server');
 const s = require('../../subtitle-sources');
 
@@ -56,6 +56,27 @@ for (const [what, file, start, transcode, delay, late] of cases) {
         assert.ok(Math.abs(r.offset - late) <= TOLERANCE, `speech ${r.offset.toFixed(1)} s late, expected ${late}`);
     });
 }
+
+// The checks above follow the speech only. The picture: after a copy-mode seek ffmpeg once started it a
+// whole GOP early (its B-frame seek heuristic), 4 s behind the sound. Each stream frame must be the
+// source frame at X-Media-Start + its time, not one from seconds before.
+test('A/V sync: the picture after a seek is the source picture at X-Media-Start', async () => {
+    const out = path.join(dir, `p${Date.now()}.mp4`);
+    const base = await grab(ss.getStreamUrl(media(GOOD), 0, 100.5, false, 0), out);
+    const gray = (...args) => ffmpeg(...args, '-vf', 'fps=24,scale=16:9,format=gray', '-f', 'rawvideo', '-');
+    const src = gray('-ss', String(base - 6), '-t', '12', '-i', media(GOOD)), got = gray('-i', out, '-t', '5');
+    const frame = (buf, i) => buf.subarray(i * 144, i * 144 + 144);
+    const dist = (a, b) => a.reduce((s, v, k) => s + Math.abs(v - b[k]), 0) / 144;
+    const lags = [];
+    for (let i = 12; i < got.length / 144 - 1; i += 6) {
+        const d = Array.from({ length: src.length / 144 }, (_, j) => dist(frame(got, i), frame(src, j)));
+        const j = d.indexOf(Math.min(...d));
+        lags.push((base - 6 + j / 24) - (base + i / 24));   // source time of the frame minus where it plays
+    }
+    lags.sort((a, b) => a - b);
+    const lag = lags[lags.length >> 1];
+    assert.ok(Math.abs(lag) < 0.25, `picture ${lag.toFixed(2)} s off the timeline`);
+});
 
 test('subtitle alignment on a full film: Tears of Steel subtitle 3 s late is found', async () => {
     const film = media('01_Tears of Steel (2012) 720p.mov');

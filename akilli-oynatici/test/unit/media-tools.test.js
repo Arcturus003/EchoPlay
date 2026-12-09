@@ -19,6 +19,7 @@ test('watch state: saved positions read back; missing or broken file gives an em
 
     fs.writeFileSync(file, '{"positions": {"C:\\\\a.mkv": 12');   // cut off mid-write
     assert.deepStrictEqual(mt.loadState(file), empty);
+    assert.strictEqual(fs.readFileSync(file + '.bad', 'utf8'), '{"positions": {"C:\\\\a.mkv": 12', 'corrupt file not kept');
     fs.rmSync(dir, { recursive: true, force: true });
 });
 

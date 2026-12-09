@@ -307,6 +307,17 @@
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     }
 
+    // A phone GPU runs Anime4K at ~1 fps or stops drawing at all, which freezes the page. Checked from a timer,
+    // since a stalled GPU stops the frame callbacks too: under 12 drawn frames a second while playing drops it.
+    function a4kTooSlow() {
+        const v = state.video;   // paused, buffering or seeking draws nothing either: not the GPU's fault
+        if (!state.a4k || v.paused || v.seeking || v.readyState < 3 || document.hidden) { state.a4kWatch = null; return false; }
+        const now = performance.now(), drawn = state.drawn || 0, w = state.a4kWatch || (state.a4kWatch = { t: now, n: drawn });
+        if (now - w.t < 3000) return false;
+        state.a4kWatch = null;
+        return (drawn - w.n) * 1000 / (now - w.t) < 12;
+    }
+
     function a4kFailed(e) {
         console.warn('[VideoEnhancer] Anime4K', e);
         const cb = state && state.onA4kFail;
@@ -317,13 +328,14 @@
     function loop() {
         if (!state) return;
         try { draw(); } catch (e) { const fail = state.onFail; stop(); fail && fail(e); return; }
+        state.drawn = (state.drawn || 0) + 1;
         renderCues();
         state.handle = state.video.requestVideoFrameCallback ? state.video.requestVideoFrameCallback(loop) : requestAnimationFrame(loop);
     }
 
     // Native cues render inside the <video>, under the canvas: hide them and draw the active ones here
-    function renderCues() {
-        const { video, cueBox, owned } = state;
+    function renderCues(st = state) {
+        const { video, cueBox, owned } = st;
         for (const t of video.textTracks) if (t.mode === 'showing') { t.mode = 'hidden'; owned.add(t); }
         const on = subsOn();
         const lines = [];
@@ -332,7 +344,31 @@
             .replace(/&lt;(\/?)(i|b|u)&gt;/g, '<$1$2>').replace(/&lt;[^&]*&gt;/g, '');
         const wrapped = html ? `<span>${html}</span>` : '';
         // Compare with what was written: reading innerHTML serializes the box on every frame
-        if (state.cueHtml !== wrapped) cueBox.innerHTML = state.cueHtml = wrapped;
+        if (st.cueHtml !== wrapped) cueBox.innerHTML = st.cueHtml = wrapped;
+    }
+
+    // Android Chrome draws <track> cues in the system caption style (Accessibility > Caption preferences) and ignores
+    // ::cue, so the subtitle settings did nothing there. Draw them ourselves, as over the canvas; the canvas takes over when it runs.
+    const ownCues = /Android/i.test(navigator.userAgent);
+    let cueOnly = null;
+    function startCueOnly(video) {
+        if (!ownCues || cueOnly || state) return;
+        const cueBox = document.createElement('div');
+        cueBox.className = 'enhance-cues';
+        video.after(cueBox);
+        const st = cueOnly = { video, cueBox, owned: new Set(), onRemoveTrack: (e) => st.owned.delete(e.track) };
+        video.textTracks.addEventListener('removetrack', st.onRemoveTrack);
+        st.timer = setInterval(() => renderCues(st), 100);
+        renderCues(st);
+    }
+    function stopCueOnly() {
+        if (!cueOnly) return;
+        const { video, cueBox, owned, timer, onRemoveTrack } = cueOnly;
+        clearInterval(timer);
+        video.textTracks.removeEventListener('removetrack', onRemoveTrack);
+        for (const t of owned) if (t.mode === 'hidden' && subsOn()) t.mode = 'showing';   // the canvas loop adopts them at once
+        cueBox.remove();
+        cueOnly = null;
     }
 
     const neutral = (o) => !(o.sharp > 0) && !(o.denoise > 0) && !o.deband && (!o.look || o.look === 'none') && !o.anime4k;
@@ -345,7 +381,8 @@
      */
     function configure(video, opts, onFail, onA4kFail) {
         opts = Object.assign({ sharp: 0, denoise: 0, deband: false, look: 'none', anime4k: false }, opts);
-        if (neutral(opts)) { stop(); return true; }
+        if (neutral(opts)) { stop(); startCueOnly(video); return true; }
+        stopCueOnly();
         if (!state && !create(video)) return false;
         state.opts = opts;
         state.onFail = onFail; state.onA4kFail = onA4kFail;
@@ -398,7 +435,11 @@
         state.onResize = () => { try { draw(); } catch (e) {} };
         window.addEventListener('resize', state.onResize);
         // Frames stop while paused, but the subtitle can still change (turned off, another file loaded)
-        state.cueTimer = setInterval(() => { if (state && state.video.paused) renderCues(); }, 250);
+        state.cueTimer = setInterval(() => {
+            if (!state) return;
+            if (state.video.paused) renderCues();
+            if (a4kTooSlow()) a4kFailed(new Error('slow'));
+        }, 250);
         loop();
         return true;
     }
