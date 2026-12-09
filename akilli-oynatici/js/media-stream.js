@@ -191,7 +191,10 @@
                     while (gen === state.generation) {
                         try { sb.appendBuffer(value); state.lastAppend = Date.now(); break; } catch (e) {
                             if (e.name !== 'QuotaExceededError') throw e;
-                            const keep = videoElement.currentTime - 2;
+                            // remove() also drops frames up to the next keyframe after its end: a 2 s margin
+                            // cut into the playing GOP (4 s keyframes in a 1440p episode), froze the picture and
+                            // set off a pipeline rebuild every ~9 s. Stay one long GOP (~10 s) behind.
+                            const keep = videoElement.currentTime - 15;
                             if (sb.buffered.length && sb.buffered.start(0) < keep) { sb.remove(0, keep); await waitIdle(sb); }
                             else await new Promise(r => { state.resume = r; });
                         }
