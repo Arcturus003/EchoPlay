@@ -971,7 +971,10 @@
     video.addEventListener('error', () => {
         if (video.error) {
             console.warn('Video oynatma hatası:', video.error);
-            showFeedback('<i class="ph-bold ph-warning-circle"></i> Video formatı/codec desteklenmiyor', window.innerWidth / 2);
+            // Android without all-files access: the file can't be read at all, so it isn't a codec problem
+            const noAccess = document.getElementById('splashAccessBtn').style.display !== 'none';
+            showFeedback(noAccess ? '<i class="ph-bold ph-lock-key"></i> Dosyaya erişilemedi: dosya erişimine izin ver'
+                : '<i class="ph-bold ph-warning-circle"></i> Video formatı/codec desteklenmiyor', window.innerWidth / 2);
         }
     });
 

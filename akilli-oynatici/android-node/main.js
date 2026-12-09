@@ -27,7 +27,7 @@ const { createHandlers } = require('./handlers.js');
 
 const handlers = createHandlers({
     dataDir: app.datadir(),
-    picturesDir: '/storage/emulated/0/Pictures/EchoPlay',
+    picturesDir: '/storage/emulated/0/Pictures',   // media-tools adds EchoPlay/
     fontDirs: ['/system/fonts'],
     platform: 'android'
 });
@@ -69,8 +69,13 @@ const fileServer = http.createServer((req, res) => {
     const u = new URL(req.url, 'http://127.0.0.1');
     const file = u.searchParams.get('path');
     if (u.pathname !== '/file' || u.searchParams.get('token') !== TOKEN || !file) { res.writeHead(403); return res.end(); }
-    fs.stat(file, (err, st) => {
-        if (err || !st.isFile()) { res.writeHead(404); return res.end(); }
+    // open before stat: without all-files access stat works but open fails (EACCES), and an
+    // unhandled stream error would take the whole Node process down
+    fs.open(file, 'r', (oerr, fd) => {
+    if (oerr) { res.writeHead(oerr.code === 'ENOENT' ? 404 : 403); return res.end(); }
+    const fail = (code, headers) => { fs.close(fd, () => {}); res.writeHead(code, headers); res.end(); };
+    fs.fstat(fd, (err, st) => {
+        if (err || !st.isFile()) return fail(404);
         const headers = {
             'Content-Type': TYPES[path.extname(file).toLowerCase()] || 'application/octet-stream',
             'Accept-Ranges': 'bytes',
@@ -81,14 +86,15 @@ const fileServer = http.createServer((req, res) => {
         let start = 0, end = st.size - 1, status = 200;
         if (m && (m[1] || m[2])) {
             if (m[1]) { start = +m[1]; if (m[2]) end = Math.min(+m[2], end); } else start = Math.max(0, st.size - +m[2]);
-            if (start > end || start >= st.size) { res.writeHead(416, { 'Content-Range': `bytes */${st.size}` }); return res.end(); }
+            if (start > end || start >= st.size) return fail(416, { 'Content-Range': `bytes */${st.size}` });
             status = 206;
             headers['Content-Range'] = `bytes ${start}-${end}/${st.size}`;
         }
         headers['Content-Length'] = end - start + 1;
+        if (req.method === 'HEAD') return fail(status, headers);
         res.writeHead(status, headers);
-        if (req.method === 'HEAD') return res.end();
-        fs.createReadStream(file, { start, end }).pipe(res);
+        fs.createReadStream(null, { fd, start, end }).on('error', () => res.destroy()).pipe(res);
+    });
     });
 });
 
