@@ -1361,7 +1361,14 @@
     const filesApi = window.electronAPI;
     if (filesApi && filesApi.hasAllFilesAccess) {
         const accessBtn = document.getElementById('splashAccessBtn');
-        const check = async () => { accessBtn.style.display = (await filesApi.hasAllFilesAccess()) ? 'none' : ''; };
+        let hadAccess = null;
+        const check = async () => {
+            const has = await filesApi.hasAllFilesAccess();
+            accessBtn.style.display = has ? 'none' : '';
+            // Just granted: reload, so the saved history in Documents/ (unreadable until now) is merged in
+            if (hadAccess === false && has) location.reload();
+            hadAccess = has;
+        };
         accessBtn.addEventListener('click', (e) => { e.stopPropagation(); filesApi.requestAllFilesAccess(); });
         document.addEventListener('visibilitychange', () => { if (!document.hidden) check(); });   // back from Settings
         check();
