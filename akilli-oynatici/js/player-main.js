@@ -491,23 +491,12 @@
         currentMediaTracks = meta || { audioTracks: [], subtitleTracks: [] };
         activeAudioTrackIndex = 0;
 
-        const badge = document.getElementById('activeAudioCodecBadge');
         const audioList = document.getElementById('audioTracksList');
         const subList = document.getElementById('subtitleTracksList');
 
         if (!audioList || !subList) return;
 
-        // Ses Rozeti Güncelle
-        if (badge) {
-            if (meta && meta.audioTracks && meta.audioTracks.length > 0) {
-                const firstAudio = meta.audioTracks[0];
-                badge.textContent = `${(firstAudio.codec || 'SES').toUpperCase()} ${firstAudio.channels || 2}ch`;
-                badge.style.color = '';
-            } else {
-                badge.textContent = 'Varsayılan';
-                badge.style.color = '';
-            }
-        }
+        setAudioBadge(meta && meta.audioTracks && meta.audioTracks[0]);
 
         // Ses Parçalarını Doldur: with one track there is nothing to pick, so the column is hidden
         const audioTracks = (meta && meta.audioTracks) || [];
@@ -556,9 +545,15 @@
     }
 
     // quiet: the language the user picked before, applied on open; only a switch they make now is announced
+    function setAudioBadge(track) {
+        const badge = document.getElementById('activeAudioCodecBadge');
+        if (badge) badge.textContent = track ? `${(track.codec || 'SES').toUpperCase()} ${track.channels || 2}ch` : 'Varsayılan';
+    }
+
     async function switchAudioTrack(track, trackIndex, quiet = false) {
         if (trackIndex === activeAudioTrackIndex) return;
         activeAudioTrackIndex = trackIndex;
+        setAudioBadge(track);
 
         document.querySelectorAll('#audioTracksList .menu-btn').forEach((b, i) => {
             b.classList.toggle('active', i === trackIndex);
@@ -968,9 +963,12 @@
         checkStartVAD();
     });
 
+    let lastErrorToast = 0;   // a failed open can load twice (two errors): one toast is enough
     video.addEventListener('error', () => {
         if (video.error) {
             console.warn('Video oynatma hatası:', video.error);
+            if (Date.now() - lastErrorToast < 2000) return;
+            lastErrorToast = Date.now();
             // Android without all-files access: the file can't be read at all, so it isn't a codec problem
             const noAccess = document.getElementById('splashAccessBtn').style.display !== 'none';
             showFeedback(noAccess ? '<i class="ph-bold ph-lock-key"></i> Dosyaya erişilemedi: dosya erişimine izin ver'
