@@ -153,11 +153,18 @@ public class FilesPlugin extends Plugin {
         // "msf:123"); the MediaStore files table holds them all, with the real path in _data
         String rowId = PickedIds.mediaStoreId(ret.getString("docId"));
         if (rowId != null) {
-            try (Cursor c = getContext().getContentResolver().query(MediaStore.Files.getContentUri("external"),
-                    new String[] { "_data" }, "_id=?", new String[] { rowId }, null)) {
+            // The row's own URI: a query over the whole table hides other apps' videos, the row URI doesn't
+            String kind = ret.getString("docId").substring(0, ret.getString("docId").indexOf(':'));
+            Uri table = "video".equals(kind) ? MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+                : "audio".equals(kind) ? MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+                : "image".equals(kind) ? MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+                : MediaStore.Files.getContentUri("external");
+            try (Cursor c = getContext().getContentResolver().query(android.content.ContentUris.withAppendedId(table, Long.parseLong(rowId)),
+                    new String[] { "_data" }, null, null, null)) {
                 String p = (c != null && c.moveToFirst()) ? c.getString(0) : null;
                 if (p != null && p.startsWith("/")) ret.put("path", p);
-            } catch (Exception ignored) { }
+                else android.util.Log.w("EchoPlay", "MediaStore has no path for " + rowId + " (rows: " + (c == null ? -1 : c.getCount()) + ")");
+            } catch (Exception e) { android.util.Log.w("EchoPlay", "MediaStore lookup failed", e); }
         }
         String name = uri.getLastPathSegment();
         if ("content".equals(uri.getScheme())) {

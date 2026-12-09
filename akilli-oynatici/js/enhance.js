@@ -506,6 +506,10 @@
         });
     }
 
-    window.VideoEnhancer = { configure, stop, previewLooks, LOOKS, webgpuAvailable,
+    // The player saw the picture freeze with Anime4K on: too heavy for this GPU. a4kTooSlow can't see it,
+    // a stalled video isn't "playing" (readyState < 3), and the stall comes back after every rebuild.
+    function anime4kFroze() { if (state && state.a4k) a4kFailed(new Error('slow')); }
+
+    window.VideoEnhancer = { configure, stop, previewLooks, LOOKS, webgpuAvailable, anime4kFroze,
         get active() { return !!state; }, get anime4kActive() { return !!(state && state.a4k); } };
 })(window);
