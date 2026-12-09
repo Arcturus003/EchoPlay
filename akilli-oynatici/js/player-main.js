@@ -1047,6 +1047,7 @@
         lastFreezeRecoverAt = Date.now();
         freezeSnap = null;
         console.warn('[EchoPlay] Görüntü donması algılandı, oynatma hattı yeniden kuruluyor:', t.toFixed(2));
+        if (window.VideoEnhancer && VideoEnhancer.anime4kActive) VideoEnhancer.anime4kFroze();
         rebuildPipeline(t);
     }, 700);
 
@@ -1499,6 +1500,12 @@
         document.body.removeChild(a);
         showFeedback('<i class="ph-bold ph-download-simple"></i> İndirme başladı', window.innerWidth / 2);
     });
+    // Android: the file is already on the phone (the link only opened Chrome on a blob it can't load),
+    // and the WebView has no picture-in-picture
+    if (window.electronAPI && window.electronAPI.platform === 'android') {
+        document.getElementById('downloadBtn').style.display = 'none';
+        pipBtn.style.display = 'none';
+    }
 
 
     // Klavye Kısayolları
