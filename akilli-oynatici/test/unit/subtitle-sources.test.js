@@ -32,6 +32,14 @@ test('ranking: the same release from two sources is listed once', () => {
     assert.strictEqual(r.length, 1);
 });
 
+test('fingerprint: one file from two sites matches; a resynced copy does not', () => {
+    const a = s.toVtt('1\r\n00:00:01,000 --> 00:00:02,000\r\n<i>Merhaba</i> dünya\r\n');
+    const b = s.toVtt('1\n00:00:01,000 --> 00:00:02,000\nMerhaba dünya\n');
+    const shifted = s.toVtt('1\n00:00:01,500 --> 00:00:02,500\nMerhaba dünya\n');
+    assert.strictEqual(s.subtitleFingerprint(a), s.subtitleFingerprint(b));
+    assert.notStrictEqual(s.subtitleFingerprint(a), s.subtitleFingerprint(shifted));
+});
+
 // Synthetic "film": 10 min of speech bursts (seeded, so the test is repeatable). Cues are the
 // bursts as a subtitle would time them; the aligner must undo a known shift / frame-rate stretch.
 function film(seed = 7) {

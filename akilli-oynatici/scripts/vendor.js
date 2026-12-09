@@ -1,6 +1,6 @@
 // Copies pinned front-end deps into vendor/ (committed, so the app works offline)
 // and optionally mirrors the renderer into web-build/ for the Netlify version.
-// Usage: node scripts/vendor.js [--web]
+// Usage: node scripts/vendor.js [--web [--android]] [--ext]
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -33,6 +33,20 @@ if (process.argv.includes('--web')) {
     fs.rmSync(web, { recursive: true, force: true });
     for (const item of ['index.html', 'icon.png', 'js', 'vendor']) fs.cpSync(path.join(root, item), path.join(web, item), { recursive: true });
     console.log('web-build/ updated');
+    // APK: the Capacitor Node plugin runs web-build/nodejs (Node side of the desktop main process)
+    if (process.argv.includes('--android')) {
+        const node = path.join(web, 'nodejs');
+        fs.cpSync(path.join(root, 'android-node'), node, { recursive: true });
+        // handlers.js and what it requires, in the same layout ('./js/metadata.js', 'models/sh.rnnn')
+        for (const item of ['handlers.js', 'stream-server.js', 'subtitle-sources.js', 'media-tools.js', 'run-pure.js',
+            'js/metadata.js', 'js/subtitle-engine.js', 'models']) {
+            fs.cpSync(path.join(root, item), path.join(node, item), { recursive: true });
+        }
+        // API keys stay out of git; a build without them skips those subtitle sources
+        const keys = path.join(root, 'subtitle-keys.json');
+        if (fs.existsSync(keys)) fs.copyFileSync(keys, path.join(node, 'subtitle-keys.json'));
+        console.log('web-build/nodejs/ updated');
+    }
 }
 
 // The browser extension plays videos with the same player (player.html = index.html)

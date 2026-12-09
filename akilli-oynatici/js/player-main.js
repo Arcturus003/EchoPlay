@@ -122,7 +122,7 @@
         activeAudioTrackIndex = Math.max(0, hls.audioTrack);
         document.querySelectorAll('#audioTracksList .menu-btn').forEach((b, i) => b.classList.toggle('active', i === activeAudioTrackIndex));
         const pref = window.preferredAudioTrack && preferredAudioTrack(audio);
-        if (pref) switchAudioTrack(pref, audio.indexOf(pref));
+        if (pref) switchAudioTrack(pref, audio.indexOf(pref), true);
     }
 
     // =========================================================================
@@ -130,6 +130,8 @@
     // =========================================================================
     let parsedDialogues = [];
     let currentSubUrl = '';   // the search candidate the user picked, '' for any other subtitle
+    let currentSubFile = '';  // a subtitle file the user loaded from disk (its path on desktop), '' for any other
+    const syncRemoveBtn = () => { document.getElementById('removeSubBtn').hidden = !currentSubFile; };
 
     // Which subtitle is loaded, independent of its shift: to tell whether a saved shift applies to it
     function subSignature() { return parsedDialogues.length ? parsedDialogues.length + '|' + parsedDialogues[0].text : ''; }
@@ -172,6 +174,8 @@
         parsedDialogues = [];
         subtitleSyncOffset = 0;
         currentSubUrl = '';
+        currentSubFile = '';
+        syncRemoveBtn();
         for (const t of video.textTracks) t.mode = 'disabled';
         // Remove, not just hide: a <track default> is switched back on when the next video loads
         const track = document.getElementById('subtitleTrack');
@@ -185,6 +189,8 @@
             parsedDialogues = SubtitleEngine.parseVttCues(vttText);
             subtitleSyncOffset = 0;
             currentSubUrl = '';
+            currentSubFile = '';
+            syncRemoveBtn();
         }
         // A shift (G/H, smart sync) re-applies the cues: a subtitle turned off ("Kapalı") stays off
         SubtitleEngine.applyToVideo(parsedDialogues, video, label, !(isSyncAdjustment && currentSubtitleMode === 'off'));
@@ -207,7 +213,7 @@
 
             showFeedback(`<i class="ph-bold ph-spinner-gap"></i> Altyazı aranıyor...`, window.innerWidth / 2);
             
-            // Desktop: multi-source search in the main process (OpenSubtitles V3 + Addic7ed, ranked by hash/release/audio)
+            // Desktop: multi-source search in the main process (OpenSubtitles V3 + TürkçeAltyazı + Addic7ed, plus Wyzie/SubSource/SubDL when their key ships; ranked by hash/release/audio)
             if (window.electronAPI && typeof window.electronAPI.findSubtitles === 'function') {
                 const plainMeta = { title: meta.title, season: meta.season, episode: meta.episode, imdb: meta.imdb };
                 const result = await window.electronAPI.findSubtitles(currentLocalVideoPath || '', plainMeta, !!customMeta);
@@ -398,33 +404,62 @@
     const uploadSubBtn = document.getElementById('uploadSubBtn');
     const subFileInput = document.getElementById('subFileInput');
     uploadSubBtn.addEventListener('click', (e) => { e.stopPropagation(); subFileInput.click(); });
-    subFileInput.addEventListener('change', (e) => {
-        const file = e.target.files[0];
-        if (!file) return;
-        const reader = new FileReader();
-        reader.onload = function(evt) {
-            const buffer = evt.target.result;
-            // Same decoder for every subtitle: UTF-16 BOM, UTF-8, else Windows-1254
-            let content = SubtitleEngine.decodeBuffer(buffer);
-            if (/\.(ass|ssa)$/i.test(file.name) && window.EchoAss) {
-                EchoAss.load(content, file.name);
-                document.getElementById('subtitleTracksList').querySelectorAll('.menu-btn').forEach(b => b.classList.remove('active'));
-                uploadSubBtn.classList.add('active');
-                closeAllMenus();
-                return;
-            }
-            if (file.name.toLowerCase().endsWith('.srt')) {
+    // A subtitle file from disk. source: its path on desktop (remembered for the video), else its name
+    function loadSubtitleFile(buffer, name, source, quiet) {
+        // Same decoder for every subtitle: UTF-16 BOM, UTF-8, else Windows-1254
+        let content = SubtitleEngine.decodeBuffer(buffer);
+        if (/\.(ass|ssa)$/i.test(name) && window.EchoAss) {
+            EchoAss.load(content, name);
+        } else {
+            if (name.toLowerCase().endsWith('.srt')) {
                 content = content.replace(/(\d{2}:\d{2}:\d{2}),(\d{3})/g, '$1.$2');
                 content = "WEBVTT\n\n" + content;
             }
             currentSubtitleMode = 'auto';
             applySubtitle(content, 'Özel Altyazı');
-            document.getElementById('subtitleTracksList').querySelectorAll('.menu-btn').forEach(b => b.classList.remove('active'));
-            uploadSubBtn.classList.add('active');
-            closeAllMenus();
-            showFeedback(`<i class="ph-bold ph-upload-simple"></i> Altyazı yüklendi (${parsedDialogues.length} diyalog)`, window.innerWidth / 2);
-        };
+        }
+        currentSubFile = source || name;
+        syncRemoveBtn();
+        document.getElementById('subtitleTracksList').querySelectorAll('.menu-btn').forEach(b => b.classList.remove('active'));
+        uploadSubBtn.classList.add('active');
+        if (quiet) return;
+        closeAllMenus();
+        showFeedback(`<i class="ph-bold ph-upload-simple"></i> Altyazı yüklendi${parsedDialogues.length ? ` (${parsedDialogues.length} diyalog)` : ''}`, window.innerWidth / 2);
+    }
+    subFileInput.addEventListener('change', (e) => {
+        const file = e.target.files[0];
+        if (!file) return;
+        const path = window.electronAPI && typeof window.electronAPI.getPathForFile === 'function' ? window.electronAPI.getPathForFile(file) : '';
+        const reader = new FileReader();
+        reader.onload = (evt) => loadSubtitleFile(evt.target.result, file.name, path);
         reader.readAsArrayBuffer(file);
+        subFileInput.value = '';   // the same file again must fire change
+    });
+    // Reopening a video: the subtitle file loaded for it last time, read again from disk (true if it loaded)
+    async function loadSavedSubtitleFile(filePath) {
+        const src = videoSrc;
+        const buf = await window.electronAPI.readSubtitleFile(filePath).catch(() => null);
+        if (!buf || src !== videoSrc) return false;
+        loadSubtitleFile(buf, filePath.split(/[\\/]/).pop(), filePath, true);
+        return true;
+    }
+    window.loadSavedSubtitleFile = loadSavedSubtitleFile;
+    // Kaldır: the uploaded subtitle goes away, and the video forgets it
+    document.getElementById('removeSubBtn').addEventListener('click', (e) => {
+        e.stopPropagation();
+        window.echoHooks.onResetSubtitles && window.echoHooks.onResetSubtitles();
+        parsedDialogues = [];
+        subtitleSyncOffset = 0;
+        currentSubFile = '';
+        for (const t of video.textTracks) t.mode = 'disabled';
+        const track = document.getElementById('subtitleTrack');
+        if (track) track.remove();
+        currentSubtitleMode = 'off';
+        document.querySelectorAll('#subtitleTracksList .menu-btn').forEach(b => b.classList.toggle('active', b.dataset.subMode === 'off'));
+        uploadSubBtn.classList.remove('active');
+        if (window.forgetSavedSubtitle) forgetSavedSubtitle();
+        syncRemoveBtn();
+        showFeedback('<i class="ph-bold ph-x"></i> Altyazı kaldırıldı', window.innerWidth / 2);
     });
 
     // =========================================================================
@@ -520,7 +555,8 @@
         }
     }
 
-    async function switchAudioTrack(track, trackIndex) {
+    // quiet: the language the user picked before, applied on open; only a switch they make now is announced
+    async function switchAudioTrack(track, trackIndex, quiet = false) {
         if (trackIndex === activeAudioTrackIndex) return;
         activeAudioTrackIndex = trackIndex;
 
@@ -532,7 +568,7 @@
         const wasPaused = video.paused;
 
         if (window.electronAPI && typeof window.electronAPI.getTransmuxStreamUrl === 'function' && currentLocalVideoPath) {
-            showFeedback(`<i class="ph-bold ph-waveform"></i> ${escapeHtml(track.title || 'Ses')} akışına geçiliyor...`, window.innerWidth / 2);
+            if (!quiet) showFeedback(`<i class="ph-bold ph-waveform"></i> ${escapeHtml(track.title || 'Ses')} akışına geçiliyor...`, window.innerWidth / 2);
             if (activeTransmux) {
                 await activeTransmux.setAudioIndex(track.audioIndex);
             } else {
@@ -560,6 +596,8 @@
     window.markSubtitleButton = markSubtitleButton;
 
     async function selectEmbeddedSubtitle(sub, btnElement) {
+        currentSubFile = '';
+        syncRemoveBtn();
         if (window.echoHooks.onSelectEmbeddedSubtitle && await window.echoHooks.onSelectEmbeddedSubtitle(sub, btnElement)) return;
         if (window.electronAPI && typeof window.electronAPI.extractEmbeddedSubtitle === 'function' && currentLocalVideoPath) {
             showFeedback(`<i class="ph-bold ph-download-simple"></i> Altyazı ayıklanıyor: ${escapeHtml(sub.title)}`, window.innerWidth / 2);
@@ -968,9 +1006,12 @@
     // The file's duration can run seconds past its last frame (stream-server videoEnd): end the video there
     // instead of showing a frozen frame to the end. Same for the ffmpeg stream, once it ended (endOfStream).
     video.addEventListener('timeupdate', () => {
-        const m = currentMediaTracks, tail = m.duration - m.videoEnd;
-        if (!(m.videoEnd > 0) || !(tail > 1) || video.ended || video.seeking || !isFinite(video.duration)) return;
-        if (video.currentTime >= video.duration - tail) video.currentTime = video.duration;
+        // Measured against where the picture stops, not the probed length: once the stream ended, the element's
+        // duration is already the picture's, and "duration - tail" went negative (a 90 s cut with its subtitle
+        // track running to 629 s jumped to the end two seconds in)
+        const m = currentMediaTracks;
+        if (!(m.videoEnd > 0) || video.ended || video.seeking || !isFinite(video.duration) || video.duration - m.videoEnd <= 1) return;
+        if (video.currentTime >= m.videoEnd) video.currentTime = video.duration;
     });
 
     let freezeCheckBusy = false;
@@ -1159,6 +1200,27 @@
         const pl = document.getElementById('playlistMenu');
         if (pl) pl.classList.remove('show');
     }
+    // Android back button (MainActivity): close a menu, leave full screen, then back to the start
+    // screen. false = nothing left to do here, Android leaves the app.
+    window.echoBack = () => {
+        const pl = document.getElementById('playlistMenu');
+        if (settingsMenu.classList.contains('show') || fansubMenu.classList.contains('show') || (pl && pl.classList.contains('show'))) {
+            closeAllMenus();
+            return true;
+        }
+        if (document.fullscreenElement) { document.exitFullscreen().catch(() => {}); return true; }
+        const splash = document.getElementById('splashScreen');
+        if (splash.style.display === 'none') {
+            // Hide the reel as at first launch (buffering shows it again); the pause handler would re-show it
+            const hideReel = () => { bigPlayBtn.style.display = 'none'; };
+            if (video.paused) hideReel(); else video.addEventListener('pause', hideReel, { once: true });
+            video.pause();
+            splash.style.display = '';
+            window.dispatchEvent(new Event('echo:home'));   // features.js redraws the recent list
+            return true;
+        }
+        return false;
+    };
     
     settingsBtn.addEventListener('click', (e) => {
         e.stopPropagation(); 
@@ -1289,8 +1351,17 @@
     if (splashOpenBtn) {
         splashOpenBtn.addEventListener('click', (e) => {
             e.stopPropagation();
-            localVideoInput.click();
+            chooseVideo();
         });
+    }
+    // Android: ffmpeg needs real paths, which need "all files access"; without it files open the web way
+    const filesApi = window.electronAPI;
+    if (filesApi && filesApi.hasAllFilesAccess) {
+        const accessBtn = document.getElementById('splashAccessBtn');
+        const check = async () => { accessBtn.style.display = (await filesApi.hasAllFilesAccess()) ? 'none' : ''; };
+        accessBtn.addEventListener('click', (e) => { e.stopPropagation(); filesApi.requestAllFilesAccess(); });
+        document.addEventListener('visibilitychange', () => { if (!document.hidden) check(); });   // back from Settings
+        check();
     }
     const nextEpBtn = document.getElementById('nextEpBtn');
     nextEpBtn.addEventListener('click', (e) => {
@@ -1342,6 +1413,8 @@
         fb.className = 'tap-feedback';
         fb.innerHTML = htmlContent;
         fb.style.left = x + 'px';
+        // A newer message in the same spot replaces the one still fading there: stacked, neither could be read
+        videoWrapper.querySelectorAll('.tap-feedback').forEach(o => { if (o.style.left === fb.style.left) o.remove(); });
         videoWrapper.appendChild(fb);
         setTimeout(() => { fb.style.opacity = '0'; }, 500);
         setTimeout(() => { fb.remove(); }, 1000);
@@ -1389,7 +1462,10 @@
         e.stopPropagation();
         if (pipOn) { togglePip(); return; }   // a fullscreen mini window makes no sense: back to normal first
         if (!document.fullscreenElement) {
-            videoWrapper.requestFullscreen().catch(err => console.log(err.message));
+            videoWrapper.requestFullscreen()
+                // Phones: a wide video turns the screen sideways (desktop browsers refuse the lock; that's fine)
+                .then(() => { if (video.videoWidth >= video.videoHeight && screen.orientation && screen.orientation.lock) return screen.orientation.lock('landscape').catch(() => {}); })
+                .catch(err => console.log(err.message));
         } else {
             document.exitFullscreen();
         }
@@ -1564,11 +1640,17 @@
     // =========================================================================
     const localVideoInput = document.getElementById('localVideoInput');
     const openLocalVideoBtn = document.getElementById('openLocalVideoBtn');
+    // Android's native picker gives a path (ffmpeg, next episode); '' = cancelled, null = use the web input
+    function chooseVideo() {
+        const api = window.electronAPI;
+        if (!api || !api.pickFile) { localVideoInput.click(); return; }
+        api.pickFile().then(p => { if (p) api.openPath(p); else if (p === null) localVideoInput.click(); });
+    }
 
     if (openLocalVideoBtn && localVideoInput) {
         openLocalVideoBtn.addEventListener('click', (e) => {
             e.stopPropagation();
-            localVideoInput.click();
+            chooseVideo();
         });
 
         localVideoInput.addEventListener('change', (e) => {
@@ -1626,6 +1708,21 @@
         setTimeout(() => { splash.style.display = 'none'; splash.classList.remove('dim'); }, 760);
     }
 
+    // Web has no ffmpeg: a file whose audio the browser can't decode (AC3, DTS in MKV) plays silent with no error.
+    // Chrome counts decoded audio bytes; none after 3 s of playback means the sound can't be played here.
+    function warnIfSilent(url) {
+        if (!('webkitAudioDecodedByteCount' in video)) return;
+        const played = () => { let s = 0; for (let i = 0; i < video.played.length; i++) s += video.played.end(i) - video.played.start(i); return s; };
+        const check = () => {
+            if (videoSrc !== url) return video.removeEventListener('timeupdate', check);
+            if (played() < 3) return;
+            video.removeEventListener('timeupdate', check);
+            if (video.webkitAudioDecodedByteCount === 0)
+                showFeedback(`<div style="font-size:16px; line-height:1.4; white-space:normal;"><i class="ph-bold ph-speaker-slash" style="color:#c9bcab;"></i><br>Bu dosyanın sesi tarayıcıda çalınamıyor<br><span style="font-size:12px; opacity:0.8;">(AC3/DTS ses: masaüstü uygulamasında açın)</span></div>`, window.innerWidth / 2);
+        };
+        video.addEventListener('timeupdate', check);
+    }
+
     let activeUserVideoUrl = null;
     function loadUserVideo(file) {
         window.echoHooks.onLoadUserVideo && window.echoHooks.onLoadUserVideo(file);
@@ -1646,7 +1743,7 @@
         videoSrc = sourceUrl;
         const useProbe = !!(window.electronAPI && typeof window.electronAPI.probeMedia === 'function' && rawPath);
         if (useProbe) openLocalFile(sourceUrl, rawPath);
-        else loadMediaSource(sourceUrl, rawPath);
+        else { loadMediaSource(sourceUrl, rawPath); warnIfSilent(sourceUrl); }
         
         currentMeta = detectVideoMetadata(file.name);
         document.getElementById("videoTitle").textContent = currentMeta.displayTitle;
@@ -1720,24 +1817,42 @@
 
     // Desktop: probe first, then either play the file directly or through the ffmpeg transmux stream
     let activeTransmux = null;
+    let transmuxDead = false;   // the stream's fetch failed (see visibilitychange below)
     const AV1_STREAM = 'video/mp4; codecs="av01.0.08M.10, mp4a.40.2"';
+    // hev1: the sample entry ffmpeg's mp4 muxer writes for a copied HEVC stream
+    const HEVC_STREAM = 'video/mp4; codecs="hev1.1.6.L150.90, mp4a.40.2"';
     function startTransmux(filePath, meta, audioIndex, start = 0) {
         setQualityLevels([]);
         // AV1 is copied into the stream; where MSE can't take it, it is re-encoded like other codecs
         const av1 = meta.videoCodec === 'av1' && !meta.needsVideoTranscode;
         if (av1 && !(window.MediaSource && MediaSource.isTypeSupported(AV1_STREAM))) meta.needsVideoTranscode = true;
+        // HEVC is copied only on Android (stream-server videoNeedsTranscode), the same way as AV1
+        const hevc = meta.videoCodec === 'hevc' && !meta.needsVideoTranscode;
+        if (hevc && !(window.MediaSource && MediaSource.isTypeSupported(HEVC_STREAM))) meta.needsVideoTranscode = true;
+        if (meta.videoUnsupported && meta.needsVideoTranscode) showFeedback('<i class="ph-bold ph-warning"></i> Bu videonun görüntüsü bu cihazda çözülemiyor', window.innerWidth / 2);
         activeTransmux = MediaStreamAdapter.loadTransmux(video, {
             duration: meta.duration,
             videoEnd: meta.videoEnd,
             audioIndex,
             audioOnly: !meta.videoCodec,
             start,
-            videoType: av1 && !meta.needsVideoTranscode ? AV1_STREAM : undefined,
+            videoType: meta.needsVideoTranscode ? undefined : av1 ? AV1_STREAM : hevc ? HEVC_STREAM : undefined,
             getUrl: (start, audio) => window.electronAPI.getTransmuxStreamUrl(filePath, audio, start, meta.needsVideoTranscode, window.echoAudioDelay || 0),
-            onError: () => showFeedback('<i class="ph-bold ph-warning"></i> Canlı çözümleme durdu', window.innerWidth / 2)
+            onError: () => {
+                transmuxDead = true;
+                showFeedback('<i class="ph-bold ph-warning"></i> Canlı çözümleme durdu', window.innerWidth / 2);
+            }
         });
+        transmuxDead = false;
         return activeTransmux;
     }
+    // Back from the background (Android may stop Node's ffmpeg meanwhile): a dead stream is fetched
+    // again from where the video stands
+    document.addEventListener('visibilitychange', () => {
+        if (document.hidden || !transmuxDead || !activeTransmux) return;
+        transmuxDead = false;
+        if (!activeTransmux.restart()) rebuildPipeline(video.currentTime);
+    });
 
     async function openLocalFile(url, filePath) {
         activeTransmux = null;
@@ -1749,10 +1864,9 @@
         updateTrackMenus(meta, filePath);   // null meta: no tracks, rather than the previous file's
         if (meta && meta.needsTransmux) {
             startTransmux(filePath, meta, 0);
-            const msg = meta.needsVideoTranscode
-                ? '<i class="ph-bold ph-lightning"></i> Video canlı dönüştürülüyor...'
-                : '<i class="ph-bold ph-waveform"></i> AC3/DTS Canlı Çözümleniyor...';
-            showFeedback(msg, window.innerWidth / 2);
+            // Only the picture's re-encoding is worth a word (it costs CPU and a slower start); a converted
+            // sound track plays like any other
+            if (meta.needsVideoTranscode) showFeedback('<i class="ph-bold ph-lightning"></i> Video canlı dönüştürülüyor...', window.innerWidth / 2);
             return;
         }
         loadMediaSource(url, filePath);
@@ -1791,7 +1905,7 @@
         activeAudioTrackIndex = Math.max(0, hls.audioTrack);
         document.querySelectorAll('#audioTracksList .menu-btn').forEach((b, i) => b.classList.toggle('active', i === activeAudioTrackIndex));
         const pref = window.preferredAudioTrack && preferredAudioTrack(audio);
-        if (pref) switchAudioTrack(pref, audio.indexOf(pref));
+        if (pref) switchAudioTrack(pref, audio.indexOf(pref), true);
     }
     
     // Kalite only picks between the renditions an HLS source offers; it can't add detail.

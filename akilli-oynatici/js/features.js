@@ -148,7 +148,8 @@
             anime4k: settings.upscale === 'anime4k'
         }, () => fb('<i class="ph-bold ph-warning"></i> Görüntü filtreleri bu videoda kullanılamıyor'), (e) => {
             settings.upscale = 'standard'; saveSettings();
-            fb(`<i class="ph-bold ph-warning"></i> Anime4K çalışmadı${/WebGPU/.test(e && e.message) ? ': ekran kartı WebGPU desteklemiyor' : ''}`);
+            fb(e && e.message === 'slow' ? '<i class="ph-bold ph-warning"></i> Anime4K bu cihazda çok yavaş, kapatıldı'
+                : `<i class="ph-bold ph-warning"></i> Anime4K çalışmadı${/WebGPU/.test(e && e.message) ? ': ekran kartı WebGPU desteklemiyor' : ''}`);
             if (avContent.style.display !== 'none') renderAvTab();
         });
         if (!ok) fb('<i class="ph-bold ph-warning"></i> Ekran kartı WebGL desteklemiyor');
@@ -384,6 +385,20 @@
         ['consolas', 'Consolas', 'Consolas, monospace'], ['courier', 'Courier', "'Courier New', Courier, monospace"],
         ['comic', 'Comic Sans', "'Comic Sans MS', cursive"], ['script', 'El yazısı', "'Segoe Script', cursive"],
         ['smallcaps', 'Küçük harf', "'Trebuchet MS', Arial, sans-serif", 'small-caps']];
+    // A phone aliases most of these to one system font (Segoe UI, Arial, Verdana all draw as Roboto):
+    // keep one tile per look that differs, and always the chosen one
+    let fontLooks = null;
+    function shownFonts() {
+        if (!fontLooks) {
+            const c = document.createElement('canvas').getContext('2d'), seen = new Set();
+            fontLooks = SUB_FONTS.filter(([, , stack, variant]) => {
+                c.font = `${variant || ''} 40px ${stack}`;
+                const k = c.measureText('Aa Ğğ Şş WQ@ 0123 mlli').width.toFixed(2) + (variant || '');
+                return !seen.has(k) && seen.add(k);
+            });
+        }
+        return SUB_FONTS.filter(f => fontLooks.includes(f) || f[0] === settings.subFont);
+    }
     const SUB_COLORS = [['#ffffff', 'Beyaz'], ['#ffeb3b', 'Sarı'], ['#80deea', 'Camgöbeği'], ['#69f0ae', 'Yeşil'],
         ['#448aff', 'Mavi'], ['#ff4081', 'Pembe'], ['#ff5252', 'Kırmızı'], ['#000000', 'Siyah']];
     const SUB_EDGES = [['none', 'Yok'], ['outline', 'Kontur'], ['shadow', 'Gölge'], ['raised', 'Kabarık'], ['depressed', 'Çökük'], ['glow', 'Işıma']];
@@ -551,7 +566,7 @@
             `<div class="sub-presets">${SUB_PRESETS.map(([id, name, p]) => `<button class="sub-preset${preset(p) ? ' active' : ''}" data-act="preset:${id}" aria-pressed="${preset(p)}">`
                 + `<span class="sub-preset-pic"><span style="${subLook(15, { ...SUB_DEFAULTS, subSize: 100, subBgColor: '#000000', ...p }).replace(/"/g, '&quot;')}">Aa</span></span>${name}</button>`).join('')}</div>`,
             head('Yazı tipi'),
-            `<div class="font-grid">${SUB_FONTS.map(([v, n, stack, variant]) => `<button class="font-tile${settings.subFont === v ? ' active' : ''}" data-act="font:${v}" aria-pressed="${settings.subFont === v}">`
+            `<div class="font-grid">${shownFonts().map(([v, n, stack, variant]) => `<button class="font-tile${settings.subFont === v ? ' active' : ''}" data-act="font:${v}" aria-pressed="${settings.subFont === v}">`
                 + `<b style="font-family:${stack.replace(/"/g, '&quot;')};${variant ? 'font-variant:' + variant : ''}">Aa</b>${n}</button>`).join('')}</div>`,
             slider('Boyut', 'subSize', 50, 300, 10),
             row('Kalın', btn('bold:1', 'Açık', settings.subBold) + btn('bold:0', 'Kapalı', !settings.subBold)),
@@ -653,10 +668,12 @@
         state.history.unshift({ key, path: loaded.path, title: loaded.title, t: video.currentTime, dur: video.duration, done: finished, ts: Date.now() });
         state.history = state.history.slice(0, 15);
         // The subtitle and its shift, so reopening the file doesn't undo the user's sync
-        if (parsedDialogues.length) {
+        if (parsedDialogues.length || currentSubFile) {
             state.subs = state.subs || {};
             delete state.subs[key];   // re-insert: keys stay in last-saved order for the cap below
-            state.subs[key] = { sig: subSignature(), offset: subtitleSyncOffset, url: currentSubUrl };
+            // file: a subtitle loaded from disk, by its path (a browser upload has only a name: not kept)
+            const file = /^([a-z]:)?[\\/]/i.test(currentSubFile) ? currentSubFile : undefined;
+            state.subs[key] = { sig: subSignature(), offset: subtitleSyncOffset, url: currentSubUrl, file };
             const keys = Object.keys(state.subs);
             for (const k of keys.slice(0, Math.max(0, keys.length - 200))) delete state.subs[k];
         }
@@ -701,7 +718,7 @@
         if (!desktop || !currentLocalVideoPath || key !== resumedKey) return;
         const audio = currentMediaTracks.audioTracks || [];
         const at = MediaName.pickTrack(audio, settings.audioTrack), ai = audio.indexOf(at);
-        if (ai > 0 && ai !== activeAudioTrackIndex) switchAudioTrack(at, ai);
+        if (ai > 0 && ai !== activeAudioTrackIndex) switchAudioTrack(at, ai, true);
     });
 
     function renderHistory() {
@@ -730,7 +747,23 @@
         };
         if (folders.length) {
             const row = shelf('Klasörler');
-            folders.forEach(f => row.appendChild(folderCard(f)));
+            folders.forEach(f => {
+                // A button can't hold another: the card and its remove cross sit side by side in a slot
+                const slot = document.createElement('div');
+                slot.className = 'folder-slot';
+                const x = document.createElement('button');
+                x.className = 'folder-remove';
+                x.title = x.ariaLabel = `${showName(f.dir)} klasörünü kaldır`;
+                x.innerHTML = '<i class="ph-bold ph-x" aria-hidden="true"></i>';
+                x.onclick = (e) => {
+                    e.stopPropagation();
+                    state.folders = state.folders.filter(o => o.dir !== f.dir);
+                    persistState();
+                    renderHistory();
+                };
+                slot.append(folderCard(f), x);
+                row.appendChild(slot);
+            });
         }
         // No "Son videolar" shelf: the recent videos are already the continue card's dots
     }
@@ -848,6 +881,7 @@
             : `<div class="ticks" aria-hidden="true">${items.map((_, i) => `<i class="${i < w ? 'w' : i === w ? 'c' : ''}"></i>`).join('')}</div>`;
     }
     stateReady.then(renderHistory);
+    window.addEventListener('echo:home', renderHistory);   // Android back button returned to the start screen
 
     // ------------------------------------------------------------------ Folder as a playlist
     // Desktop: the next file comes from the folder on disk (same name order as below).
@@ -862,7 +896,14 @@
     const folderInput = document.getElementById('folderInput');
     for (const id of ['openFolderBtn', 'splashFolderBtn']) {
         const b = document.getElementById(id);
-        if (b) b.addEventListener('click', (e) => { e.stopPropagation(); folderInput.click(); });
+        if (b) b.addEventListener('click', async (e) => {
+            e.stopPropagation();
+            if (!api || !api.pickFolder) { folderInput.click(); return; }
+            // Android: a real folder path ('' = cancelled, null = no file access: the web picker)
+            const dir = await api.pickFolder();
+            if (dir) openFolder({ dir, sample: dir });
+            else if (dir === null) folderInput.click();
+        });
     }
     function playFolder(all) {
         const files = all.filter(f => VIDEO_EXT.test(f.name))
@@ -1054,6 +1095,7 @@
         + '<circle class="skip-ring-fg" cx="12" cy="12" r="9.5"/></svg>'
         + '<span class="skip-ring-key">→</span></span>';
     videoWrapper.appendChild(skipBtn);
+    window.addEventListener('echo:home', () => { skipBtn.style.display = 'none'; });   // it sits above the start screen
     const skipLabelEl = skipBtn.querySelector('.skip-label');
     const skipRingFg = skipBtn.querySelector('.skip-ring-fg');
     const RING_CIRC = 2 * Math.PI * 9.5;
@@ -1117,6 +1159,7 @@
         const t = video.currentTime;
         activeSegment = skipSegments.find(s => t >= s.start && t < s.end - 1) || null;
         if (sameSeg(activeSegment, dismissedSeg)) activeSegment = null;
+        if (document.getElementById('splashScreen').style.display !== 'none') activeSegment = null;   // back on the start screen
         if (activeSegment && settings.autoSkip && !wasSkipped(activeSegment) && !video.paused) {
             autoSkipped.push({ file: mediaKey(), start: activeSegment.start, end: activeSegment.end });
             video.currentTime = activeSegment.end;
@@ -1173,7 +1216,7 @@
             let lo = 0, hi = thumbs.times.length - 1;
             while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (thumbs.times[mid] <= t) lo = mid; else hi = mid - 1; }
             if (lo + 1 < thumbs.times.length && thumbs.times[lo + 1] - t < t - thumbs.times[lo]) lo++;   // the nearest keyframe
-            thumbImg.src = api.toFileUrl(thumbs.dir + '\\' + (lo + 1) + '.jpg');
+            thumbImg.src = api.toFileUrl(thumbs.dir + '/' + (lo + 1) + '.jpg');   // '/' works on Windows too; Android needs it
         }
         thumbImg.style.display = liveOk ? 'none' : 'block';
         liveVideo.style.display = liveOk ? 'block' : 'none';
@@ -1226,7 +1269,9 @@
             api.thumbnails(path).then(t => { if (path === currentLocalVideoPath) thumbs = t; }).catch(() => {});
         }, 5000);
         setLivePreview(path, startThumbs);
-        if (settings.autoSubs && !api.noAutoSubs) setTimeout(() => autoSubtitle(path), 1500);
+        // A subtitle file the user loaded for this video comes back even with automatic subtitles off
+        const own = state.subs && state.subs[path] && state.subs[path].file;
+        if (own || (settings.autoSubs && !api.noAutoSubs)) setTimeout(() => autoSubtitle(path), 1500);
     }
 
     // Embedded audio/subtitle tracks the user picks by hand are remembered by language and name
@@ -1247,7 +1292,8 @@
             fb('<i class="ph-bold ph-info"></i> Videoda yakılmış altyazı var gibi, otomatik arama yapılmadı');
             return;
         }
-        if (!(saved && saved.url && await loadSavedCandidate(saved.url))) {
+        if (!(saved && saved.file && await window.loadSavedSubtitleFile(saved.file)) &&
+            settings.autoSubs && !api.noAutoSubs && !(saved && saved.url && await loadSavedCandidate(saved.url))) {
             const text = (currentMediaTracks.subtitleTracks || []).filter(t => !/pgs|dvd|dvb|xsub/i.test(t.codec || ''));
             // The embedded track picked in an earlier file of the series, else a Turkish one
             const tr = MediaName.pickTrack(text, settings.subtitleTrack) || text.find(t => /^(tur|tr)$/i.test(t.language || ''));
@@ -1427,6 +1473,12 @@
         return false;
     };
     window.echoHooks.onResetSubtitles = () => { destroyAss(); };
+    // Kaldır on an uploaded subtitle: reopening the video must not bring it back
+    window.forgetSavedSubtitle = () => {
+        if (!loaded || !state.subs || !state.subs[loaded.key]) return;
+        delete state.subs[loaded.key];
+        persistState();
+    };
     window.echoHooks.onSubtitleMode = (mode) => { if (mode === 'off') destroyAss(); };
     window.echoHooks.onSelectEmbeddedSubtitle = async (sub, btnElement) => {
         if (desktop && currentLocalVideoPath && /^(ass|ssa)$/i.test(sub.codec || '')) {

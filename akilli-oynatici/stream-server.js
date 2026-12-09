@@ -5,6 +5,8 @@ const fs = require('node:fs');
 const crypto = require('node:crypto');
 
 function getBinaryPath(name) {
+    // 0. Android APK: binaries ship as lib<name>.so in the app's native library dir
+    if (process.env.ECHOPLAY_BIN_DIR) return path.join(process.env.ECHOPLAY_BIN_DIR, 'lib' + name + '.so');
     const ext = process.platform === 'win32' ? '.exe' : '';
     // 1. Packaged Electron extraResources (resources/bin/<name>.exe)
     if (process.resourcesPath) {
@@ -27,6 +29,25 @@ const streamToken = crypto.randomBytes(16).toString('hex');
 
 const SUPPORTED_AUDIO_CODECS = new Set(['aac', 'mp3', 'opus', 'vorbis', 'flac']);
 const SUPPORTED_VIDEO_CODECS = new Set(['h264', 'avc1', 'vp8', 'vp9', 'av1']);
+
+// MSE takes H.264 and AV1 in fragmented MP4 as they are; any other video (VP9, HEVC...) is re-encoded.
+// Re-encoding 1080p in real time costs seconds on every start and seek. Android Chrome also
+// decodes HEVC in MSE (MediaCodec), so there it is copied too.
+function videoNeedsTranscode(codec, platform) {
+    if (!codec || codec === 'h264' || codec === 'av1') return false;
+    return !(platform === 'android' && codec === 'hevc');
+}
+
+// Encoders this ffmpeg build has, asked once
+let encoderList = null;
+function hasEncoder(name) {
+    encoderList = encoderList || new Promise(resolve => execFile(getBinaryPath('ffmpeg'), ['-hide_banner', '-encoders'],
+        { windowsHide: true, maxBuffer: 4e6 }, (err, stdout) => {
+            if (err) encoderList = null;   // a failed run (busy phone) is asked again next time
+            resolve(err ? '' : stdout);
+        }));
+    return encoderList.then(list => list.split('\n').some(l => l.trim().split(/\s+/)[1] === name));
+}
 
 // Where the picture really stops, on the player's timeline. An MKV's duration can run seconds past it
 // (25:11 for a picture ending at 24:58, one audio track padded to the end): the player then shows a frozen
@@ -112,9 +133,7 @@ function probeMedia(filePath) {
                 const isSupportedVideo = SUPPORTED_VIDEO_CODECS.has(videoCodec);
                 const hasUnsupportedAudio = audioTracks.length > 0 && !audioTracks[0].isSupported;
                 const needsTransmux = hasUnsupportedAudio || (!isSupportedVideo && !!videoCodec);
-                // MSE takes H.264 and AV1 in fragmented MP4 as they are; any other video (VP9, HEVC...) is re-encoded.
-                // Re-encoding 1080p in real time costs seconds on every start and seek.
-                const needsVideoTranscode = !!videoCodec && videoCodec !== 'h264' && videoCodec !== 'av1';
+                const needsVideoTranscode = videoNeedsTranscode(videoCodec, process.platform);
                 // Chapter times on the player's timeline, which starts at 0 (see streamStarts)
                 const base = parseFloat(data.format?.start_time) || 0;
                 const chapters = (data.chapters || []).map(c => ({
@@ -124,12 +143,18 @@ function probeMedia(filePath) {
                 })).filter(c => isFinite(c.start)).sort((a, b) => a.start - b.start);
 
                 const duration = parseFloat(data.format?.duration) || 0;
-                videoEnd(filePath, base, duration, streams.find(s => s.codec_type === 'video' && !s.disposition?.attached_pic)).then(end => resolve({
+                // Android re-encodes with the phone's hardware encoder; if this ffmpeg has none, the video can't play
+                const encoderOk = needsVideoTranscode && process.platform === 'android' ? hasEncoder('h264_mediacodec') : true;
+                Promise.all([
+                    videoEnd(filePath, base, duration, streams.find(s => s.codec_type === 'video' && !s.disposition?.attached_pic)),
+                    encoderOk
+                ]).then(([end, encoder]) => resolve({
                     duration,
                     videoEnd: end,
                     videoCodec,
                     fps,
                     needsVideoTranscode,
+                    videoUnsupported: !encoder,
                     hasUnsupportedAudio,
                     needsTransmux,
                     audioTracks,
@@ -180,7 +205,7 @@ function streamStarts(filePath, audioIndex) {
     if (!startsCache.has(key)) {
         if (startsCache.size >= 100) startsCache.delete(startsCache.keys().next().value);
         const p = new Promise((resolve) => {
-            execFile(getBinaryPath('ffprobe'), ['-v', 'error', '-show_entries', 'stream=codec_type,start_time:format=start_time', '-of', 'json', filePath],
+            execFile(getBinaryPath('ffprobe'), ['-v', 'error', '-show_entries', 'stream=codec_type,start_time,has_b_frames,avg_frame_rate,r_frame_rate,sample_rate:format=start_time', '-of', 'json', filePath],
                 { timeout: 15000 }, (err, stdout) => {
                     try {
                         const d = JSON.parse(stdout);
@@ -188,10 +213,16 @@ function streamStarts(filePath, audioIndex) {
                         const a = d.streams.filter(x => x.codec_type === 'audio')[audioIndex];
                         const base = parseFloat(d.format && d.format.start_time) || 0;
                         const rel = (s) => (s && isFinite(parseFloat(s.start_time)) ? parseFloat(s.start_time) - base : 0);
-                        resolve({ base, video: rel(v), audio: rel(a) });
+                        const rate = (r) => { const [n, m] = String(r || '').split('/').map(Number); return n > 0 && m > 0 ? n / m : 0; };
+                        const fps = v ? rate(v.avg_frame_rate) || rate(v.r_frame_rate) : 0;
+                        // A copied picture with B-frames starts that many frames late in the mp4 (its first frame
+                        // shows at pts = reorder delay); the AAC encoder puts 1024 samples of priming before the sound
+                        const videoDelay = v && fps ? (parseInt(v.has_b_frames, 10) || 0) / fps : 0;
+                        const aacPriming = 1024 / ((a && parseInt(a.sample_rate, 10)) || 48000);
+                        resolve({ base, video: rel(v), audio: rel(a), videoDelay, aacPriming });
                     } catch (e) {
                         startsCache.delete(key);
-                        resolve({ base: 0, video: 0, audio: 0 });
+                        resolve({ base: 0, video: 0, audio: 0, videoDelay: 0, aacPriming: 0 });
                     }
                 });
         });
@@ -267,29 +298,45 @@ function startServer() {
                 // instant (the keyframe in copy mode), the player is told that instant (X-Media-Start ->
                 // SourceBuffer.timestampOffset), and any audio lead/lag is baked into the audio samples.
                 const starts = await streamStarts(filePath, audioIndex);
-                const seekTo = startTime > 0 && !transcodeVideo
+                const copySeek = startTime > 0 && !transcodeVideo;
+                const seekTo = copySeek
                     ? Math.max(0, (await keyframeBefore(filePath, starts.base + startTime)) - starts.base) : startTime;
                 // The player may have seeked again (and dropped this request) while ffprobe ran:
                 // no listener would ever kill an ffmpeg started now
                 if (req.socket.destroyed || res.destroyed) return;
                 const videoAt = Math.max(starts.video, seekTo), audioAt = Math.max(starts.audio, seekTo);
-                // seconds the audio must play after the picture: the file's own offset + the user's delay
-                const audioShift = (audioAt - videoAt) + audioDelay;
+                // seconds the audio must play after the picture: the file's own offset + the user's delay,
+                // + the copied picture's B-frame delay (transcoded x264 ultrafast has none) - the AAC priming
+                const audioShift = (audioAt - videoAt) + audioDelay + (transcodeVideo ? 0 : starts.videoDelay) - starts.aacPriming;
                 const mediaStart = videoAt;
 
                 const args = [];
-                if (seekTo > 0) args.push('-ss', seekTo.toFixed(3));
-                args.push('-i', filePath);
+                if (copySeek) {
+                    // ffmpeg seeks 3/23 s before -ss when the video has B-frames (its dts heuristic): an -ss right on
+                    // the keyframe lands on the keyframe before it, and in copy mode that whole earlier GOP comes
+                    // along while the audio is cut at -ss: the picture ran a GOP (4 s) behind the sound. So the
+                    // picture is read from its own input, seeked just past the keyframe without trimming (it starts
+                    // on that keyframe), and the sound from a second input cut exactly at the keyframe.
+                    args.push('-noaccurate_seek', '-ss', (seekTo + (starts.videoDelay ? 3 / 23 : 0) + 0.01).toFixed(3), '-i', filePath);
+                    args.push('-ss', seekTo.toFixed(3), '-i', filePath);
+                } else {
+                    if (seekTo > 0) args.push('-ss', seekTo.toFixed(3));
+                    args.push('-i', filePath);
+                }
+                const audioInput = copySeek ? 1 : 0;
                 args.push('-dn', '-sn', '-map_chapters', '-1');   // no chapter/data tracks in the MSE stream
                 args.push('-map', '0:v:0?');   // ? : audio-only files (.mka, .ac3) have no picture
-                args.push('-map', `0:a:${audioIndex}?`);   // ? : video-only files have no audio track
+                args.push('-map', `${audioInput}:a:${audioIndex}?`);   // ? : video-only files have no audio track
                 if (Math.abs(audioShift) >= 0.005) {
                     args.push('-af', audioShift > 0
                         ? `adelay=${Math.round(audioShift * 1000)}:all=1`
                         : `atrim=start=${(-audioShift).toFixed(3)},asetpts=PTS-STARTPTS`);
                 }
 
-                if (transcodeVideo) {
+                if (transcodeVideo && process.platform === 'android') {
+                    // LGPL build without libx264: the phone's hardware H.264 encoder
+                    args.push('-c:v', 'h264_mediacodec', '-b:v', '8M', '-pix_fmt', 'yuv420p');
+                } else if (transcodeVideo) {
                     args.push('-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '22', '-tune', 'zerolatency', '-pix_fmt', 'yuv420p');
                 } else {
                     args.push('-c:v', 'copy');
@@ -400,6 +447,7 @@ function stopServer() {
 
 module.exports = {
     getBinaryPath,
+    videoNeedsTranscode,
     getAssetUrl,
     startServer,
     stopServer,

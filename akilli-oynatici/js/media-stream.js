@@ -248,6 +248,13 @@
                 try { state.sb.abort(); } catch (e) {}
                 if (state.sb.buffered.length) { state.sb.remove(0, Infinity); await waitIdle(state.sb); }
                 feed(t);
+            },
+            // The stream died (Node/ffmpeg gone while the app was in the background): fetch again from
+            // the current position. false: the MediaSource itself is gone, the caller must reload.
+            restart() {
+                if (ms.readyState !== 'open' || !state.sb) return false;
+                this.setAudioIndex(state.audioIndex);
+                return true;
             }
         };
     }

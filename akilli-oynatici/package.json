@@ -5,7 +5,8 @@
   "main": "main.js",
   "scripts": {
     "test": "node scripts/vendor.js --web --ext && node --test --test-concurrency=1 \"test/unit/*.test.js\" \"test/server/*.test.js\" \"test/app/*.test.js\" \"test/ext/*.test.js\"",
-    "start": "electron . --remote-debugging-port=9222",
+    "start": "electron .",
+    "debug": "electron . --remote-debugging-port=9222",
     "build": "electron-builder --win",
     "vendor": "node scripts/vendor.js",
     "build:web": "node scripts/vendor.js --web",
@@ -13,19 +14,25 @@
     "pack:ext": "node scripts/pack-ext.js",
     "test-media": "node scripts/test-media.js",
     "test:fast": "node --test \"test/unit/*.test.js\"",
-    "test:net": "node --test \"test/net/*.test.js\""
+    "test:net": "node --test \"test/net/*.test.js\"",
+    "build:android": "node scripts/vendor.js --web --android && npx cap sync android && cd android && gradlew assembleDebug"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "type": "commonjs",
   "devDependencies": {
+    "@capacitor/android": "^9.1.1",
+    "@capacitor/cli": "^9.1.1",
+    "@capacitor/core": "^9.1.1",
+    "@capawesome/capacitor-nodejs": "^0.3.1",
     "@phosphor-icons/web": "2.1.2",
     "anime4k-webgpu": "^1.0.0",
     "electron": "^44.4.3",
     "electron-builder": "^26.15.3",
     "hls.js": "1.7.4",
-    "jassub": "1.8.8"
+    "jassub": "1.8.8",
+    "playwright-core": "^1.65.2"
   },
   "build": {
     "appId": "com.vega.echoplay",

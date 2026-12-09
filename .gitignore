@@ -18,3 +18,6 @@ video-aggregator-extension/vendor/
 video-aggregator-extension/native-host/com.echoplay.youtube.json
 .agents/
 skills-lock.json
+
+# API keys bundled into the app build (akilli-oynatici/subtitle-sources.js)
+akilli-oynatici/subtitle-keys.json

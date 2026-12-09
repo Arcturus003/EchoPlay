@@ -2,10 +2,9 @@ const { app, BrowserWindow, ipcMain, dialog, screen, session } = require('electr
 const { autoUpdater } = require('electron-updater');
 const path = require('path');
 const fs = require('fs');
-const { pathToFileURL } = require('url');
 const streamServer = require('./stream-server');
-const subtitleSources = require('./subtitle-sources');
 const mediaTools = require('./media-tools');
+const { createHandlers } = require('./handlers');
 
 // GPU Donanım Hızlandırması ve Video Çözücü Desteği (H.264, HEVC / H.265 vb.)
 app.commandLine.appendSwitch('enable-features', 'PlatformHEVCDecoderSupport');
@@ -134,91 +133,21 @@ if (!gotTheLock) {
     mainWindow.loadFile('index.html');
   }
 
-  // Yerel m3u8 dosyalarını okuma ve göreceli yolları güvenle mutlak file:// yollarına çevirme
-  ipcMain.handle('read-local-m3u8', async (event, filePath) => {
-    try {
-      // Only playlists: this handler must not become a way to read arbitrary files
-      if (typeof filePath !== 'string' || !/\.m3u8$/i.test(filePath) || !fs.existsSync(filePath)) return null;
-      const content = fs.readFileSync(filePath, 'utf8');
-      const dir = path.dirname(filePath);
-      const fixedContent = content.split('\n').map(line => {
-        const trimmed = line.trim();
-        if (trimmed && !trimmed.startsWith('#') && !trimmed.startsWith('http') && !trimmed.startsWith('file:')) {
-          return pathToFileURL(path.join(dir, trimmed)).href;
-        }
-        return line;
-      }).join('\n');
-      return 'data:application/vnd.apple.mpegurl;base64,' + Buffer.from(fixedContent).toString('base64');
-    } catch (err) {
-      console.error('[EchoPlay] Local M3U8 okuma hatası:', err);
-      return null;
-    }
+  // File and media calls live in handlers.js (shared with the Android build); only Electron-specific ones stay here
+  const handlers = createHandlers({
+    dataDir: app.getPath('userData'),
+    picturesDir: app.getPath('pictures'),
+    fontDirs: [path.join(process.env.WINDIR || 'C:\\Windows', 'Fonts')],
+    platform: process.platform,
+    mediaSource
   });
-
-  ipcMain.handle('probe-media', async (_event, filePath) => {
-    return await streamServer.probeMedia(filePath);
-  });
-
-  ipcMain.handle('get-transmux-url', async (_event, filePath, audioIndex, startTime, transcodeVideo, audioDelay) => {
-    return streamServer.getStreamUrl(filePath, audioIndex, startTime, transcodeVideo, audioDelay);
-  });
-
-  ipcMain.handle('has-video-frames', (_event, filePath, from, to) => streamServer.hasVideoFrames(filePath, from, to));
-
-  ipcMain.handle('adjacent-episode', (_event, filePath, step) => mediaTools.adjacentEpisode(filePath, step));
-  // The videos next to an open file, for the playlist panel (same order as next/previous)
-  ipcMain.handle('list-folder', (_event, filePath) => {
-    if (typeof filePath !== 'string' || !fs.existsSync(filePath)) return [];
-    const dir = path.dirname(filePath);
-    return mediaTools.listVideos(dir).map(n => path.join(dir, n));
-  });
-  ipcMain.handle('screenshot', (_event, filePath, time) => mediaTools.screenshot(filePath, time, app.getPath('pictures')));
-  ipcMain.handle('thumbnails', (_event, filePath) => mediaTools.thumbnails(filePath, app.getPath('userData')));
-  ipcMain.handle('skip-times', (_event, filePath, meta, duration) => mediaTools.skipTimes(filePath, meta, duration));
-  ipcMain.handle('extract-ass', async (_event, filePath, subtitleIndex) => {
-    const r = await mediaTools.extractAss(filePath, subtitleIndex);
-    // Fonts go to the renderer as bytes: the subtitle worker can't fetch file:// URLs
-    return r && { ass: r.ass, fonts: r.fonts.map(f => fs.readFileSync(f)) };
-  });
-  // The subtitle font picked in the Altyazı tab, for ASS (libass can't see installed fonts). Only these files.
-  const SUB_FONT_FILES = {
-    default: ['trebuc', 'trebucbd'], smallcaps: ['trebuc', 'trebucbd'], segoe: ['segoeui', 'segoeuib'], arial: ['arial', 'arialbd'],
-    verdana: ['verdana', 'verdanab'], georgia: ['georgia', 'georgiab'], cambria: ['cambria.ttc', 'cambriab'], consolas: ['consola', 'consolab'],
-    courier: ['cour', 'courbd'], comic: ['comic', 'comicbd'], script: ['segoesc', 'segoescb']
-  };
-  ipcMain.handle('system-font', (_event, id) => {
-    const dir = path.join(process.env.WINDIR || 'C:\\Windows', 'Fonts');
-    return (SUB_FONT_FILES[id] || []).map(n => path.join(dir, n.includes('.') ? n : n + '.ttf'))
-      .filter(f => fs.existsSync(f)).map(f => fs.readFileSync(f));
-  });
-  ipcMain.handle('asset-url', (_event, name) => streamServer.getAssetUrl(name));
-  const stateFile = () => path.join(app.getPath('userData'), 'watch-state.json');
-  ipcMain.handle('state-load', () => mediaTools.loadState(stateFile()));
-  ipcMain.on('state-save', (event, state) => {
-    try { mediaTools.saveState(stateFile(), state); } catch (e) { console.warn('[EchoPlay] state save failed:', e.message); }
-    event.returnValue = true;
-  });
+  for (const [name, fn] of Object.entries(handlers)) {
+    if (name !== 'state-save') ipcMain.handle(name, (_event, ...args) => fn(...args));
+  }
+  // Sync: the page saves on unload and must not leave before the write is done
+  ipcMain.on('state-save', (event, state) => { event.returnValue = handlers['state-save'](state); });
   ipcMain.on('open-path', (_event, filePath) => {
     if (mainWindow && typeof filePath === 'string' && fs.existsSync(filePath)) mainWindow.webContents.send('open-external-file', filePath);
-  });
-
-  ipcMain.handle('extract-embedded-subtitle', async (_event, filePath, subtitleIndex) => {
-    return await streamServer.extractSubtitle(filePath, subtitleIndex);
-  });
-
-
-  ipcMain.handle('find-subtitles', async (_event, filePath, meta, force) => {
-    return await subtitleSources.findSubtitles({ filePath, meta, force, userDataDir: app.getPath('userData') });
-  });
-
-  // audio: which audio track (a:N) the user hears; the subtitle is fitted to that one
-  const audioArg = (a) => (Number.isInteger(a) && a >= 0 && a < 64 ? a : 0);
-  ipcMain.handle('download-subtitle-candidate', async (_event, url, filePath, audio) => {
-    return await subtitleSources.downloadCandidate(url, mediaSource(filePath), audioArg(audio));
-  });
-
-  ipcMain.handle('score-subtitle', async (_event, filePath, vtt, audio) => {
-    return await subtitleSources.scoreSubtitle(mediaSource(filePath), vtt, audioArg(audio));
   });
 
   // Mini player: the window itself becomes a small always-on-top player in a screen corner, at the

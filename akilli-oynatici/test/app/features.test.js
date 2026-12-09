@@ -87,12 +87,16 @@ test('embedded subtitle track: lines load and show on the video', async () => {
 test('ASS subtitle is drawn by libass over the picture', async () => {
     const r = await withApp(media('08_ToS klip - ASS altyazi + gomulu font.mkv'), `
         await window.selectEmbeddedSubtitle(currentMediaTracks.subtitleTracks[0], null);
-        ${PAGE.waitFor("document.querySelector('.JASSUB canvas')")}
-        const c = document.querySelector('.JASSUB canvas').getBoundingClientRect(), vr = v.getBoundingClientRect();
-        // libass draws on the picture itself: same width as the player, the film's height, centred (letterbox)
-        const picH = vr.width * v.videoHeight / v.videoWidth;
-        return { active: EchoAss.active, lines: parsedDialogues.length,
-            covers: Math.abs(c.width - vr.width) < 2 && Math.abs(c.height - picH) < 3 && Math.abs(c.top - (vr.top + (vr.height - picH) / 2)) < 3 };`);
+        // libass draws on the picture itself: same width as the player, the film's height, centred (letterbox).
+        // JASSUB sizes its canvas a moment after adding it: wait for that, not just for the canvas.
+        const covers = () => {
+            const cv = document.querySelector('.JASSUB canvas');
+            if (!cv) return false;
+            const c = cv.getBoundingClientRect(), vr = v.getBoundingClientRect(), picH = vr.width * v.videoHeight / v.videoWidth;
+            return Math.abs(c.width - vr.width) < 2 && Math.abs(c.height - picH) < 3 && Math.abs(c.top - (vr.top + (vr.height - picH) / 2)) < 3;
+        };
+        await Promise.race([(async () => { while (!covers()) await W(100); })(), W(5000)]);
+        return { active: EchoAss.active, lines: parsedDialogues.length, covers: covers() };`);
     assert.deepStrictEqual(r.active && r.covers, true, JSON.stringify(r));
     assert.ok(r.lines > 0);
 });
@@ -114,9 +118,9 @@ test('Smart Sync on a file with audio 2 s late, then the audio delay fixes the f
         for (let i = 0; i < 20; i++) document.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyJ', key: 'j', bubbles: true }));
         await W(4000);
         return { first, delay: window.echoAudioDelay, second: await sync() };`);
-    assert.ok(Math.abs(r.first.moved - 2) <= 0.5 && /Kilitlendi/.test(r.first.msg), JSON.stringify(r.first));
+    assert.ok(Math.abs(r.first.moved - 2) <= 0.5 && /kilitlendi/i.test(r.first.msg), JSON.stringify(r.first));
     assert.strictEqual(r.delay, -2);
-    assert.ok(Math.abs(r.second.moved) < 0.5 && /Zaten Sese Uygun/.test(r.second.msg), JSON.stringify(r.second));
+    assert.ok(Math.abs(r.second.moved) < 0.5 && /zaten sese uygun/i.test(r.second.msg), JSON.stringify(r.second));
 });
 
 test('resume: reopening a file continues where it was paused', async () => {
@@ -477,8 +481,12 @@ test('a folder still continues at its episode after 16 other videos pushed it ou
         await app.send('DOM.setFileInputFiles', { nodeId: q.result.nodeId, files: eps });
         await app.evaluate(`document.getElementById('folderInput').dispatchEvent(new Event('change'));
             const v = document.querySelector('video'); ${PAGE.waitFor('v.currentTime > 1 && currentLocalVideoPath')}
-            v.pause(); window.electronAPI.openPath(${JSON.stringify(eps[1])}); true`);
-        await app.evaluate(`const v = document.querySelector('video'); ${PAGE.waitFor(`currentLocalVideoPath === ${JSON.stringify(eps[1])} && v.currentTime > 1`)}
+            v.pause();
+            // The path changes before the probe ends, while episode 1 still plays: wait for episode 2's own load
+            window.__ep2 = new Promise(r => v.addEventListener('loadedmetadata', r, { once: true }));
+            window.electronAPI.openPath(${JSON.stringify(eps[1])}); true`);
+        await app.evaluate(`const v = document.querySelector('video'); await window.__ep2;
+            ${PAGE.waitFor(`currentLocalVideoPath === ${JSON.stringify(eps[1])} && v.currentTime > 1`)}
             v.currentTime = 300; await new Promise(r => setTimeout(r, 1500)); v.pause(); await new Promise(r => setTimeout(r, 500)); true`);
     } finally { await app.close(); }
     // 16 other videos watched since: the 15-entry history no longer has this folder
@@ -511,8 +519,10 @@ test('headphone skip (next track / seek forward) presses the opening skip button
             navigator.mediaSession.setActionHandler = (a, fn) => { window.__ms[a] = fn; return set(a, fn); };` });
         await app.evaluate('location.reload(); true');
         await helpers.wait(2000);
+        // A reloaded page doesn't reopen the startup file (main.js, first load only): open it again
         const r = await app.evaluate(`await (async () => { const W = ms => new Promise(r => setTimeout(r, ms));
-            ${PAGE.waitFor('window.__ms && window.__ms.nexttrack')} ${PAGE.waitFor(PAGE.video)} const v = ${PAGE.video}; ${PAGE.waitFor('v.currentTime > 1')}
+            ${PAGE.waitFor('window.__ms && window.__ms.nexttrack')} window.electronAPI.openPath(${JSON.stringify(f)});
+            ${PAGE.waitFor(`currentLocalVideoPath === ${JSON.stringify(f)}`)} ${PAGE.waitFor(PAGE.video)} const v = ${PAGE.video}; ${PAGE.waitFor('v.currentTime > 1')}
             const btn = document.getElementById('skipSegmentBtn'); let clicks = 0; btn.addEventListener('click', () => clicks++);
             const run = async (action) => {
                 v.currentTime = 7; ${PAGE.waitFor("btn.style.display !== 'none'", 10000)}

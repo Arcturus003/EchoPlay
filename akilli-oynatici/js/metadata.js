@@ -142,7 +142,8 @@
                     .replace(/\bR\d\b/g, ' ')
                     .replace(/\bS0*\d{1,2}\b/gi, ' ')
                     .replace(/\s{2,}/g, ' ')
-                    .trim();
+                    // A separator left behind once the episode code is cut: "Show - S01E03" -> "Show"
+                    .replace(/^[\s\-–—]+|[\s\-–—]+$/g, '');
                 // Sondaki yalnız numara is the episode, except in a film's name
                 if (!movie) clean = clean.replace(/\s\d{1,4}\s*$/, '').trim();
                 title = clean.length >= 2 ? clean : "Video";

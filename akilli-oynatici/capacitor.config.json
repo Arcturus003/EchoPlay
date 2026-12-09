@@ -1,0 +1,9 @@
+{
+  "appId": "com.vega.echoplay",
+  "appName": "EchoPlay",
+  "webDir": "web-build",
+  "server": {
+    "androidScheme": "http",
+    "cleartext": true
+  }
+}
