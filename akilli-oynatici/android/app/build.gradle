@@ -29,10 +29,23 @@ android {
     }
     // ffmpeg/ffprobe ship as lib*.so and are run as programs: they must be extracted to nativeLibraryDir
     packaging { jniLibs { useLegacyPackaging true } }
+    // Release key lives outside the repo (~/.echoplay-signing); without it, release builds stay unsigned
+    def signingProps = new File(System.getProperty('user.home'), '.echoplay-signing/keystore.properties')
+    signingConfigs {
+        if (signingProps.exists()) {
+            release {
+                def p = new Properties(); signingProps.withInputStream { p.load(it) }
+                storeFile file(p.storeFile); storePassword p.storePassword
+                keyAlias p.keyAlias; keyPassword p.keyPassword
+            }
+        }
+    }
     buildTypes {
         release {
-            minifyEnabled true
+            // Off: R8 could strip the Capacitor plugin classes the phone build was tested without
+            minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            if (signingProps.exists()) signingConfig signingConfigs.release
         }
     }
 }
