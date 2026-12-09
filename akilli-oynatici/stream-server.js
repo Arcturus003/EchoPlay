@@ -305,9 +305,13 @@ function startServer() {
                 // no listener would ever kill an ffmpeg started now
                 if (req.socket.destroyed || res.destroyed) return;
                 const videoAt = Math.max(starts.video, seekTo), audioAt = Math.max(starts.audio, seekTo);
-                // seconds the audio must play after the picture: the file's own offset + the user's delay,
-                // + the copied picture's B-frame delay (transcoded x264 ultrafast has none) - the AAC priming
-                const audioShift = (audioAt - videoAt) + audioDelay + (transcodeVideo ? 0 : starts.videoDelay) - starts.aacPriming;
+                // seconds the audio must play after the picture: the file's own offset + the user's delay - the AAC priming.
+                // No B-frame term: the muxer shifts both tracks by the picture's reorder delay already (adding it made
+                // the sound 80 ms late). The copied picture is read from an input seeked past the keyframe (below):
+                // ffmpeg counts its time from that later -ss, so the sound, counted from the keyframe, landed that much
+                // late too (199 ms in all after a seek on a 1440p episode; now 0 to -22 ms)
+                const videoSeekPad = copySeek ? (starts.videoDelay ? 3 / 23 : 0) + 0.01 : 0;
+                const audioShift = (audioAt - videoAt) + audioDelay - starts.aacPriming - videoSeekPad;
                 const mediaStart = videoAt;
 
                 const args = [];
@@ -317,7 +321,7 @@ function startServer() {
                     // along while the audio is cut at -ss: the picture ran a GOP (4 s) behind the sound. So the
                     // picture is read from its own input, seeked just past the keyframe without trimming (it starts
                     // on that keyframe), and the sound from a second input cut exactly at the keyframe.
-                    args.push('-noaccurate_seek', '-ss', (seekTo + (starts.videoDelay ? 3 / 23 : 0) + 0.01).toFixed(3), '-i', filePath);
+                    args.push('-noaccurate_seek', '-ss', (seekTo + videoSeekPad).toFixed(3), '-i', filePath);
                     args.push('-ss', seekTo.toFixed(3), '-i', filePath);
                 } else {
                     if (seekTo > 0) args.push('-ss', seekTo.toFixed(3));
