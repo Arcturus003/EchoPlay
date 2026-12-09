@@ -95,7 +95,13 @@ test('remembered audio/subtitle choice picks the matching track in the next file
         { title: 'Full Subs', language: 'eng' }
     ];
     assert.strictEqual(pickTrack(tracks, { language: 'eng', title: 'Full Subs' }), tracks[3]);   // language + title
-    assert.strictEqual(pickTrack(tracks, { language: 'eng', title: 'Dialogue' }), tracks[2]);    // language only
+    assert.strictEqual(pickTrack(tracks, { language: 'eng', title: 'Dialogue' }), tracks[3]);    // same kind: full, not signs
+    assert.strictEqual(pickTrack(tracks, { language: 'eng', title: 'Commentary' }), tracks[2]);  // language only
+    // Another release of the series names the same tracks differently
+    const other = [{ title: 'Altyazı 1 (ENG)', language: 'eng' }, { title: 'Forced', language: 'eng' }, { title: 'CC', language: 'eng' }];
+    assert.strictEqual(pickTrack(other, { language: 'eng', title: 'English (Dubtitles) SDH [CR]' }), other[2]);
+    assert.strictEqual(pickTrack(other, { language: 'eng', title: 'English Signs [CR]' }), other[1]);
+    assert.strictEqual(pickTrack(other, { language: 'eng', title: 'English [CR]' }), other[0]);
     assert.strictEqual(pickTrack(tracks, { language: 'und', title: 'Türkçe Dublaj' }), tracks[1]); // untagged: by title
     assert.strictEqual(pickTrack(tracks, { language: 'fre', title: 'Français' }), null);
     assert.strictEqual(pickTrack(tracks, null), null);

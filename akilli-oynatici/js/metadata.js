@@ -180,12 +180,18 @@
         return out;
     }
 
-    // The track that matches a remembered choice ({ language, title }): same language and title, else the
-    // same language, else the same title. 'und' (no language tag) matches by title only.
+    // What a track is for, from its name: another release names the same thing differently
+    // ("English (Dubtitles) SDH [CR]" here, "CC" there), and the first track of the language is often another kind
+    const trackKind = (title) => /\b(sdh|cc|hearing|dubtitles?)\b/i.test(title || '') ? 'sdh'
+        : /sign|song|forced/i.test(title || '') ? 'signs' : /comment/i.test(title || '') ? 'commentary' : 'full';
+
+    // The track that matches a remembered choice ({ language, title }): same language and title, else the same
+    // language and kind, else the same language, else the same title. 'und' (no language tag) matches by title only.
     function pickTrack(tracks, pref) {
         if (!pref || !tracks || !tracks.length) return null;
         const lang = pref.language && pref.language !== 'und' ? pref.language : null;
         return tracks.find(t => lang && t.language === lang && t.title === pref.title)
+            || tracks.find(t => lang && t.language === lang && trackKind(t.title) === trackKind(pref.title))
             || tracks.find(t => lang && t.language === lang)
             || tracks.find(t => pref.title && t.title === pref.title) || null;
     }
