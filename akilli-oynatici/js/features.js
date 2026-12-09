@@ -145,7 +145,7 @@
             denoise: { off: 0, low: 1, high: 2 }[settings.denoise] || 0,
             deband: !!settings.deband,
             look: VideoEnhancer.LOOKS[settings.look] ? settings.look : 'none',
-            anime4k: settings.upscale === 'anime4k'
+            anime4k: settings.upscale === 'anime4k' && !(api && api.platform === 'android')   // a saved choice from before stays off on the phone
         }, () => fb('<i class="ph-bold ph-warning"></i> Görüntü filtreleri bu videoda kullanılamıyor'), (e) => {
             settings.upscale = 'standard'; saveSettings();
             fb(e && e.message === 'slow' ? '<i class="ph-bold ph-warning"></i> Anime4K bu cihazda çok yavaş, kapatıldı'
@@ -211,7 +211,9 @@
         const slider = (id, label, min, max, step, val, unit) =>
             `<div class="av-slider-row"><span>${label}</span><input type="range" data-av="${id}" min="${min}" max="${max}" step="${step}" value="${val}"><span class="av-val" data-av-val="${id}">${val}${unit}</span></div>`;
         const eqVal = (g) => (g > 0 ? '+' : '') + g;
-        const gpu = VideoEnhancer.webgpuAvailable();
+        // Phone: Anime4K's WebGPU setup froze the page 10-20 s (Redmi Note 11 Pro), then it was too slow anyway
+        const phone = !!(api && api.platform === 'android');
+        const gpu = !phone && VideoEnhancer.webgpuAvailable();
         avContent.innerHTML = [
             `<div class="av-sec-head"><span>Görüntü</span><button type="button" class="av-reset" data-av-act="resetPic">Sıfırla</button></div>`,
             slider('brightness', 'Parlaklık', 50, 150, 5, settings.brightness, '%'),
@@ -221,7 +223,7 @@
             `<div class="av-divider"></div>`,
             `<div class="av-sec-head"><span>Video filtreleri</span><button type="button" class="av-reset" data-av-act="resetFx">Sıfırla</button></div>`,
             row('Büyütme', btn('up:standard', 'Standart', settings.upscale !== 'anime4k')
-                + `<button class="menu-btn${settings.upscale === 'anime4k' ? ' active' : ''}" data-act="up:anime4k"${gpu ? '' : ' disabled title="Ekran kartı WebGPU desteklemiyor"'}>Anime4K</button>`),
+                + `<button class="menu-btn${settings.upscale === 'anime4k' ? ' active' : ''}" data-act="up:anime4k"${gpu ? '' : ` disabled title="${phone ? 'Telefonda çok yavaş' : 'Ekran kartı WebGPU desteklemiyor'}"`}>Anime4K</button>`),
             row('Netleştirme', ENHANCE.map(([v, n]) => btn('enh' + v, n, settings.enhance === v)).join('')),
             row('Gürültü azaltma', DENOISE.map(([v, n]) => btn('dn:' + v, n, settings.denoise === v)).join('')),
             row('Derin renkler', btn('deband', settings.deband ? 'Açık' : 'Kapalı', settings.deband)),
@@ -1534,7 +1536,8 @@
             const r = await api.extractAss(path, sub.subtitleIndex).catch(() => null);
             if (path !== currentLocalVideoPath) return true;   // another video was opened meanwhile
             if (!r) { fb('<i class="ph-bold ph-warning"></i> Gömülü altyazı okunamadı'); return true; }
-            await EchoAss.load(r.ass, sub.title, r.fonts.map(f => new Uint8Array(f)));
+            // Android sends font paths (fetched by the subtitle worker), desktop the bytes
+            await EchoAss.load(r.ass, sub.title, r.fonts.map(f => (typeof f === 'string' ? api.toFileUrl(f) : new Uint8Array(f))));
             window.markSubtitleButton(sub, btnElement);
             return true;
         }
