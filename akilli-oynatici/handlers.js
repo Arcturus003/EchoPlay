@@ -92,13 +92,15 @@ function createHandlers({ dataDir, picturesDir, fontDirs, mediaSource = localOnl
             .map(n => fontDirs.map(d => path.join(d, n)).find(f => fs.existsSync(f)))
             .filter(Boolean).map(f => fs.readFileSync(f)),
         'asset-url': (name) => streamServer.getAssetUrl(name),
-        'state-load': () => {
+        // canRead: false when Android hasn't given file access yet. A backup then looks missing
+        // (ENOENT) even when it is there, so it must not count as merged and be overwritten.
+        'state-load': (canRead = true) => {
             let s = mediaTools.loadState(stateFile);
             if (!backupFile) return s;
             backupMerged = !!s.backupMerged;
             if (!backupMerged) {
                 let text = null;
-                try { text = fs.readFileSync(backupFile, 'utf8'); backupMerged = true; } catch (e) { backupMerged = e.code === 'ENOENT'; }
+                try { text = fs.readFileSync(backupFile, 'utf8'); backupMerged = true; } catch (e) { backupMerged = canRead && e.code === 'ENOENT'; }
                 let b = null;
                 try { b = text && JSON.parse(text); } catch (e) { backupMerged = false; }   // keep an unreadable backup
                 if (b) s = mergeState(s, b);

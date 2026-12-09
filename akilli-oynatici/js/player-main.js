@@ -1654,7 +1654,12 @@
     function chooseVideo() {
         const api = window.electronAPI;
         if (!api || !api.pickFile) { localVideoInput.click(); return; }
-        api.pickFile().then(p => { if (p) api.openPath(p); else if (p === null) localVideoInput.click(); });
+        // A cloud file (Drive) is copied to the phone first: say so if that takes a while
+        const slow = setTimeout(() => showFeedback('<i class="ph-bold ph-cloud-arrow-down"></i> Dosya indiriliyor…', window.innerWidth / 2), 1500);
+        api.pickFile().then(p => { clearTimeout(slow); if (p) api.openPath(p); else if (p === null) localVideoInput.click(); }, () => {
+            clearTimeout(slow);
+            showFeedback('<i class="ph-bold ph-hard-drives"></i> Telefonda bu dosya için yeterli boş yer yok', window.innerWidth / 2);
+        });
     }
 
     if (openLocalVideoBtn && localVideoInput) {

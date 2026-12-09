@@ -104,6 +104,7 @@
     function stopTransmux() {
         if (!transmux) return;
         transmux.generation++;
+        clearInterval(transmux.watchdog);
         transmux.controller && transmux.controller.abort();
         if (transmux.resume) { transmux.resume(); transmux.resume = null; }
         transmux.video.removeEventListener('seeking', transmux.onSeeking);
@@ -188,7 +189,7 @@
                     // AHEAD_MAX counts seconds, the browser's buffer limit (~150 MB in Chromium) counts bytes:
                     // on a high-bitrate file it fills first. Free what is behind, else wait for playback to move.
                     while (gen === state.generation) {
-                        try { sb.appendBuffer(value); break; } catch (e) {
+                        try { sb.appendBuffer(value); state.lastAppend = Date.now(); break; } catch (e) {
                             if (e.name !== 'QuotaExceededError') throw e;
                             const keep = videoElement.currentTime - 2;
                             if (sb.buffered.length && sb.buffered.start(0) < keep) { sb.remove(0, keep); await waitIdle(sb); }
@@ -225,6 +226,24 @@
         state.onTimeUpdate = () => {
             if (state.resume) { state.resume(); state.resume = null; }
         };
+        // The waits above wake on timeupdate, which stops once playback runs out of data: a dialog skip near
+        // the end of a 1440p episode left the reader waiting and the picture loading forever (32:47 of 33:23).
+        // Wake them every second; if playback still starves with nothing appended, fetch again from here.
+        state.lastAppend = Date.now();
+        let starvedSince = 0;
+        state.watchdog = setInterval(() => {
+            if (state.resume) { state.resume(); state.resume = null; }
+            const v = videoElement;
+            if (!state.sb || v.paused || v.seeking || v.ended || v.readyState >= 3) { starvedSince = 0; return; }
+            starvedSince = starvedSince || Date.now();
+            // A request that is still starting (ffmpeg spin-up, a video transcode) gets longer
+            const limit = state.pending !== null ? 20000 : 5000;
+            if (Date.now() - starvedSince > limit && Date.now() - state.lastAppend > limit) {
+                starvedSince = 0;
+                console.warn('[MediaStreamAdapter] Akış takıldı, yeniden başlatılıyor:', v.currentTime);
+                feed(v.currentTime);
+            }
+        }, 1000);
 
         ms.addEventListener('sourceopen', () => {
             if (duration > 0) ms.duration = duration;

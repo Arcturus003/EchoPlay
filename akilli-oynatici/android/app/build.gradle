@@ -13,8 +13,11 @@ android {
     defaultConfig {
         applicationId "com.vega.echoplay"
         minSdkVersion rootProject.ext.minSdkVersion
-        versionCode 1
-        versionName "1.0"
+        // Same version as the desktop app (package.json): 2.0.8 -> versionCode 20008
+        def appVersion = new groovy.json.JsonSlurper().parse(file('../../package.json')).version
+        def (vMajor, vMinor, vPatch) = appVersion.tokenize('.').collect { it.replaceAll(/\D.*/, '') as int }
+        versionCode vMajor * 10000 + vMinor * 100 + vPatch
+        versionName appVersion
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         // arm64 only: libnode for every ABI would triple the APK size
         ndk { abiFilters 'arm64-v8a' }

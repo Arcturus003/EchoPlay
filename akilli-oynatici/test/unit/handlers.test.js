@@ -41,6 +41,20 @@ test('backupFile: a fresh install gets the history back from the backup', () => 
     fs.rmSync(dir, { recursive: true, force: true }); fs.rmSync(keep, { recursive: true, force: true });
 });
 
+test('backupFile: without file access a missing backup is not "merged", so a later save cannot overwrite it', () => {
+    const dir = tmp(), keep = tmp();
+    const backupFile = path.join(keep, 'EchoPlay', 'watch-state.json');   // hidden from the app: looks missing
+    const h = createHandlers({ dataDir: dir, picturesDir: dir, fontDirs: [], platform: 'android', backupFile });
+    h['state-load'](false);
+    h['state-save']({ positions: {}, history: [{ key: 'new', ts: 1 }] });
+    assert.strictEqual(fs.existsSync(backupFile), false);
+    // access granted (the page reloads): the backup now shows up and is merged
+    fs.mkdirSync(path.dirname(backupFile));
+    fs.writeFileSync(backupFile, JSON.stringify({ history: [{ key: 'old', ts: 0 }] }));
+    assert.deepStrictEqual(createHandlers({ dataDir: dir, picturesDir: dir, fontDirs: [], platform: 'android', backupFile })['state-load'](true).history.map(e => e.key), ['new', 'old']);
+    fs.rmSync(dir, { recursive: true, force: true }); fs.rmSync(keep, { recursive: true, force: true });
+});
+
 test('backupFile: what the new install saved first is merged with the backup, and saves reach both', () => {
     const dir = tmp(), keep = tmp();
     const backupFile = path.join(keep, 'EchoPlay', 'watch-state.json');

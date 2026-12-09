@@ -6,6 +6,11 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
 import android.provider.DocumentsContract;
+import android.provider.MediaStore;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
 import android.provider.OpenableColumns;
 import android.provider.Settings;
 import android.database.Cursor;
@@ -48,7 +53,41 @@ public class FilesPlugin extends Plugin {
             call.reject("cancelled");
             return;
         }
-        call.resolve(describe(data.getData()));
+        Uri uri = data.getData();
+        new Thread(() -> {
+            JSObject info = withLocalCopy(uri, describe(uri));
+            if (info.has("noSpace")) call.reject("nospace");
+            else call.resolve(info);
+        }).start();
+    }
+
+    /**
+     * A file with no local path (Drive, other cloud apps): copy it to the app's cache so ffmpeg can
+     * read it. Only the latest copy is kept. Folders are never copied. No room for it: noSpace is set.
+     */
+    private JSObject withLocalCopy(Uri uri, JSObject info) {
+        if (info.has("path") || PickedIds.pageMapsToPath(info.getString("docId")) || !"content".equals(uri.getScheme()) || DocumentsContract.isTreeUri(uri)) return info;
+        File dir = new File(getContext().getExternalCacheDir(), "picked");
+        File[] old = dir.listFiles();
+        if (old != null) for (File f : old) f.delete();
+        dir.mkdirs();
+        String name = info.getString("name", "video").replaceAll("[/\\\\:*?\"<>|]", "_");
+        File out = new File(dir, name);
+        long size = -1;
+        try (Cursor c = getContext().getContentResolver().query(uri, new String[] { OpenableColumns.SIZE }, null, null, null)) {
+            if (c != null && c.moveToFirst() && !c.isNull(0)) size = c.getLong(0);
+        } catch (Exception ignored) { }
+        if (size > 0 && size > dir.getUsableSpace()) { info.put("noSpace", true); return info; }
+        try (InputStream in = getContext().getContentResolver().openInputStream(uri);
+             OutputStream os = new FileOutputStream(out)) {
+            if (in == null) return info;
+            byte[] buf = new byte[1 << 16];
+            for (int n; (n = in.read(buf)) > 0; ) os.write(buf, 0, n);
+            info.put("path", out.getAbsolutePath());
+        } catch (Exception e) {
+            out.delete();
+        }
+        return info;
     }
 
     @PluginMethod
@@ -82,8 +121,12 @@ public class FilesPlugin extends Plugin {
 
     /** "Open with EchoPlay" from a file manager; kept until the page listens (cold start). */
     void openIntent(Intent intent) {
-        if (intent == null || !Intent.ACTION_VIEW.equals(intent.getAction()) || intent.getData() == null) return;
-        notifyListeners("openFile", describe(intent.getData()), true);
+        if (intent == null) return;
+        // VIEW: "Open with"; SEND: the share menu, the file comes as EXTRA_STREAM
+        Uri uri = Intent.ACTION_VIEW.equals(intent.getAction()) ? intent.getData()
+            : Intent.ACTION_SEND.equals(intent.getAction()) ? intent.getParcelableExtra(Intent.EXTRA_STREAM) : null;
+        if (uri == null) return;
+        new Thread(() -> notifyListeners("openFile", withLocalCopy(uri, describe(uri)), true)).start();
     }
 
     @Override
@@ -106,6 +149,16 @@ public class FilesPlugin extends Plugin {
             if (DocumentsContract.isTreeUri(uri)) ret.put("docId", DocumentsContract.getTreeDocumentId(uri));
             else if (DocumentsContract.isDocumentUri(getContext(), uri)) ret.put("docId", DocumentsContract.getDocumentId(uri));
         } catch (IllegalArgumentException ignored) { }
+        // The picker's Videos / Audio / Recent / Downloads roots give MediaStore ids ("video:42",
+        // "msf:123"); the MediaStore files table holds them all, with the real path in _data
+        String rowId = PickedIds.mediaStoreId(ret.getString("docId"));
+        if (rowId != null) {
+            try (Cursor c = getContext().getContentResolver().query(MediaStore.Files.getContentUri("external"),
+                    new String[] { "_data" }, "_id=?", new String[] { rowId }, null)) {
+                String p = (c != null && c.moveToFirst()) ? c.getString(0) : null;
+                if (p != null && p.startsWith("/")) ret.put("path", p);
+            } catch (Exception ignored) { }
+        }
         String name = uri.getLastPathSegment();
         if ("content".equals(uri.getScheme())) {
             try (Cursor c = getContext().getContentResolver().query(uri, new String[] { OpenableColumns.DISPLAY_NAME }, null, null, null)) {
