@@ -113,7 +113,6 @@ function probeMedia(filePath) {
                             language: lang,
                             channels: s.channels || 2,
                             isSupported: SUPPORTED_AUDIO_CODECS.has(codec),
-                            isDefault: s.disposition?.default === 1
                         });
                     } else if (s.codec_type === 'subtitle') {
                         const codec = (s.codec_name || '').toLowerCase();
@@ -124,8 +123,7 @@ function probeMedia(filePath) {
                             subtitleIndex: subtitleIndex++,
                             codec,
                             title,
-                            language: lang,
-                            isDefault: s.disposition?.default === 1
+                            language: lang
                         });
                     }
                 }
@@ -201,7 +199,10 @@ function extractSubtitle(filePath, subtitleIndex) {
 // and extracted subtitles) count from the file start, so `base` is the absolute file start.
 const startsCache = new Map();
 function streamStarts(filePath, audioIndex) {
-    const key = filePath + '|' + audioIndex;
+    // mtime: a file replaced under the same name (a better release) has other start times
+    let mtime = '';
+    try { mtime = fs.statSync(filePath).mtimeMs; } catch {}   // a URL or a missing file: no mtime
+    const key = filePath + '|' + audioIndex + '|' + mtime;
     if (!startsCache.has(key)) {
         if (startsCache.size >= 100) startsCache.delete(startsCache.keys().next().value);
         const p = new Promise((resolve) => {
@@ -385,14 +386,7 @@ function startServer() {
                         res.writeHead(500);
                         res.end('Transmux failed');
                     }
-                    try {
-                        if (ffmpegProc.stdout && !ffmpegProc.stdout.destroyed) {
-                            ffmpegProc.stdout.destroy();
-                        }
-                        ffmpegProc.kill('SIGKILL');
-                    } catch (e) {
-                        console.warn('[StreamServer] Process cleanup error:', e.message);
-                    }
+                    kill(ffmpegProc);
                 };
 
                 req.on('close', cleanup);
@@ -430,17 +424,17 @@ function getAssetUrl(name) {
     return serverPort && ASSETS[name] ? `http://127.0.0.1:${serverPort}/asset/${name}?token=${streamToken}` : null;
 }
 
-function stopServer() {
-    for (const proc of activeFfmpegProcesses) {
-        try {
-            if (proc.stdout && !proc.stdout.destroyed) {
-                proc.stdout.destroy();
-            }
-            proc.kill('SIGKILL');
-        } catch (e) {
-            console.warn('[StreamServer] Process kill error:', e.message);
-        }
+function kill(proc) {
+    try {
+        if (proc.stdout && !proc.stdout.destroyed) proc.stdout.destroy();
+        proc.kill('SIGKILL');
+    } catch (e) {
+        console.warn('[StreamServer] Process kill error:', e.message);
     }
+}
+
+function stopServer() {
+    for (const proc of activeFfmpegProcesses) kill(proc);
     activeFfmpegProcesses.clear();
     if (server) {
         server.close();

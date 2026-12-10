@@ -123,6 +123,17 @@ if (!gotTheLock) {
     });
     mainWindow.setMenuBarVisibility(false);
     mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    // Player warnings and errors go to logs/player.log: a stall the user saw can be looked up afterwards
+    const logFile = path.join(app.getPath('userData'), 'logs', 'player.log');
+    mainWindow.webContents.on('console-message', (e, details) => {
+      const d = details || e;
+      if (!(d.level >= 2)) return;
+      try {
+        fs.mkdirSync(path.dirname(logFile), { recursive: true });
+        if ((fs.statSync(logFile, { throwIfNoEntry: false }) || { size: 0 }).size > 1e6) fs.renameSync(logFile, logFile + '.1');
+        fs.appendFileSync(logFile, `${new Date().toISOString()} ${d.level === 3 ? 'ERROR' : 'WARN'} ${d.message}\n`);
+      } catch (err) { /* logging must never break the player */ }
+    });
     
     // Only the first load: a reloaded page must not reopen the startup file
     mainWindow.webContents.on('did-finish-load', () => {
