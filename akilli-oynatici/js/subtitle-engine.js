@@ -286,7 +286,19 @@
         applyToVideo,
         setCuePosition,
         setTopLift,
-        parseMatroskaTracks
+        parseMatroskaTracks,
+        // Online search languages: [ISO 639-1, menu label, English name (Addic7ed/SubSource), other codes sources use (lower case: ISO 639-2 for OpenSubtitles and MKV tracks, Wyzie, SubDL)]
+        SUB_LANGS: [
+            ['tr', 'Türkçe', 'Turkish', ['tur']], ['en', 'İngilizce', 'English', ['eng']],
+            ['de', 'Almanca', 'German', ['ger', 'deu']], ['fr', 'Fransızca', 'French', ['fre', 'fra']],
+            ['es', 'İspanyolca', 'Spanish', ['spa']], ['it', 'İtalyanca', 'Italian', ['ita']],
+            ['pt', 'Portekizce', 'Portuguese', ['por', 'pt-pt']],
+            ['pb', 'Portekizce (Brezilya)', 'Portuguese (Brazilian)', ['pob', 'pt-br', 'br_pt']], ['ru', 'Rusça', 'Russian', ['rus']],
+            ['ar', 'Arapça', 'Arabic', ['ara']], ['nl', 'Felemenkçe', 'Dutch', ['dut', 'nld']],
+            ['pl', 'Lehçe', 'Polish', ['pol']], ['el', 'Yunanca', 'Greek', ['gre', 'ell']],
+            ['sv', 'İsveççe', 'Swedish', ['swe']], ['ja', 'Japonca', 'Japanese', ['jpn']],
+            ['ko', 'Korece', 'Korean', ['kor']], ['zh', 'Çince', 'Chinese', ['chi', 'zho']]
+        ]
     };
     // The main process reads downloaded subtitles with the same decoding and SRT conversion
     if (typeof module !== 'undefined' && module.exports) module.exports = window.SubtitleEngine;

@@ -33,6 +33,11 @@ test('Addic7ed (Gestdown) returns episode subtitles that download', async () => 
     assert.ok(s.cueTimes(r.vtt).length > 50);
 });
 
+test('Addic7ed (Gestdown) finds another language when it is the chosen one', async () => {
+    const list = await s.searchGestdown('Breaking Bad', 1, 1, ['de']);
+    assert.ok(list.length > 0 && list.every(c => c.lang === 'de'), 'no German Addic7ed results');
+});
+
 test('TürkçeAltyazı returns episode subtitles that download', async () => {
     const list = await s.searchTurkceAltyazi({ imdb: 'tt0903747', season: 3, episode: 13 });
     assert.ok(list.length > 0, 'no TürkçeAltyazı results');

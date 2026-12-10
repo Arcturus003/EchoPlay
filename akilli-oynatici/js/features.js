@@ -90,7 +90,7 @@
             row('Gece modu (ses dengeleme)', btn('night', nightOn ? 'Açık' : 'Kapalı', nightOn)),
             // Next-episode and audio-delay need the desktop app (folder access, ffmpeg)
             desktop || playlist.length ? row('Otomatik sonraki video',btn('autonext', settings.autoNext ? 'Açık' : 'Kapalı', settings.autoNext)) : '',
-            desktop ? row('Açılışta Türkçe altyazı', btn('autosubs', settings.autoSubs ? 'Açık' : 'Kapalı', settings.autoSubs)) : '',
+            desktop ? row('Açılışta altyazı ara', btn('autosubs', settings.autoSubs ? 'Açık' : 'Kapalı', settings.autoSubs)) : '',
             desktop ? row('Opening/ending otomatik atla', btn('autoskip', settings.autoSkip ? 'Açık' : 'Kapalı', settings.autoSkip)) : '',
             desktop ? row(`Ses gecikmesi${hint('J/K')}: ${audioDelay.toFixed(1)}s`, btn('delay-', '−') + btn('delay0', '0') + btn('delay+', '+')) : '',
             chapters.length ? row(`Bölüm${hint('PgUp/PgDn')}`, btn('chap-', '<i class="ph-bold ph-skip-back"></i>') + btn('chap+', '<i class="ph-bold ph-skip-forward"></i>')) : '',
@@ -109,7 +109,7 @@
         else if (a === 'autonext') { settings.autoNext = !settings.autoNext; saveSettings(); }
         else if (a.startsWith('enh')) setEnhance(a.slice(3));
         else if (a.startsWith('zoom')) setZoom(a.slice(4));
-        else if (a === 'autosubs') { settings.autoSubs = !settings.autoSubs; saveSettings(); }
+        else if (a === 'autosubs') { settings.autoSubs = !settings.autoSubs; saveSettings(); if (settings.autoSubs && !settings.subLang) { window.ensureSubLang(); return; } }
         else if (a === 'autoskip') { settings.autoSkip = !settings.autoSkip; saveSettings(); }
         else if (a === 'delay-') setAudioDelay(audioDelay - 0.1);
         else if (a === 'delay+') setAudioDelay(audioDelay + 0.1);
@@ -564,6 +564,9 @@
             `<div class="sub-stage" aria-hidden="true"><canvas></canvas><span class="sub-sample">${SAMPLE}</span></div>`,
             row('Altyazı' + hint('V'), btn('subshow', 'Görünür', !settings.subHidden) + btn('subhide', 'Gizli', settings.subHidden)),
             row('Konum' + hint('U'), btn('posbottom', 'Alt', settings.subPos !== 'top') + btn('postop', 'Üst', settings.subPos === 'top')),
+            head('Arama dili'),
+            `<div class="seg seg-wrap" id="subLangRow">${SubtitleEngine.SUB_LANGS.map(([c, n]) => btn('lang:' + c, n, settings.subLang === c)).join('')}</div>`,
+            '<p class="sub-note">Otomatik arama bu dili arar, bulamazsa İngilizceye döner.</p>',
             head('Hazır stiller', true),
             `<div class="sub-presets">${SUB_PRESETS.map(([id, name, p]) => `<button class="sub-preset${preset(p) ? ' active' : ''}" data-act="preset:${id}" aria-pressed="${preset(p)}">`
                 + `<span class="sub-preset-pic"><span style="${subLook(15, { ...SUB_DEFAULTS, subSize: 100, subBgColor: '#000000', ...p }).replace(/"/g, '&quot;')}">Aa</span></span>${name}</button>`).join('')}</div>`,
@@ -625,6 +628,7 @@
         else if (k === 'edge') settings.subEdge = v;
         else if (/^sub(Color|EdgeColor|BgColor)$/.test(k)) settings[k] = v;
         else if (k === 'ass') settings.subAss = v;
+        else if (k === 'lang') { settings.subLang = v; saveSettings(); while (subLangWaiters.length) subLangWaiters.shift()(v); }
         else if (k === 'preset') Object.assign(settings, SUB_PRESETS.find(p => p[0] === v)[2]);
         applySubStyle();
         drawSub2();
@@ -1329,7 +1333,20 @@
     };
     window.preferredAudioTrack = (tracks) => MediaName.pickTrack(tracks, settings.audioTrack);
 
-    // On open: an embedded Turkish track if the file has one, else the online search. Nothing if the
+    // The online search language. Never chosen yet: open the Altyazı tab at the language row and wait for a pick
+    const subLangWaiters = [];
+    window.ensureSubLang = () => {
+        if (settings.subLang) return Promise.resolve(settings.subLang);
+        if (!document.getElementById('settingsMenu').classList.contains('show')) document.getElementById('settingsBtn').click();
+        setTab(tabSub); renderSubTab();
+        document.getElementById('subLangRow').scrollIntoView({ block: 'center' });
+        fb('<i class="ph-bold ph-translate"></i> Altyazı dilini seç');
+        return new Promise(r => subLangWaiters.push(r));
+    };
+    // MKV files tag Brazilian tracks "por" too
+    const subLangCodes = () => { const l = SubtitleEngine.SUB_LANGS.find(x => x[0] === (settings.subLang || 'tr')); return [l[0], ...l[3], ...(l[0] === 'pb' ? ['por'] : [])]; };
+
+    // On open: an embedded track in the search language if the file has one, else the online search. Nothing if the
     // user already loaded a subtitle or opened another file meanwhile.
     // A file opened before gets back the subtitle picked for it and the shift set on it.
     async function autoSubtitle(path) {
@@ -1342,9 +1359,11 @@
         }
         if (!(saved && saved.file && await window.loadSavedSubtitleFile(saved.file)) &&
             settings.autoSubs && !api.noAutoSubs && !(saved && saved.url && await loadSavedCandidate(saved.url))) {
+            await window.ensureSubLang();
+            if (path !== currentLocalVideoPath || parsedDialogues.length) return;
             const text = (currentMediaTracks.subtitleTracks || []).filter(t => !/pgs|dvd|dvb|xsub/i.test(t.codec || ''));
-            // The embedded track picked in an earlier file of the series, else a Turkish one
-            const tr = MediaName.pickTrack(text, settings.subtitleTrack) || text.find(t => /^(tur|tr)$/i.test(t.language || ''));
+            // The embedded track picked in an earlier file of the series, else one in the search language
+            const tr = MediaName.pickTrack(text, settings.subtitleTrack) || text.find(t => subLangCodes().includes((t.language || '').toLowerCase()));
             if (tr) await window.selectEmbeddedSubtitle(tr, null);
             else if (!(await autoFetchSubtitles(null, { auto: true })) && path === currentLocalVideoPath && !parsedDialogues.length) {
                 // Nothing online (or it didn't fit the audio): the file's own English track, dialogue before signs/songs

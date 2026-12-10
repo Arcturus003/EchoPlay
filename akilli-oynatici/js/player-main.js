@@ -210,12 +210,14 @@
             // customMeta varsa (manuel aramadan geliyorsa) onu kullan, yoksa otomatik çıkarılanı (currentMeta) kullan.
             const meta = customMeta || currentMeta;
             const src = videoSrc;
+            const lang = window.ensureSubLang ? await window.ensureSubLang() : 'tr';
+            if (src !== videoSrc) return;
 
             showFeedback(`<i class="ph-bold ph-spinner-gap"></i> Altyazı aranıyor...`, window.innerWidth / 2);
             
             // Desktop: multi-source search in the main process (OpenSubtitles V3 + TürkçeAltyazı + Addic7ed, plus Wyzie/SubSource/SubDL when their key ships; ranked by hash/release/audio)
             if (window.electronAPI && typeof window.electronAPI.findSubtitles === 'function') {
-                const plainMeta = { title: meta.title, season: meta.season, episode: meta.episode, imdb: meta.imdb };
+                const plainMeta = { title: meta.title, season: meta.season, episode: meta.episode, imdb: meta.imdb, lang };
                 const result = await window.electronAPI.findSubtitles(currentLocalVideoPath || '', plainMeta, !!customMeta);
                 if (src !== videoSrc) return;   // another video was opened meanwhile
                 if (opts.auto && parsedDialogues.length) return;
@@ -265,7 +267,8 @@
             }
             const subs = imdb ? await fetch(`https://opensubtitles-v3.strem.io/subtitles/${type}/${type === 'series' ? `${imdb}:${meta.season || 1}:${meta.episode || 1}` : imdb}.json`)
                 .then(r => r.ok ? r.json() : { subtitles: [] }).then(d => d.subtitles || []) : [];
-            const pick = subs.find(s => s.lang === 'tur') || subs.find(s => s.lang === 'eng');
+            const want = SubtitleEngine.SUB_LANGS.find(l => l[0] === lang) || SubtitleEngine.SUB_LANGS[0];
+            const pick = subs.find(s => want[3].includes(s.lang)) || subs.find(s => s.lang === 'eng');
             if (!pick) {
                 const reason = imdb ? 'Bu bölüm için altyazı yok' : `"${meta.title}" bulunamadı`;
                 showFeedback(`<div style="font-size:16px; line-height:1.4;"><i class="ph-bold ph-warning" style="color:#c9bcab;"></i><br>${escapeHtml(reason)}<br><span style="font-size:12px; opacity:0.8;">(Menüden orijinal adıyla aramayı deneyin)</span></div>`, window.innerWidth / 2);
@@ -273,7 +276,7 @@
             }
             const text = await (await fetch(pick.url)).text();
             if (src !== videoSrc) return;
-            applySubtitle(text.startsWith('WEBVTT') ? text : SubtitleEngine.srtToVtt(text), pick.lang === 'tur' ? 'Türkçe' : 'English');
+            applySubtitle(text.startsWith('WEBVTT') ? text : SubtitleEngine.srtToVtt(text), pick.lang === 'eng' ? 'İngilizce' : want[1]);
             rememberTitle(customMeta);
             showFeedback(`<i class="ph-bold ph-subtitles"></i> Altyazı İndirildi (${parsedDialogues.length} diyalog)`, window.innerWidth / 2);
         } catch (e) {
