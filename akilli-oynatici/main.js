@@ -5,6 +5,7 @@ const fs = require('fs');
 const streamServer = require('./stream-server');
 const mediaTools = require('./media-tools');
 const { createHandlers } = require('./handlers');
+const i18n = require('./js/i18n.js');
 // Inside the Microsoft Store package (MSIX): the Store updates the app and the package manifest owns echoplay://
 const IS_STORE = process.windowsStore === true;
 
@@ -241,35 +242,39 @@ if (!gotTheLock) {
         console.error('Update error:', err);
       });
 
-      autoUpdater.on('update-available', (info) => {
+      // The dialogs speak the language the page shows
+      const uiLang = () => mainWindow.webContents.executeJavaScript('window.I18n && I18n.lang').catch(() => 'tr');
+      autoUpdater.on('update-available', async (info) => {
         if (!mainWindow || mainWindow.isDestroyed()) return;
+        const l = await uiLang(), t = (s) => i18n.t(s, l);
         dialog.showMessageBox(mainWindow, {
           type: 'info',
-          title: 'Güncelleme var',
-          message: `EchoPlay ${info.version} yayınlandı. Şimdi indirilsin mi?`,
-          detail: `Kurulu sürüm: ${app.getVersion()}`,
-          buttons: ['İndir', 'Sonra'],
+          title: t('Güncelleme var'),
+          message: t(`EchoPlay ${info.version} yayınlandı. Şimdi indirilsin mi?`),
+          detail: t(`Kurulu sürüm: ${app.getVersion()}`),
+          buttons: [t('İndir'), t('Sonra')],
           cancelId: 1
         }).then((result) => {
           if (result.response === 0) {
             autoUpdater.downloadUpdate().catch(err => {
               console.error('Error downloading update:', err);
               if (mainWindow && !mainWindow.isDestroyed()) {
-                dialog.showMessageBox(mainWindow, { type: 'warning', title: 'Güncelleme indirilemedi', message: 'Güncelleme indirilemedi.', detail: String(err && err.message || err).slice(0, 300) });
+                dialog.showMessageBox(mainWindow, { type: 'warning', title: t('Güncelleme indirilemedi'), message: t('Güncelleme indirilemedi.'), detail: String(err && err.message || err).slice(0, 300) });
               }
             });
           }
         });
       });
 
-      autoUpdater.on('update-downloaded', (info) => {
+      autoUpdater.on('update-downloaded', async (info) => {
         if (!mainWindow || mainWindow.isDestroyed()) return;
+        const l = await uiLang(), t = (s) => i18n.t(s, l);
         dialog.showMessageBox(mainWindow, {
           type: 'info',
-          title: 'Güncelleme hazır',
-          message: `EchoPlay ${info.version} indirildi. Şimdi yeniden başlatılıp kurulsun mu?`,
-          detail: 'Sonra derseniz uygulamayı kapattığınızda kurulur.',
-          buttons: ['Yeniden başlat', 'Sonra'],
+          title: t('Güncelleme hazır'),
+          message: t(`EchoPlay ${info.version} indirildi. Şimdi yeniden başlatılıp kurulsun mu?`),
+          detail: t('Sonra derseniz uygulamayı kapattığınızda kurulur.'),
+          buttons: [t('Yeniden başlat'), t('Sonra')],
           cancelId: 1
         }).then((result) => {
           if (result.response === 0) {

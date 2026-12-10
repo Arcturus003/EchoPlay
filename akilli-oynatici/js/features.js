@@ -32,6 +32,39 @@
     const saveSettings = () => store.set('echoplay:settings', settings);
     const mediaKey = () => currentLocalVideoPath || (currentMeta && currentMeta.displayTitle) || '';
 
+    // ------------------------------------------------------------------ Interface language (start screen)
+    // Each language in its own name: someone who can't read the current one still finds theirs
+    const langBtn = document.getElementById('langBtn'), langList = document.getElementById('langList');
+    function renderLang() {
+        const cur = I18n.lang;
+        document.getElementById('langName').textContent = I18n.LANGS.find(l => l[0] === cur)[1];
+        langList.innerHTML = I18n.LANGS.map(([c, n]) => `<button type="button" role="option" data-lang="${c}" lang="${c === 'pb' ? 'pt-BR' : c}" aria-selected="${c === cur}" tabindex="-1">`
+            + `<span data-no-i18n>${n}</span>${c === cur ? '<i class="ph-bold ph-check" aria-hidden="true"></i>' : ''}</button>`).join('');
+    }
+    function toggleLang(open) {
+        langList.hidden = !open;
+        langBtn.setAttribute('aria-expanded', String(open));
+        if (open) { renderLang(); langList.querySelector('[aria-selected="true"]').focus(); }
+    }
+    langBtn.addEventListener('click', (e) => { e.stopPropagation(); toggleLang(langList.hidden); });
+    langList.addEventListener('click', (e) => {
+        const b = e.target.closest('[data-lang]');
+        if (!b) return;
+        e.stopPropagation();
+        settings.uiLang = b.dataset.lang;
+        saveSettings(); persistState();
+        I18n.setLang(settings.uiLang);
+        toggleLang(false); renderLang(); langBtn.focus();
+    });
+    langList.addEventListener('keydown', (e) => {
+        const items = [...langList.querySelectorAll('[data-lang]')], i = items.indexOf(document.activeElement);
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); items[(i + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length].focus(); }
+        else if (e.key === 'Home' || e.key === 'End') { e.preventDefault(); items[e.key === 'Home' ? 0 : items.length - 1].focus(); }
+        else if (e.key === 'Escape' || e.key === 'Tab') { e.stopPropagation(); toggleLang(false); if (e.key === 'Escape') langBtn.focus(); }
+    });
+    document.addEventListener('click', (e) => { if (!langList.hidden && !e.target.closest('.lang-pick')) toggleLang(false); });
+    renderLang();
+
     // ------------------------------------------------------------------ Tools & Picture/Audio tabs
     const tabTools = document.createElement('button');
     tabTools.id = 'tabTools';
@@ -95,7 +128,7 @@
             desktop ? row(`Ses gecikmesi${hint('J/K')}: ${audioDelay.toFixed(1)}s`, btn('delay-', '−') + btn('delay0', '0') + btn('delay+', '+')) : '',
             chapters.length ? row(`Bölüm${hint('PgUp/PgDn')}`, btn('chap-', '<i class="ph-bold ph-skip-back"></i>') + btn('chap+', '<i class="ph-bold ph-skip-forward"></i>')) : '',
             row('A-B döngü' + hint('L'), btn('ab', abState())),
-            row('Uyku zamanlayıcı', ['0', '15', '30', '60', 'end'].map(m => btn('sleep' + m, m === '0' ? 'Yok' : m === 'end' ? 'Bölüm' : m + 'dk', sleepMode === m)).join('')),
+            row('Uyku zamanlayıcı', ['0', '15', '30', '60', 'end'].map(m => btn('sleep' + m, m === '0' ? 'Yok' : m === 'end' ? 'Bölüm sonu' : m + 'dk', sleepMode === m)).join('')),
             row('Atlama süresi' + hint('← →'), SKIP_SECS.map(n => btn('skip' + n, n + ' sn', settings.skipSecs === n)).join(''))
         ].join('');
     }
@@ -1140,7 +1173,7 @@
     const skipBtn = document.createElement('button');
     skipBtn.id = 'skipSegmentBtn';
     skipBtn.style.display = 'none';
-    skipBtn.innerHTML = '<span class="skip-close" role="button" tabindex="0" aria-label="Kapat" title="Bu bölüm için gizle"><i class="ph-bold ph-x"></i></span>'
+    skipBtn.innerHTML = '<span class="skip-close" role="button" tabindex="0" aria-label="Gizle" title="Bu bölüm için gizle"><i class="ph-bold ph-x"></i></span>'
         + '<i class="ph-bold ph-skip-forward"></i><span class="skip-label"></span>'
         + '<span class="skip-ring" title="Atlamak için → tuşuna basılı tut">'
         + '<svg viewBox="0 0 24 24"><circle class="skip-ring-bg" cx="12" cy="12" r="9.5"/>'
