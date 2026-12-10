@@ -211,6 +211,18 @@ function saveState(file, state) {
     fs.renameSync(tmp, file);   // atomic replace: a crash mid-write never leaves a half file
 }
 
+// Store edition, first run: take the GitHub edition's state once. Never over an existing file, so history the
+// user cleared later doesn't come back.
+function importState(stateFile, legacyFile) {
+    if (path.resolve(stateFile).toLowerCase() === path.resolve(legacyFile).toLowerCase()) return false;
+    if (fs.existsSync(stateFile) || !fs.existsSync(legacyFile)) return false;
+    try {
+        fs.mkdirSync(path.dirname(stateFile), { recursive: true });
+        fs.copyFileSync(legacyFile, stateFile, fs.constants.COPYFILE_EXCL);
+        return true;
+    } catch (e) { console.warn('[EchoPlay] state import failed:', e.message); return false; }
+}
+
 // Parse echoplay://open?url=...&type=...&title=...&referer=...&ytSub=...&ytSubLabel=...
 function parseProtocolUrl(raw) {
     if (typeof raw !== 'string' || !/^echoplay:\/\//i.test(raw)) return null;
@@ -236,4 +248,4 @@ function parseProtocolUrl(raw) {
     } catch { return null; }
 }
 
-module.exports = { parseProtocolUrl, VIDEO_EXT, pruneCache, loadState, saveState, adjacentEpisode, listVideos, screenshot, thumbnails, skipTimes, aniSkip, introByFingerprint, longestCommon, extractAss, FP_ITEM };
+module.exports = { parseProtocolUrl, VIDEO_EXT, pruneCache, loadState, saveState, importState, adjacentEpisode, listVideos, screenshot, thumbnails, skipTimes, aniSkip, introByFingerprint, longestCommon, extractAss, FP_ITEM };

@@ -5,6 +5,8 @@ const fs = require('fs');
 const streamServer = require('./stream-server');
 const mediaTools = require('./media-tools');
 const { createHandlers } = require('./handlers');
+// Inside the Microsoft Store package (MSIX): the Store updates the app and the package manifest owns echoplay://
+const IS_STORE = process.windowsStore === true;
 
 // GPU Donanım Hızlandırması ve Video Çözücü Desteği (H.264, HEVC / H.265 vb.)
 app.commandLine.appendSwitch('enable-features', 'PlatformHEVCDecoderSupport');
@@ -19,10 +21,10 @@ app.commandLine.appendSwitch('disable-background-media-suspend');
 // The installer's shortcuts carry this id; a file opened by double click starts without a shortcut, and
 // Windows would then give the process a made-up id: a second taskbar button next to the pinned one, and
 // no EchoPlay name/icon in the media flyout. Same value as build.appId in package.json.
-if (process.platform === 'win32' && app.isPackaged) {
+if (process.platform === 'win32' && app.isPackaged && !IS_STORE) {
   app.setAppUserModelId('com.vega.echoplay');
   app.setAsDefaultProtocolClient('echoplay');
-} else if (process.platform === 'win32' && !process.argv.some(a => a.startsWith('--user-data-dir'))) {
+} else if (process.platform === 'win32' && !IS_STORE && !process.argv.some(a => a.startsWith('--user-data-dir'))) {
   // Run from the project folder (the shortcut starts electron.exe on it): register echoplay:// for that, or the
   // extension's "open in desktop" goes nowhere. Test runs pass their own profile and must not take the link over.
   app.setAsDefaultProtocolClient('echoplay', process.execPath, [app.getAppPath()]);
@@ -133,6 +135,9 @@ if (!gotTheLock) {
     mainWindow.loadFile('index.html');
   }
 
+  // MSIX may show the GitHub edition's file through the same path (then nothing is copied); this covers a package
+  // whose userData differs
+  if (IS_STORE) mediaTools.importState(path.join(app.getPath('userData'), 'watch-state.json'), path.join(process.env.APPDATA || '', 'echoplay', 'watch-state.json'));
   // File and media calls live in handlers.js (shared with the Android build); only Electron-specific ones stay here
   const handlers = createHandlers({
     dataDir: app.getPath('userData'),
@@ -217,53 +222,56 @@ if (!gotTheLock) {
       mediaTools.pruneCache(path.join(require('node:os').tmpdir(), 'echoplay-fonts'), 20);
     } catch (e) { console.warn('[EchoPlay] cache prune failed:', e.message); }
 
-    autoUpdater.autoDownload = false;
+    // electron-updater would download the GitHub NSIS setup next to the Store install
+    if (!IS_STORE) {
+      autoUpdater.autoDownload = false;
 
-    autoUpdater.on('error', (err) => {
-      console.error('Update error:', err);
-    });
-
-    autoUpdater.on('update-available', (info) => {
-      if (!mainWindow || mainWindow.isDestroyed()) return;
-      dialog.showMessageBox(mainWindow, {
-        type: 'info',
-        title: 'Güncelleme var',
-        message: `EchoPlay ${info.version} yayınlandı. Şimdi indirilsin mi?`,
-        detail: `Kurulu sürüm: ${app.getVersion()}`,
-        buttons: ['İndir', 'Sonra'],
-        cancelId: 1
-      }).then((result) => {
-        if (result.response === 0) {
-          autoUpdater.downloadUpdate().catch(err => {
-            console.error('Error downloading update:', err);
-            if (mainWindow && !mainWindow.isDestroyed()) {
-              dialog.showMessageBox(mainWindow, { type: 'warning', title: 'Güncelleme indirilemedi', message: 'Güncelleme indirilemedi.', detail: String(err && err.message || err).slice(0, 300) });
-            }
-          });
-        }
+      autoUpdater.on('error', (err) => {
+        console.error('Update error:', err);
       });
-    });
 
-    autoUpdater.on('update-downloaded', (info) => {
-      if (!mainWindow || mainWindow.isDestroyed()) return;
-      dialog.showMessageBox(mainWindow, {
-        type: 'info',
-        title: 'Güncelleme hazır',
-        message: `EchoPlay ${info.version} indirildi. Şimdi yeniden başlatılıp kurulsun mu?`,
-        detail: 'Sonra derseniz uygulamayı kapattığınızda kurulur.',
-        buttons: ['Yeniden başlat', 'Sonra'],
-        cancelId: 1
-      }).then((result) => {
-        if (result.response === 0) {
-          autoUpdater.quitAndInstall();
-        }
+      autoUpdater.on('update-available', (info) => {
+        if (!mainWindow || mainWindow.isDestroyed()) return;
+        dialog.showMessageBox(mainWindow, {
+          type: 'info',
+          title: 'Güncelleme var',
+          message: `EchoPlay ${info.version} yayınlandı. Şimdi indirilsin mi?`,
+          detail: `Kurulu sürüm: ${app.getVersion()}`,
+          buttons: ['İndir', 'Sonra'],
+          cancelId: 1
+        }).then((result) => {
+          if (result.response === 0) {
+            autoUpdater.downloadUpdate().catch(err => {
+              console.error('Error downloading update:', err);
+              if (mainWindow && !mainWindow.isDestroyed()) {
+                dialog.showMessageBox(mainWindow, { type: 'warning', title: 'Güncelleme indirilemedi', message: 'Güncelleme indirilemedi.', detail: String(err && err.message || err).slice(0, 300) });
+              }
+            });
+          }
+        });
       });
-    });
 
-    if (app.isPackaged) {
-      autoUpdater.checkForUpdates().catch(err => {
-        console.error('Error checking for updates:', err);
+      autoUpdater.on('update-downloaded', (info) => {
+        if (!mainWindow || mainWindow.isDestroyed()) return;
+        dialog.showMessageBox(mainWindow, {
+          type: 'info',
+          title: 'Güncelleme hazır',
+          message: `EchoPlay ${info.version} indirildi. Şimdi yeniden başlatılıp kurulsun mu?`,
+          detail: 'Sonra derseniz uygulamayı kapattığınızda kurulur.',
+          buttons: ['Yeniden başlat', 'Sonra'],
+          cancelId: 1
+        }).then((result) => {
+          if (result.response === 0) {
+            autoUpdater.quitAndInstall();
+          }
+        });
       });
+
+      if (app.isPackaged) {
+        autoUpdater.checkForUpdates().catch(err => {
+          console.error('Error checking for updates:', err);
+        });
+      }
     }
   });
 

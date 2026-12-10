@@ -90,7 +90,7 @@ test('without a master playlist the extension never picks the audio rendition (n
 });
 
 test('desktop hand-off: the helper opens only echoplay://open links', async () => {
-    for (const link of ['https://evil.example/', 'file:///C:/Windows/notepad.exe', 'echoplay://open?url=x" & calc', 42])
+    for (const link of ['https://evil.example/', 'file:///C:/Windows/notepad.exe', 'echoplay://open?url=x" & calc', 'echoplay://open?url=x,/select,C:\\Windows', 42])
         assert.match((await ask({ action: 'openDesktop', link })).error, /Geçersiz EchoPlay/, String(link));
 });
 
@@ -102,6 +102,14 @@ test('desktop hand-off: the registered echoplay command gets the link in place o
     const installed = '    (Varsayılan)    REG_SZ    "C:\\Users\\u\\AppData\\Local\\Programs\\echoplay\\EchoPlay.exe" "%1"';
     assert.deepStrictEqual(protocolCommand(installed, link), { exe: 'C:\\Users\\u\\AppData\\Local\\Programs\\echoplay\\EchoPlay.exe', args: [link] });
     assert.strictEqual(protocolCommand('ERROR: not found', link), null);
+});
+
+test('openDesktop falls back to Windows protocol activation when the registry has no EchoPlay', () => {
+    const { launchCommand } = require(HOST);
+    const link = 'echoplay://open?url=https%3A%2F%2Fa%2Fb.m3u8&title=x&t=1';
+    assert.deepStrictEqual(launchCommand('ERROR: The system was unable to find the specified registry key', link), { exe: 'explorer.exe', args: [link] });
+    const installed = '    (Default)    REG_SZ    "C:\\Users\\u\\AppData\\Local\\Programs\\echoplay\\EchoPlay.exe" "%1"';
+    assert.deepStrictEqual(launchCommand(installed, link), { exe: 'C:\\Users\\u\\AppData\\Local\\Programs\\echoplay\\EchoPlay.exe', args: [link] });
 });
 
 test('YouTube helper answers over native messaging and runs yt-dlp only for YouTube', async () => {

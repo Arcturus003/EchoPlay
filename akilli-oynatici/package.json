@@ -8,6 +8,7 @@
     "start": "electron .",
     "debug": "electron . --remote-debugging-port=9222",
     "build": "electron-builder --win",
+    "build:store": "electron-builder --win appx --publish never",
     "vendor": "node scripts/vendor.js",
     "build:web": "node scripts/vendor.js --web",
     "build:ext": "node scripts/vendor.js --ext",
@@ -47,6 +48,7 @@
       "!android-node/**",
       "!test/**",
       "!scripts/**",
+      "!build/**",
       "!dist/**",
       "!.impeccable/**",
       "!DESIGN.md",
@@ -112,6 +114,19 @@
     "icon": "icon.png",
     "nsis": {
       "artifactName": "${productName}-Setup-${version}.${ext}"
+    },
+    "appx": {
+      "identityName": "EchoPlayTest",
+      "publisher": "CN=EchoPlayTest",
+      "publisherDisplayName": "EchoPlay",
+      "displayName": "EchoPlay",
+      "applicationId": "EchoPlay",
+      "languages": [
+        "tr-TR",
+        "en-US"
+      ],
+      "backgroundColor": "#0e0b0a",
+      "artifactName": "${productName}-Store-${version}.${ext}"
     }
   },
   "dependencies": {
