@@ -4,6 +4,8 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>EchoPlay</title>
+    <!-- First: it translates the page as it is built -->
+    <script src="js/i18n.js"></script>
     <script src="vendor/hls.min.js"></script>
     <script src="vendor/jassub/jassub.umd.js"></script>
     <link rel="stylesheet" href="vendor/phosphor/bold/style.css">
@@ -304,6 +306,9 @@
         .tool-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 7px 4px; font-size: 12.5px; color: var(--text-2); }
         .tool-row + .tool-row { border-top: 1px solid var(--line); }
         .tool-row > span:first-child { min-width: 0; }
+        /* A long label (other languages) puts its buttons on the next line instead of squeezing the label */
+        .tool-row { flex-wrap: wrap; row-gap: 6px; }
+        .tool-row > .seg { margin-left: auto; }
         .seg { display: flex; gap: 2px; padding: 2px; background: var(--surface-2); border-radius: 8px; flex-shrink: 0; }
         .seg .menu-btn { width: auto; font-size: 12px; padding: 4px 8px; border-radius: 6px; white-space: nowrap; }
         .seg .menu-btn.active { background: var(--accent-fill); color: #fff; }
@@ -427,6 +432,31 @@
             #splashScreen.has-history .drop-bar .splash-actions .btn { flex: 1; }
         }
         #splashScreen.has-history > #historyList { order: 2; }
+        /* Interface language on the start screen: a quiet chip in the top corner, the list drops under it */
+        .lang-pick { position: absolute; top: 16px; right: calc(min(150px, 12vw) + 14px); z-index: 2; text-align: left; }
+        .lang-btn {
+            display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 12px;
+            border-radius: var(--radius-sm); border: 1px solid var(--line-strong); background: rgba(14, 11, 10, 0.72);
+            color: var(--text-2); font-size: var(--fs-md); font-weight: 500; cursor: pointer;
+            transition: color 0.15s, border-color 0.15s, background 0.15s;
+        }
+        .lang-btn:hover, .lang-btn[aria-expanded="true"] { color: var(--text); border-color: rgba(244, 239, 230, 0.34); background: var(--bg); }
+        .lang-btn .ph-translate { font-size: 16px; }
+        .lang-btn .ph-caret-down { font-size: 11px; color: var(--text-3); transition: transform 0.15s var(--ease); }
+        .lang-btn[aria-expanded="true"] .ph-caret-down { transform: rotate(180deg); }
+        .lang-btn:focus-visible, .lang-list button:focus-visible { outline: 2px solid var(--go); outline-offset: 2px; }
+        .lang-list {
+            position: absolute; right: 0; top: calc(100% + 6px); min-width: 210px; padding: 5px;
+            background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--radius-sm);
+        }
+        .lang-list button {
+            display: flex; align-items: center; justify-content: space-between; gap: 16px; width: 100%; padding: 8px 10px;
+            border: 0; border-radius: 5px; background: none; color: var(--text-2); font-size: var(--fs-md); text-align: left; cursor: pointer;
+        }
+        .lang-list button:hover { background: var(--surface-3); color: var(--text); }
+        .lang-list button[aria-selected="true"] { color: var(--text); font-weight: 600; }
+        .lang-list .ph-check { font-size: 14px; }
+        @media (max-width: 600px) { .lang-pick { top: 12px; right: 12px; } }
         .btn {
             display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 44px; padding: 0 22px;
             border-radius: 10px; font-size: var(--fs-lg); font-weight: 600; border: 1px solid transparent;
@@ -851,7 +881,15 @@
                 <div class="head"><div class="beam"><i style="--x:347px;--y:651px;--d:-9.1s;--s:0.66"></i><i style="--x:495px;--y:673px;--d:-0.8s;--s:1.01"></i><i style="--x:146px;--y:696px;--d:-1.0s;--s:0.67"></i><i style="--x:417px;--y:755px;--d:-1.7s;--s:0.78"></i><i style="--x:559px;--y:802px;--d:-8.1s;--s:0.92"></i><i style="--x:803px;--y:552px;--d:-12.0s;--s:0.83"></i><i style="--x:221px;--y:666px;--d:-4.3s;--s:1.25"></i><i style="--x:247px;--y:708px;--d:-8.9s;--s:0.90"></i><i style="--x:503px;--y:611px;--d:-0.8s;--s:0.76"></i><i style="--x:596px;--y:682px;--d:-4.4s;--s:1.07"></i><i style="--x:437px;--y:665px;--d:-11.1s;--s:1.16"></i><i style="--x:291px;--y:709px;--d:-7.4s;--s:1.30"></i></div><svg class="fresnel" viewBox="0 0 132 80"><use href="#fx-fresnel"/></svg><div class="flare"></div><div class="knob"></div></div></div>
             <div class="fringe"></div><div class="valance"></div>
         </div>
-        <h2>Bir video ya da klasör <span class="drop-word">bırak</span><span class="tap-word" style="display:none">seç</span>, başlayalım</h2>
+        <!-- Interface language: the room's corner, out of the way of the stage -->
+        <div class="lang-pick">
+            <button type="button" id="langBtn" class="lang-btn" aria-haspopup="listbox" aria-expanded="false" aria-controls="langList" title="Arayüz dili">
+                <i class="ph-bold ph-translate" aria-hidden="true"></i><span id="langName" data-no-i18n></span><i class="ph-bold ph-caret-down" aria-hidden="true"></i>
+            </button>
+            <div id="langList" class="lang-list" role="listbox" aria-label="Arayüz dili" hidden></div>
+        </div>
+        <!-- Whole sentences: word order differs between languages -->
+        <h2><span class="drop-word">Bir video ya da klasör bırak, başlayalım</span><span class="tap-word" style="display:none">Bir video ya da klasör seç, başlayalım</span></h2>
         <div class="drop-bar">
             <p><i class="ph-bold ph-download-simple" aria-hidden="true"></i> Video, klasör ya da altyazı (.srt, .vtt) dosyasını bu pencereye sürükleyip bırakabilirsin</p>
             <div class="splash-actions">
