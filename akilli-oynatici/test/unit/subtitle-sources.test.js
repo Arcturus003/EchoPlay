@@ -124,3 +124,47 @@ test('ffmpeg input: local path as is; a browser stream with its Referer, HLS wit
          '-f', 'hls', '-extension_picky', '0', '-allowed_extensions', 'ALL', '-allowed_segment_extensions', 'ALL', '-i', 'https://cdn.example/master.txt']);
     assert.deepStrictEqual(s.inputArgs({ url: 'https://cdn.example/a.mp4', referer: '' }), ['-i', 'https://cdn.example/a.mp4']);
 });
+
+// A zip as the sites send it: local headers, then the central directory, then its end record
+function zip(entries) {
+    const local = [], central = [];
+    let offset = 0;
+    for (const { name, data, method } of entries) {
+        const n = Buffer.from(name), lh = Buffer.alloc(30), ch = Buffer.alloc(46);
+        lh.writeUInt32LE(0x04034b50, 0); lh.writeUInt16LE(method, 8); lh.writeUInt32LE(data.length, 18); lh.writeUInt16LE(n.length, 26);
+        ch.writeUInt32LE(0x02014b50, 0); ch.writeUInt16LE(method, 10); ch.writeUInt32LE(data.length, 20); ch.writeUInt16LE(n.length, 28); ch.writeUInt32LE(offset, 42);
+        local.push(lh, n, data); central.push(ch, n);
+        offset += 30 + n.length + data.length;
+    }
+    const cd = Buffer.concat(central), end = Buffer.alloc(22);
+    end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(entries.length, 10); end.writeUInt32LE(cd.length, 12); end.writeUInt32LE(offset, 16);
+    return Buffer.concat([...local, cd, end]);
+}
+
+test('zip: the first stored or deflated .srt; other files and unknown compression are skipped', () => {
+    const srt = Buffer.from('1\n00:00:01,000 --> 00:00:02,000\nMerhaba\n');
+    const zlib = require('node:zlib');
+    assert.deepStrictEqual(s.unzipSubtitle(zip([{ name: 'a.nfo', data: Buffer.from('x'), method: 0 }, { name: 'a.srt', data: srt, method: 0 }])), srt);
+    assert.deepStrictEqual(s.unzipSubtitle(zip([{ name: 'a.srt', data: zlib.deflateRawSync(srt), method: 8 }])), srt);
+    // 14 = LZMA (7-Zip): its bytes are no subtitle, the next file is taken
+    assert.deepStrictEqual(s.unzipSubtitle(zip([{ name: 'lzma.srt', data: Buffer.from('garbage'), method: 14 }, { name: 'b.srt', data: srt, method: 0 }])), srt);
+    assert.throws(() => s.unzipSubtitle(zip([{ name: 'a.nfo', data: Buffer.from('x'), method: 0 }])), /altyazı yok/);
+});
+
+test('TürkçeAltyazı page: only this exact episode (no season packs), single-CD films, known languages', () => {
+    const row = (id, flag, cd, dl) => `<div class="altsonsez"><a href="/sub/${id}/x">x</a><div class="aldil"><span class="flag${flag}"></span></div>`
+        + `<div class="alcd">${cd}</div><div class="ripdiv">Rel.${id}</div><div class="alindirme">${dl}</div></div>`;
+    const html = '<html>' + [row(1, 'tr', 'S01 <b>E02</b>', '1.234'), row(2, 'en', 'S01 E03', '5'), row(3, 'tr', 'S01', '9'), row(4, 'xx', 'S01 E02', '9')].join('');
+    assert.deepStrictEqual(s.parseTurkceAltyazi(html, 1, 2).map(c => [c.lang, c.url, c.downloads]), [['tr', 'https://turkcealtyazi.org/sub/1/x', 1234]]);
+    const film = '<html>' + [row(5, 'en', '1', '3'), row(6, 'tr', '2', '3')].join('');
+    assert.deepStrictEqual(s.parseTurkceAltyazi(film, 1, 0).map(c => c.release), ['Rel.5']);
+});
+
+test('languages: every code a source uses maps to one; the chosen language ranks first', () => {
+    for (const k of ['de', 'ger', 'deu']) assert.strictEqual(s.LANGS[k], 'de');
+    for (const k of ['tr', 'tur', 'pob', 'por', 'eng']) assert.ok(s.LANGS[k], k);
+    for (const k of ['pob', 'pt-br', 'br_pt']) assert.strictEqual(s.LANGS[k], 'pb');   // Brazilian is its own language
+    for (const k of ['por', 'pt-pt']) assert.strictEqual(s.LANGS[k], 'pt');
+    const c = (lang) => ({ source: 'x', lang, release: '', downloads: 0, hashMatch: false });
+    assert.deepStrictEqual(s.rankCandidates([c('en'), c('de')], 'a.mkv', 'de').map(r => r.lang), ['de', 'en']);
+});

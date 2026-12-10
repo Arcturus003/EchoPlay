@@ -20,7 +20,9 @@ const SUBDL = 'https://api.subdl.com/api/v1';
 const TA = 'https://turkcealtyazi.org';
 // Keys ship inside the app (subtitle-keys.json, kept out of git); a missing key skips that source
 const KEYS = (() => { try { return require('./subtitle-keys.json'); } catch { return {}; } })();
-const LANGS = { tur: 'tr', tr: 'tr', eng: 'en', en: 'en' };
+// Any code a source uses (tr, tur, TR) -> ISO 639-1
+const LANGS = Object.fromEntries(SubtitleEngine.SUB_LANGS.flatMap(([c, , , iso3]) => [c, ...iso3].map(k => [k, c])));
+const langName = (c) => SubtitleEngine.SUB_LANGS.find(l => l[0] === c)[2];
 const WIN = 0.1;            // speech mask resolution, seconds
 const MASK_SECONDS = 1200;  // shortcut: only the first 20 min are analysed; enough for alignment
 const AUDIO_SCORE_TOP = 4;  // how many candidates get audio-scored
@@ -54,7 +56,7 @@ function unzipSubtitle(buf) {
         const method = buf.readUInt16LE(p + 10), size = buf.readUInt32LE(p + 20), nameLen = buf.readUInt16LE(p + 28);
         const local = buf.readUInt32LE(p + 42), name = buf.toString('latin1', p + 46, p + 46 + nameLen);
         p += 46 + nameLen + buf.readUInt16LE(p + 30) + buf.readUInt16LE(p + 32);
-        if (!/\.(srt|vtt)$/i.test(name)) continue;
+        if (!/\.(srt|vtt)$/i.test(name) || (method !== 0 && method !== 8)) continue;   // stored/deflate only: LZMA/bzip2 bytes are no subtitle
         const start = local + 30 + buf.readUInt16LE(local + 26) + buf.readUInt16LE(local + 28);
         const data = buf.subarray(start, start + size);
         return method === 8 ? zlib.inflateRawSync(data) : data;
@@ -115,15 +117,15 @@ async function searchOpenSubtitlesV3(id, hashInfo) {
     }));
 }
 
-async function searchGestdown(name, season, episode) {
+async function searchGestdown(name, season, episode, langs = ['tr', 'en']) {
     if (!season || !episode) return [];
     // 404 means Addic7ed has no such show, not a failure
     const shows = (await getJson(`${GESTDOWN}/shows/search/${encodeURIComponent(name)}`).catch(e => (e.message.startsWith('404') ? {} : Promise.reject(e)))).shows || [];
     const show = shows.find(s => norm(s.name) === norm(name)) || shows[0];
     if (!show) return [];
     const out = [];
-    for (const [language, lang] of [['Turkish', 'tr'], ['English', 'en']]) {
-        const d = await getJson(`${GESTDOWN}/subtitles/get/${show.id}/${season}/${episode}/${language}`).catch(() => null);
+    for (const lang of langs) {
+        const d = await getJson(`${GESTDOWN}/subtitles/get/${show.id}/${season}/${episode}/${langName(lang)}`).catch(() => null);
         for (const s of (d && d.matchingSubtitles) || []) {
             if (!s.completed) continue;
             out.push({ source: 'Addic7ed', lang, release: s.version || '', downloads: s.downloadCount || 0, hashMatch: false, url: GESTDOWN + s.downloadUri });
@@ -135,9 +137,11 @@ async function searchGestdown(name, season, episode) {
 // The three keyed sources: id = { imdb, season, episode } (season/episode only for series)
 async function searchWyzie(id) {
     const ep = id.episode ? `&season=${id.season}&episode=${id.episode}` : '';
-    const data = await getJson(`${WYZIE}/search?id=${id.imdb}${ep}&language=tr,en&format=srt&key=${encodeURIComponent(KEYS.wyzie)}`);
-    return (Array.isArray(data) ? data : []).filter(s => LANGS[s.language] && !s.ai && !s.machine).map(s => ({ // ai/machine: auto-translated
-        source: 'Wyzie', lang: LANGS[s.language], release: s.release || s.fileName || '',
+    const data = await getJson(`${WYZIE}/search?id=${id.imdb}${ep}&language=${id.langs.join(',')}&format=srt&key=${encodeURIComponent(KEYS.wyzie)}`);
+    // Wyzie answers pt-BR / pt-PT
+    const lang = (s) => LANGS[String(s.language).toLowerCase()];
+    return (Array.isArray(data) ? data : []).filter(s => lang(s) && !s.ai && !s.machine).map(s => ({ // ai/machine: auto-translated
+        source: 'Wyzie', lang: lang(s), release: s.release || s.fileName || '',
         downloads: s.downloadCount || 0, hashMatch: false, url: s.url
     }));
 }
@@ -150,22 +154,22 @@ async function searchSubSource(id) {
     // One series entry holds the whole season: keep the files that name this episode
     const epRe = id.episode ? new RegExp(`E0*${id.episode}(?!\\d)`, 'i') : null;
     const out = [];
-    for (const [language, lang] of [['turkish', 'tr'], ['english', 'en']]) {
-        const d = await getJson(`${SUBSOURCE}/subtitles?movieId=${movies[0].movieId}&language=${language}&limit=50&sort=popular`, { headers });
+    for (const lang of id.langs) {
+        const d = await getJson(`${SUBSOURCE}/subtitles?movieId=${movies[0].movieId}&language=${lang === 'pb' ? 'brazilian_portuguese' : langName(lang).toLowerCase()}&limit=50&sort=popular`, { headers });
         for (const s of d.data || []) {
             const release = [].concat(s.releaseInfo || []).join(' ');
             if (s.files > 1 || (epRe && !epRe.test(release))) continue;
             out.push({ source: 'SubSource', lang, release, downloads: s.downloads || 0, hashMatch: false, url: `${SUBSOURCE}/subtitles/${s.subtitleId}/download` });
         }
-        if (lang === 'tr' && out.length) break;
+        if (out.length) break;   // the wanted language found: English is not needed
     }
     return out;
 }
 
 async function searchSubDL(id) {
     const ep = id.episode ? `&type=tv&season_number=${id.season}&episode_number=${id.episode}&full_season=0` : '&type=movie';
-    // Turkish first: with TR,EN together a page of English hides the Turkish ones
-    for (const language of ['TR', 'EN']) {
+    // Wanted language first: with it and EN together a page of English hides the wanted ones
+    for (const language of id.langs.map(l => (l === 'pb' ? 'BR_PT' : l.toUpperCase()))) {
         const data = await getJson(`${SUBDL}/subtitles?api_key=${encodeURIComponent(KEYS.subdl)}&imdb_id=${id.imdb}${ep}&languages=${language}&subs_per_page=30&client=custom_integration`);
         if (data.status === false) throw new Error(data.error || 'SubDL hatası');
         const out = (data.subtitles || [])
@@ -226,14 +230,14 @@ async function turkceAltyaziDownload(url, ms) {
     });
 }
 
-function rankCandidates(cands, fileName) {
+function rankCandidates(cands, fileName, pref = 'tr') {
     const fileTok = tokens(fileName);
     for (const c of cands) {
         const rel = tokens(c.release);
         let overlap = 0;
         for (const t of rel) if (fileTok.has(t)) overlap++;
         c.releaseScore = rel.size ? overlap / rel.size : 0;
-        c.rank = (c.hashMatch ? 100 : 0) + (c.lang === 'tr' ? 20 : 0) + c.releaseScore * 30 + Math.log10(1 + c.downloads) * 2;
+        c.rank = (c.hashMatch ? 100 : 0) + (c.lang === pref ? 20 : 0) + c.releaseScore * 30 + Math.log10(1 + c.downloads) * 2;
     }
     // Dedupe identical releases from different sources, keep the best-ranked
     const seen = new Map();
@@ -404,7 +408,7 @@ ${alignScore}`, 'alignScore', [mask, cues]);
 
 function cachePath(userDataDir, filePath, meta) {
     // Keyed sources in the key: a result saved before a key was added would hide that source's files
-    let key = JSON.stringify([meta.title, meta.season, meta.episode, Object.keys(KEYS).filter(k => KEYS[k]).sort(), 'dedupe']);
+    let key = JSON.stringify([meta.title, meta.season, meta.episode, meta.lang || 'tr', Object.keys(KEYS).filter(k => KEYS[k]).sort(), 'dedupe']);
     try { const st = fs.statSync(filePath); key += st.size + ':' + st.mtimeMs; } catch {}
     return path.join(userDataDir, 'subtitle-cache', crypto.createHash('sha1').update(key).digest('hex') + '.json');
 }
@@ -418,6 +422,8 @@ async function findSubtitles({ filePath, meta, userDataDir, force = false }) {
     const errors = [];
     const fileName = filePath ? path.basename(filePath) : (meta.title || '');
     const isEpisode = meta.episode > 0;
+    const pref = LANGS[meta.lang] || 'tr';
+    const langs = pref === 'en' ? ['en'] : [pref, 'en'];   // English is the fallback
     let id = meta.imdb ? { imdb: meta.imdb, type: isEpisode ? 'series' : 'movie', name: meta.title } : null;
     if (!id && meta.title) id = await resolveImdb(meta.title, isEpisode).catch(e => { errors.push('Cinemeta: ' + e.message); return null; });
 
@@ -431,19 +437,19 @@ async function findSubtitles({ filePath, meta, userDataDir, force = false }) {
         jobs.push(searchTurkceAltyazi({ imdb: id.imdb, season: meta.season || 1, episode: isEpisode ? meta.episode : 0 }).catch(e => { errors.push('TürkçeAltyazı: ' + e.message); return []; }));
     }
     if (id) {
-        const keyed = { imdb: id.imdb, season: isEpisode ? (meta.season || 1) : 0, episode: isEpisode ? meta.episode : 0 };
+        const keyed = { langs, imdb: id.imdb, season: isEpisode ? (meta.season || 1) : 0, episode: isEpisode ? meta.episode : 0 };
         for (const [name, key, search] of [['Wyzie', 'wyzie', searchWyzie], ['SubSource', 'subsource', searchSubSource], ['SubDL', 'subdl', searchSubDL]]) {
             if (KEYS[key]) jobs.push(search(keyed).catch(e => { errors.push(`${name}: ${e.message.replace(/(key|api_key)=[^&\s]+/g, '$1=***')}`); return []; }));
         }
     }
     if (isEpisode) {
-        jobs.push(searchGestdown(meta.title || (id && id.name), meta.season || 1, meta.episode).catch(e => { errors.push('Addic7ed: ' + e.message); return []; }));
+        jobs.push(searchGestdown(meta.title || (id && id.name), meta.season || 1, meta.episode, langs).catch(e => { errors.push('Addic7ed: ' + e.message); return []; }));
     }
-    let cands = rankCandidates((await Promise.all(jobs)).flat(), fileName);
-    if (cands.some(c => c.lang === 'tr')) cands = cands.filter(c => c.lang === 'tr');
+    let cands = rankCandidates((await Promise.all(jobs)).flat(), fileName, pref).filter(c => langs.includes(c.lang));
+    if (cands.some(c => c.lang === pref)) cands = cands.filter(c => c.lang === pref);
 
     if (!cands.length) {
-        const reason = !id ? `"${meta.title}" için IMDb kaydı bulunamadı` : 'Kaynaklarda bu bölüm için Türkçe veya İngilizce altyazı yok';
+        const reason = !id ? `"${meta.title}" için IMDb kaydı bulunamadı` : `Kaynaklarda bu bölüm için ${SubtitleEngine.SUB_LANGS.find(l => l[0] === pref)[1]}${pref === 'en' ? '' : ' veya İngilizce'} altyazı yok`;
         return { best: null, candidates: [], reason, errors };
     }
 
@@ -496,4 +502,4 @@ async function downloadCandidate(url, filePath, audio = 0) {
     return { vtt, audio: await scoreSubtitle(filePath, vtt, audio) };
 }
 
-module.exports = { subtitleFingerprint, unzipSubtitle, getJson, findSubtitles, searchGestdown, searchTurkceAltyazi, parseTurkceAltyazi, downloadCandidate, scoreSubtitle, inputArgs, openSubtitlesHash, rankCandidates, alignScore, cueTimes, toVtt, resolveImdb };
+module.exports = { LANGS, subtitleFingerprint, unzipSubtitle, getJson, findSubtitles, searchGestdown, searchTurkceAltyazi, parseTurkceAltyazi, downloadCandidate, scoreSubtitle, inputArgs, openSubtitlesHash, rankCandidates, alignScore, cueTimes, toVtt, resolveImdb };
