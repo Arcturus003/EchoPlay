@@ -297,7 +297,9 @@
             ['ar', 'Arapça', 'Arabic', ['ara']], ['nl', 'Felemenkçe', 'Dutch', ['dut', 'nld']],
             ['pl', 'Lehçe', 'Polish', ['pol']], ['el', 'Yunanca', 'Greek', ['gre', 'ell']],
             ['sv', 'İsveççe', 'Swedish', ['swe']], ['ja', 'Japonca', 'Japanese', ['jpn']],
-            ['ko', 'Korece', 'Korean', ['kor']], ['zh', 'Çince', 'Chinese', ['chi', 'zho']]
+            ['ko', 'Korece', 'Korean', ['kor']], ['zh', 'Çince', 'Chinese', ['chi', 'zho']],
+            ['id', 'Endonezce', 'Indonesian', ['ind']], ['hi', 'Hintçe', 'Hindi', ['hin']],
+            ['ur', 'Urduca', 'Urdu', ['urd']], ['bn', 'Bengalce', 'Bengali', ['ben', 'bn-in']]
         ]
     };
     // The main process reads downloaded subtitles with the same decoding and SRT conversion
