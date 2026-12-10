@@ -82,6 +82,46 @@ test('phone width: settings open as a bottom sheet inside the screen, desktop-on
     assert.strictEqual(r.scrollX, false, 'page scrolls sideways');
 });
 
+// The Android app runs this page with its own electronAPI (js/android-bridge.js): stand in for the part the player reads
+test('phone app: a tap shows or hides the controls without pausing, the seek bar jumps once on release, back leaves fullscreen first', async () => {
+    const page = await launchPage('about:blank', path.join(dir, 'phone' + Date.now()), 872, 392);
+    try {
+        await page.send('Page.addScriptToEvaluateOnNewDocument', { source: `window.electronAPI = { platform: 'android', setImmersive: (on) => { window.__imm = on; } };` });
+        await page.send('Page.navigate', { url: `${site.url}/?video=${encodeURIComponent(withCors.url + '/long.mp4')}` });
+        const r = await page.evaluate(`await (async () => { const W = ms => new Promise(r => setTimeout(r, ms));
+            ${PAGE.waitFor(`document.readyState === 'complete' && ${PAGE.video}`)}
+            const v = ${PAGE.video};
+            ${PAGE.waitFor('v.currentTime > 1 || v.error')}
+            const w = document.getElementById('videoWrapper');
+            const touch = (type, el, x, y) => { const t = new Touch({ identifier: 1, target: el, clientX: x, clientY: y });
+                el.dispatchEvent(new TouchEvent(type, { touches: type === 'touchend' ? [] : [t], changedTouches: [t], bubbles: true, cancelable: true })); };
+            const tap = async () => { touch('touchstart', v, 300, 150); touch('touchend', v, 300, 150); await W(450); };
+            const out = { phone: document.documentElement.classList.contains('phone'), immersiveOnOpen: window.__imm };
+            w.classList.add('idle');
+            await tap(); out.tapShows = !w.classList.contains('idle');
+            await tap(); out.tapHides = w.classList.contains('idle'); out.stillPlaying = !v.paused;
+            const bar = document.getElementById('progressContainer'), b = bar.getBoundingClientRect(), y = b.top + b.height / 2;
+            const before = v.currentTime;
+            touch('touchstart', bar, b.left + b.width * 0.2, y); touch('touchmove', bar, b.left + b.width * 0.7, y);
+            await W(600);
+            out.stillWhileHeld = Math.abs(v.currentTime - before) < 0.5;
+            touch('touchend', bar, b.left + b.width * 0.7, y);
+            await W(800);
+            out.seekedTo = v.currentTime / v.duration;
+            out.back = echoBack(); out.immersiveAfterBack = window.__imm;
+            out.splashAfterBack = getComputedStyle(document.getElementById('splashScreen')).display;
+            return out; })()`);
+        assert.strictEqual(r.phone, true);
+        assert.strictEqual(r.immersiveOnOpen, true, 'opening a video goes fullscreen');
+        assert.ok(r.tapShows && r.tapHides && r.stillPlaying, JSON.stringify(r));
+        assert.ok(r.stillWhileHeld, 'the video seeked while the finger was still on the bar');
+        assert.ok(Math.abs(r.seekedTo - 0.7) < 0.05, `seeked to ${r.seekedTo}`);
+        assert.strictEqual(r.back, true);
+        assert.strictEqual(r.immersiveAfterBack, false, 'back leaves fullscreen');
+        assert.strictEqual(r.splashAfterBack, 'none', 'the first back stays in the player');
+    } finally { await page.close(); }
+});
+
 test('folder as a playlist: starts at the first video in name order, next button and the end move on', async () => {
     const names = ['bolum 10.mp4', 'notlar.txt', 'bolum 2.mp4', 'bolum 1.mp4'];
     const r = await onPage('', `
