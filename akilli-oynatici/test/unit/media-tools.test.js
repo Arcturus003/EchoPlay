@@ -58,3 +58,23 @@ test('echoplay:// links: only http(s) media, referer cut to its origin, unsafe e
     assert.strictEqual(bad.referer, '');
     assert.strictEqual(bad.ytSub, '');
 });
+
+test('importState copies the GitHub edition state once', () => {
+    const dir = tmp();
+    const legacy = path.join(dir, 'old', 'watch-state.json');
+    const own = path.join(dir, 'new', 'watch-state.json');
+    fs.mkdirSync(path.dirname(legacy)); fs.writeFileSync(legacy, '{"positions":{"a":5}}');
+    assert.strictEqual(mt.importState(own, legacy), true);
+    assert.strictEqual(fs.readFileSync(own, 'utf8'), '{"positions":{"a":5}}');
+    fs.writeFileSync(own, '{}');                       // user cleared history afterwards
+    assert.strictEqual(mt.importState(own, legacy), false);
+    assert.strictEqual(fs.readFileSync(own, 'utf8'), '{}');
+});
+
+test('importState does nothing without a legacy file or when both paths are the same', () => {
+    const dir = tmp();
+    const own = path.join(dir, 'new', 'watch-state.json');
+    assert.strictEqual(mt.importState(own, path.join(dir, 'missing.json')), false);
+    assert.strictEqual(fs.existsSync(own), false);
+    assert.strictEqual(mt.importState(own, own), false);
+});

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Benim Oynatıcım",
-  "version": "1.13",
+  "version": "1.14",
   "description": "Sayfadaki videoları kendi özel oynatıcımla açar.",
   "icons": { "128": "icon.png" },
   "permissions": [

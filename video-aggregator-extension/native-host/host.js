@@ -47,7 +47,8 @@ function resolve(pageUrl) {
 // "Masaüstünde aç": start EchoPlay with the echoplay:// link, or pass it to the open one (single instance).
 // Chrome blocks an external protocol that an extension sets on a tab without a click in that tab, and the Windows
 // shell, asked from Chrome's helper process, answered "no app for echoplay": so run the registered command itself.
-// No shell: the link carries & characters. Only echoplay://open links, so a page can't make this run anything else.
+// No shell: the link carries & characters; no commas either (explorer.exe, the Store fallback, splits on them). Only echoplay://open links, so a page can't make this run anything else.
+// The Store edition has no such key (its package registers echoplay://): then the link goes to Windows protocol activation.
 const PROTOCOL_KEY = 'HKCU\\Software\\Classes\\echoplay\\shell\\open\\command';
 
 // `"C:\...\electron.exe" "C:\...\akilli-oynatici" "%1"` (run from the project) or `"C:\...\EchoPlay.exe" "%1"` (installed)
@@ -59,12 +60,16 @@ function protocolCommand(regOutput, link) {
   return { exe: parts[0], args: parts.slice(1).map(a => a === '%1' ? link : a) };
 }
 
+// Registry command first (GitHub edition wins when both are installed), else explorer.exe hands the link to Windows
+function launchCommand(regOutput, link) {
+  return protocolCommand(regOutput, link) || { exe: 'explorer.exe', args: [link] };
+}
+
 function openDesktop(link) {
   return new Promise((done) => {
-    if (typeof link !== 'string' || !/^echoplay:\/\/open\?/i.test(link) || /["\s]/.test(link)) return done({ error: 'Geçersiz EchoPlay bağlantısı.' });
+    if (typeof link !== 'string' || !/^echoplay:\/\/open\?/i.test(link) || /[",\s]/.test(link)) return done({ error: 'Geçersiz EchoPlay bağlantısı.' });
     execFile('reg', ['query', PROTOCOL_KEY, '/ve'], { windowsHide: true }, (err, stdout) => {
-      const cmd = !err && protocolCommand(stdout, link);
-      if (!cmd) return done({ error: "EchoPlay kayıtlı değil: masaüstü uygulamasını bir kez açın." });
+      const cmd = launchCommand(err ? '' : stdout, link);
       try {
         const p = spawn(cmd.exe, cmd.args, { detached: true, stdio: 'ignore' });
         p.on('error', e => done({ error: 'EchoPlay açılamadı: ' + e.message }));
@@ -96,4 +101,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { pick, resolve, openDesktop, protocolCommand };
+module.exports = { pick, resolve, openDesktop, protocolCommand, launchCommand };
