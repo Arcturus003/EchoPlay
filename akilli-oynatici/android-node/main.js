@@ -25,6 +25,14 @@ require('node:os').tmpdir = () => tmpDir;
 const streamServer = require('./stream-server.js');
 const { createHandlers } = require('./handlers.js');
 
+// Caches only grow otherwise (desktop: main.js). An MKV's fonts are ~35 MB a file, so the phone keeps few
+try {
+    const { pruneCache } = require('./media-tools.js');
+    pruneCache(path.join(app.datadir(), 'thumbs'), 50);
+    pruneCache(path.join(app.datadir(), 'subtitle-cache'), 200);
+    pruneCache(path.join(tmpDir, 'echoplay-fonts'), 3);
+} catch (e) { console.warn('[EchoPlay] cache prune failed:', e.message); }
+
 const handlers = createHandlers({
     dataDir: app.datadir(),
     picturesDir: '/storage/emulated/0/Pictures',   // media-tools adds EchoPlay/

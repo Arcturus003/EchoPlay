@@ -1256,10 +1256,11 @@
         if (path) liveVideo.src = api.toFileUrl(path);
         else if (liveVideo.hasAttribute('src')) { liveVideo.removeAttribute('src'); liveVideo.load(); }   // frees its decoder
     }
-    progressContainer.addEventListener('mousemove', (e) => {
+    // Mouse hover on desktop; a finger held on the bar on the phone
+    function showPreview(clientX) {
         if ((!thumbs && !liveOk) || !isFinite(video.duration)) return;
         const r = progressContainer.getBoundingClientRect();
-        const pos = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
+        const pos = Math.min(1, Math.max(0, (clientX - r.left) / r.width));
         const t = pos * video.duration;
         if (liveOk) {
             liveWant = t;
@@ -1279,8 +1280,13 @@
         const x = Math.min(window.innerWidth - half - 8, Math.max(half + 8, r.left + pos * r.width));
         preview.style.left = (x - r.left) + 'px';
         preview.style.display = 'block';
-    });
-    progressContainer.addEventListener('mouseleave', () => { preview.style.display = 'none'; });
+    }
+    const hidePreview = () => { preview.style.display = 'none'; };
+    progressContainer.addEventListener('mousemove', (e) => showPreview(e.clientX));
+    progressContainer.addEventListener('mouseleave', hidePreview);
+    progressContainer.addEventListener('touchstart', (e) => showPreview(e.touches[0].clientX), { passive: true });
+    document.addEventListener('touchmove', (e) => { if (preview.style.display === 'block') showPreview(e.touches[0].clientX); }, { passive: true });
+    document.addEventListener('touchend', hidePreview);
 
     // A stream from the extension or the web build: AniSkip by the page title's series and episode
     const fetchJson = (url, opts) => fetch(url, opts).then(r => (r.ok ? r.json() : Promise.reject(new Error('HTTP ' + r.status))));

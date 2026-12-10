@@ -125,6 +125,7 @@
     const files = (method, options) => cap.nativePromise('Files', method, options || {});
     const api = root.electronAPI;
     const pathOf = (info) => (info && (info.path || root.safToPath(info.docId))) || null;
+    api.setImmersive = (on, portrait) => files('setImmersive', { on, portrait: !!portrait }).catch(() => {});
     api.hasAllFilesAccess = () => files('hasAllFilesAccess').then(r => !!r.value, () => false);
     // The backup in Documents/ is readable only with that access: Node must know whether "missing" is real
     const loadState = api.loadState;

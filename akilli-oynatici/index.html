@@ -2,7 +2,7 @@
 <html lang="tr">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>EchoPlay</title>
     <script src="vendor/hls.min.js"></script>
     <script src="vendor/jassub/jassub.umd.js"></script>
@@ -716,6 +716,41 @@
             .progress-bar-container { height: 5px; }
             button.control-btn:hover { background: transparent; }
         }
+
+        /* Android app: phone-player layout. Row 1 time + full-width seek bar, row 2 buttons; ±10 s beside the centre */
+        /* The player's height: the reel sits at its middle, and ±10 (positioned from the bottom) must line up with it */
+        .phone { --page-h: 100dvh; }
+        .phone:not(.immersive) { --page-h: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom)); }
+        .phone .controls { flex-wrap: wrap; padding: 30px 16px 6px; gap: 0 2px; }
+        .phone .time { order: -2; min-width: 0; margin: 0 4px 0 0; font-size: 12.5px; color: var(--text); text-shadow: 0 1px 3px rgba(0,0,0,0.7); }
+        .phone .progress-bar-container { order: -1; flex: 1 0 calc(100% - 120px); margin: 0 8px; height: 5px; }
+        .phone .progress-bar-container::before { top: -14px; bottom: -14px; }
+        .phone #fansubContainer { margin-left: auto; }
+        .phone #rewindBtn, .phone #forwardBtn {
+            display: flex !important; position: absolute; bottom: calc(var(--page-h) / 2 - 28px); width: 56px; height: 56px;
+            font-size: 30px; background: rgba(14, 11, 10, 0.45);
+        }
+        .phone #rewindBtn { left: calc(50% - 150px); }
+        .phone #forwardBtn { left: calc(50% + 94px); }
+        .phone .skip-btn .skip-text { font-size: 10px; }
+        /* The reel sits between ±10 as play/pause while the controls show; playing, it carries a pause mark */
+        .phone .video-wrapper:not(.idle) > .big-play-btn.gone { opacity: 1; transform: translate(-50%, -50%); pointer-events: auto; }
+        .phone .big-play-btn.gone .reel-play { opacity: 0; }
+        .phone .big-play-btn.gone::after {
+            content: ''; position: absolute; left: 50%; top: 50%; width: 13px; height: 17px; box-sizing: border-box;
+            transform: translate(-50%, -50%); border-left: 4.5px solid var(--go); border-right: 4.5px solid var(--go);
+        }
+        .phone .video-wrapper:not(.idle) .tap-feedback { top: calc(50% + 76px); }
+        /* viewport-fit=cover hands the system bars and the notch to the page: keep clear of them, except the
+           phone fullscreen, where the picture fills the notch strip and only the controls step aside */
+        .phone:not(.immersive) body { box-sizing: border-box; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+        .phone.immersive .controls, .phone.immersive .top-bar {
+            padding-left: calc(16px + env(safe-area-inset-left)); padding-right: calc(16px + env(safe-area-inset-right));
+        }
+        /* Upright: the notch is at the top, the gesture area at the bottom */
+        .phone.immersive .top-bar { padding-top: calc(14px + env(safe-area-inset-top)); }
+        .phone.immersive .controls { padding-bottom: calc(6px + env(safe-area-inset-bottom)); }
+        .phone .video-wrapper.idle .controls #rewindBtn, .phone .video-wrapper.idle .controls #forwardBtn { pointer-events: none; }
 
         @media (prefers-reduced-motion: reduce) {
             *, *::before, *::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }

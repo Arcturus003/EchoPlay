@@ -953,6 +953,7 @@
         playPauseBtn.innerHTML = '<i class="ph-fill ph-pause"></i>';
         if (bigPlayBtn.style.display !== 'none' && !bigPlayBtn.classList.contains('gone') && !reelSpin) reelCoast(0);
         bigPlayBtn.classList.add('gone');
+        if (phone) bigPlayBtn.style.display = 'flex';   // the phone's centre play/pause
         checkStartVAD();
         resetIdleTimer();
     });
@@ -1104,7 +1105,7 @@
         wasPlayingBeforeDrag = !video.paused;
         video.pause(); 
         const pos = updateProgressFromEvent(e);
-        video.currentTime = pos * video.duration;
+        if (e.type !== 'touchstart') video.currentTime = pos * video.duration;
     }
     progressContainer.addEventListener('mousedown', startDrag);
     progressContainer.addEventListener('touchstart', startDrag, {passive: false});
@@ -1114,7 +1115,7 @@
             e.preventDefault(); 
             const pos = updateProgressFromEvent(e);
             const now = Date.now();
-            if (now - lastSeekTime > 250) {
+            if (e.type === 'mousemove' && now - lastSeekTime > 250) {
                 video.currentTime = pos * video.duration;
                 lastSeekTime = now;
             }
@@ -1216,6 +1217,7 @@
             return true;
         }
         if (document.fullscreenElement) { document.exitFullscreen().catch(() => {}); return true; }
+        if (immersive) { setImmersive(false); return true; }
         const splash = document.getElementById('splashScreen');
         if (splash.style.display === 'none') {
             // Hide the reel as at first launch (buffering shows it again); the pause handler would re-show it
@@ -1280,17 +1282,22 @@
 
     // Auto-Hide Kontrolleri
     let isHoveringControls = false;
-    controlsContainer.addEventListener('mouseenter', () => { isHoveringControls = true; resetIdleTimer(); });
-    controlsContainer.addEventListener('mouseleave', () => { isHoveringControls = false; resetIdleTimer(); });
+    controlsContainer.addEventListener('pointerenter', (e) => { if (e.pointerType === 'mouse') { isHoveringControls = true; resetIdleTimer(); } });
+    controlsContainer.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse') { isHoveringControls = false; resetIdleTimer(); } });
 
     let idleTimer;
+    // Phone: the centre reel spins down as it fades with the controls, as it does when a film starts
+    function hideControls() {
+        if (phone && !videoWrapper.classList.contains('idle') && !video.paused && !reelSpin) reelCoast(0);
+        videoWrapper.classList.add('idle');
+    }
     function resetIdleTimer() {
         videoWrapper.classList.remove('idle');
         clearTimeout(idleTimer);
         if (!video.paused) {
             idleTimer = setTimeout(() => {
-                if(!anyMenuOpen() && !isHoveringControls) {
-                    videoWrapper.classList.add('idle');
+                if(!anyMenuOpen() && !isHoveringControls && !isDraggingProgress) {
+                    hideControls();
                 }
             }, 3000);
         }
@@ -1346,9 +1353,9 @@
         } else {
             lastTapTime = now;
             tapTimeout = setTimeout(() => {
-                // Tap on hidden controls only brings them back (as on mobile video apps)
-                if (!wasIdleOnTouch) togglePlay();
-                resetIdleTimer();
+                // A tap shows or hides the controls; play/pause is the button (as on phone video apps)
+                if (wasIdleOnTouch) resetIdleTimer();
+                else { clearTimeout(idleTimer); hideControls(); }
             }, 300);
         }
     });
@@ -1472,8 +1479,21 @@
     }
     pipBtn.addEventListener('click', (e) => { e.stopPropagation(); togglePip(); });
 
+    // Phone: the WebView can't go fullscreen (Capacitor drops it); the page already fills the app, so hide the system bars
+    const phone = !!(window.electronAPI && window.electronAPI.platform === 'android');
+    let immersive = false;
+    function setImmersive(on) {
+        immersive = on;
+        document.documentElement.classList.toggle('immersive', on);
+        window.electronAPI.setImmersive(on, video.videoHeight > video.videoWidth);
+        fullScreenBtn.innerHTML = on ? '<i class="ph-bold ph-corners-in"></i>' : '<i class="ph-bold ph-corners-out"></i>';
+    }
+    if (phone) document.documentElement.classList.add('phone');
+    // The size is known only once the file loads: turn the screen again if this video is the other way round
+    video.addEventListener('loadedmetadata', () => { if (immersive) setImmersive(true); });
     fullScreenBtn.addEventListener('click', (e) => {
         e.stopPropagation();
+        if (phone) { setImmersive(!immersive); return; }
         if (pipOn) { togglePip(); return; }   // a fullscreen mini window makes no sense: back to normal first
         if (!document.fullscreenElement) {
             videoWrapper.requestFullscreen()
@@ -1728,6 +1748,7 @@
     function lightsDown() {
         const splash = document.getElementById('splashScreen');
         if (splash.style.display === 'none' || splash.classList.contains('dim')) return;
+        if (phone) setImmersive(true);
         if (matchMedia('(prefers-reduced-motion: reduce)').matches) { splash.style.display = 'none'; return; }
         splash.classList.add('dim');
         setTimeout(() => { splash.style.display = 'none'; splash.classList.remove('dim'); }, 760);
