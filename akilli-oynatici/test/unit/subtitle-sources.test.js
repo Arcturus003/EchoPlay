@@ -165,6 +165,7 @@ test('languages: every code a source uses maps to one; the chosen language ranks
     for (const k of ['tr', 'tur', 'pob', 'por', 'eng']) assert.ok(s.LANGS[k], k);
     for (const k of ['pob', 'pt-br', 'br_pt']) assert.strictEqual(s.LANGS[k], 'pb');   // Brazilian is its own language
     for (const k of ['por', 'pt-pt']) assert.strictEqual(s.LANGS[k], 'pt');
+    for (const k of ['ben', 'bn-in']) assert.strictEqual(s.LANGS[k], 'bn');
     const c = (lang) => ({ source: 'x', lang, release: '', downloads: 0, hashMatch: false });
     assert.deepStrictEqual(s.rankCandidates([c('en'), c('de')], 'a.mkv', 'de').map(r => r.lang), ['de', 'en']);
 });
