@@ -212,7 +212,9 @@
             } catch (e) {
                 if (gen === state.generation) state.pending = null;
                 if (e.name !== 'AbortError' && gen === state.generation) {
-                    console.warn('[MediaStreamAdapter] Transmux akış hatası:', e);
+                    // As text: the log file (main.js) gets only the message string, not the error object
+                    console.warn('[MediaStreamAdapter] Transmux akış hatası:', `${e && e.name}: ${e && e.message}`,
+                        'at', videoElement.currentTime.toFixed(1), 'video error:', videoElement.error ? videoElement.error.message : 'none');
                     onError && onError(e);
                 }
             }

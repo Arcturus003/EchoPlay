@@ -1864,6 +1864,7 @@
     // Desktop: probe first, then either play the file directly or through the ffmpeg transmux stream
     let activeTransmux = null;
     let transmuxDead = false;   // the stream's fetch failed (see visibilitychange below)
+    let lastTransmuxRetry = 0;
     const AV1_STREAM = 'video/mp4; codecs="av01.0.08M.10, mp4a.40.2"';
     // hev1: the sample entry ffmpeg's mp4 muxer writes for a copied HEVC stream
     const HEVC_STREAM = 'video/mp4; codecs="hev1.1.6.L150.90, mp4a.40.2"';
@@ -1885,6 +1886,13 @@
             videoType: meta.needsVideoTranscode ? undefined : av1 ? AV1_STREAM : hevc ? HEVC_STREAM : undefined,
             getUrl: (start, audio) => window.electronAPI.getTransmuxStreamUrl(filePath, audio, start, meta.needsVideoTranscode, window.echoAudioDelay || 0),
             onError: () => {
+                // Desktop: start the stream again from here once; only a second failure soon after is shown
+                if (!document.hidden && Date.now() - lastTransmuxRetry > 30000) {
+                    lastTransmuxRetry = Date.now();
+                    console.warn('[EchoPlay] Akış hatası, oynatma hattı yeniden kuruluyor:', video.currentTime.toFixed(1));
+                    rebuildPipeline(video.currentTime);
+                    return;
+                }
                 transmuxDead = true;
                 showFeedback('<i class="ph-bold ph-warning"></i> Canlı çözümleme durdu', window.innerWidth / 2);
             }
