@@ -26,6 +26,17 @@ test('Automatic search finds a Turkish subtitle that already fits the audio', as
     assert.ok(r.best.audio && r.best.audio.margin >= 0.05 && Math.abs(r.best.audio.offset) < 0.5 && r.best.audio.atZero > 0.5, JSON.stringify(r.best.audio));
 });
 
+test('quick search shows a subtitle before the audio check; the full one reuses its downloads', async () => {
+    const meta = { ...parse(TOS), lang: 'tr' };
+    const q = await s.findSubtitles({ filePath: media(TOS), meta, force: true, quick: true });
+    assert.ok(q.best && q.best.vtt && q.best.audio === undefined, JSON.stringify(q.best && q.best.audio));
+    const t0 = Date.now();
+    const full = await s.findSubtitles({ filePath: media(TOS), meta, force: true });
+    assert.ok(full.best.audio, 'no audio check');
+    assert.ok(full.candidates.some(c => c.url === q.best.url));
+    assert.ok(Date.now() - t0 < 30000);
+});
+
 test('Addic7ed (Gestdown) returns episode subtitles that download', async () => {
     const list = await s.searchGestdown('Breaking Bad', 1, 1);
     assert.ok(list.length > 0, 'no Addic7ed results');
@@ -34,8 +45,9 @@ test('Addic7ed (Gestdown) returns episode subtitles that download', async () => 
 });
 
 test('Addic7ed (Gestdown) finds another language when it is the chosen one', async () => {
-    const list = await s.searchGestdown('Breaking Bad', 1, 1, ['de']);
-    assert.ok(list.length > 0 && list.every(c => c.lang === 'de'), 'no German Addic7ed results');
+    // French: Addic7ed has it for this episode (German has none there)
+    const list = await s.searchGestdown('Breaking Bad', 1, 1, ['fr']);
+    assert.ok(list.length > 0 && list.every(c => c.lang === 'fr'), 'no French Addic7ed results');
 });
 
 test('TürkçeAltyazı returns episode subtitles that download', async () => {

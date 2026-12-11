@@ -48,7 +48,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // sync: the last save before the window closes must be on disk; the periodic ones don't block the page
   saveState: (state, sync) => sync ? ipcRenderer.sendSync('state-save', state) : ipcRenderer.send('state-save', state),
   extractEmbeddedSubtitle: (filePath, subtitleIndex) => ipcRenderer.invoke('extract-embedded-subtitle', filePath, subtitleIndex),
-  findSubtitles: (filePath, meta, force) => ipcRenderer.invoke('find-subtitles', filePath, meta, force),
+  findSubtitles: (filePath, meta, force, quick) => ipcRenderer.invoke('find-subtitles', filePath, meta, force, quick),
   downloadSubtitleCandidate: (url, filePath, audio) => ipcRenderer.invoke('download-subtitle-candidate', url, filePath, audio),
   scoreSubtitle: (filePath, vtt, audio) => ipcRenderer.invoke('score-subtitle', filePath, vtt, audio),
   readSubtitleFile: (filePath) => ipcRenderer.invoke('read-subtitle-file', filePath)
