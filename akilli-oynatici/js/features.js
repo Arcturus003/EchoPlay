@@ -23,7 +23,9 @@
         eq: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], eqPreset: 'normal',
         denoise: 'off', deband: false, look: 'none', upscale: 'standard', subFont: 'default',
         subBold: true, subOpacity: 100, subEdge: 'outline', subEdgeColor: '#000000',
-        subBgColor: '#000000', subBgOpacity: 0, subAss: 'mine'
+        subBgColor: '#000000', subBgOpacity: 0, subAss: 'mine',
+        // Settings sections folded away: only the everyday ones start open
+        closedSecs: ['tpic', 'fx', 'eq', 'sublang', 'subfont', 'subedge', 'subbg', 'subass', 'sub2']
     }, store.get('echoplay:settings', {}));
     // Before the Altyazı tab: background was none/half/solid, and Trebuchet was an option next to the default
     if (settings.subBg !== undefined) { settings.subBgOpacity = { half: 50, solid: 90 }[settings.subBg] || 0; delete settings.subBg; }
@@ -114,24 +116,46 @@
     const hint = (k) => (touchOnly ? '' : ` (${k})`);
     const row = (label, controls) => `<div class="tool-row"><span>${label}</span><span class="seg">${controls}</span></div>`;
     const btn = (id, text, active) => `<button class="menu-btn${active ? ' active' : ''}" data-act="${id}">${text}</button>`;
+    // A settings section whose head folds it away; which ones are folded is remembered
+    const sec = (id, title, body, reset = '') => {
+        const open = !settings.closedSecs.includes(id);
+        return `<section class="set-sec${open ? '' : ' closed'}"><div class="av-sec-head"><button type="button" class="sec-toggle" data-sec="${id}" aria-expanded="${open}" aria-controls="sec-${id}">`
+            + `<i class="ph-bold ph-caret-down" aria-hidden="true"></i>${title}</button>${reset}</div><div class="sec-body" id="sec-${id}"${open ? '' : ' hidden'}>${[].concat(body).join('')}</div></section>`;
+    };
+    function toggleSec(e) {
+        const t = e.target.closest('.sec-toggle');
+        if (!t) return;
+        e.stopPropagation();
+        const id = t.dataset.sec, open = t.getAttribute('aria-expanded') !== 'true';
+        t.setAttribute('aria-expanded', String(open));
+        t.closest('.set-sec').classList.toggle('closed', !open);
+        document.getElementById('sec-' + id).hidden = !open;
+        settings.closedSecs = settings.closedSecs.filter(x => x !== id).concat(open ? [] : [id]);
+        saveSettings();
+    }
 
     function renderTools() {
+        // Sharpening lives in Görüntü & Ses (Netleştirme); the E key still cycles it
         toolsContent.innerHTML = [
-            row('Ekran görüntüsü' + hint('S'), btn('shot', '<i class="ph-bold ph-camera"></i>')),
-            row('Görüntü iyileştirme' + hint('E'), ENHANCE.map(([v, n]) => btn('enh' + v, n, settings.enhance === v)).join('')),
-            row('Görüntü' + hint('Z'), ZOOM.map(([v, n]) => btn('zoom' + v, n, settings.zoom === v)).join('')),
-            row('Gece modu (ses dengeleme)', btn('night', nightOn ? 'Açık' : 'Kapalı', nightOn)),
-            // Next-episode and audio-delay need the desktop app (folder access, ffmpeg)
-            desktop || playlist.length ? row('Otomatik sonraki video',btn('autonext', settings.autoNext ? 'Açık' : 'Kapalı', settings.autoNext)) : '',
-            desktop ? row('Açılışta altyazı ara', btn('autosubs', settings.autoSubs ? 'Açık' : 'Kapalı', settings.autoSubs)) : '',
-            desktop ? row('Opening/ending otomatik atla', btn('autoskip', settings.autoSkip ? 'Açık' : 'Kapalı', settings.autoSkip)) : '',
-            desktop ? row(`Ses gecikmesi${hint('J/K')}: ${audioDelay.toFixed(1)}s`, btn('delay-', '−') + btn('delay0', '0') + btn('delay+', '+')) : '',
-            chapters.length ? row(`Bölüm${hint('PgUp/PgDn')}`, btn('chap-', '<i class="ph-bold ph-skip-back"></i>') + btn('chap+', '<i class="ph-bold ph-skip-forward"></i>')) : '',
-            row('A-B döngü' + hint('L'), btn('ab', abState())),
-            row('Uyku zamanlayıcı', ['0', '15', '30', '60', 'end'].map(m => btn('sleep' + m, m === '0' ? 'Yok' : m === 'end' ? 'Bölüm sonu' : m + 'dk', sleepMode === m)).join('')),
-            row('Atlama süresi' + hint('← →'), SKIP_SECS.map(n => btn('skip' + n, n + ' sn', settings.skipSecs === n)).join(''))
+            sec('tplay', 'Oynatma', [
+                // Next-episode and audio-delay need the desktop app (folder access, ffmpeg)
+                desktop || playlist.length ? row('Otomatik sonraki video', btn('autonext', settings.autoNext ? 'Açık' : 'Kapalı', settings.autoNext)) : '',
+                desktop ? row('Açılışta altyazı ara', btn('autosubs', settings.autoSubs ? 'Açık' : 'Kapalı', settings.autoSubs)) : '',
+                desktop ? row('Opening/ending otomatik atla', btn('autoskip', settings.autoSkip ? 'Açık' : 'Kapalı', settings.autoSkip)) : '',
+                row('Atlama süresi' + hint('← →'), SKIP_SECS.map(n => btn('skip' + n, n + ' sn', settings.skipSecs === n)).join('')),
+                chapters.length ? row(`Bölüm${hint('PgUp/PgDn')}`, btn('chap-', '<i class="ph-bold ph-skip-back"></i>') + btn('chap+', '<i class="ph-bold ph-skip-forward"></i>')) : '',
+                row('A-B döngü' + hint('L'), btn('ab', abState())),
+                row('Uyku zamanlayıcı', ['0', '15', '30', '60', 'end'].map(m => btn('sleep' + m, m === '0' ? 'Yok' : m === 'end' ? 'Bölüm sonu' : m + 'dk', sleepMode === m)).join(''))
+            ]),
+            sec('tpic', 'Görüntü ve ses', [
+                row('Ekran görüntüsü' + hint('S'), btn('shot', '<i class="ph-bold ph-camera"></i>')),
+                row('Görüntü' + hint('Z'), ZOOM.map(([v, n]) => btn('zoom' + v, n, settings.zoom === v)).join('')),
+                row('Gece modu (ses dengeleme)', btn('night', nightOn ? 'Açık' : 'Kapalı', nightOn)),
+                desktop ? row(`Ses gecikmesi${hint('J/K')}: ${audioDelay.toFixed(1)}s`, btn('delay-', '−') + btn('delay0', '0') + btn('delay+', '+')) : ''
+            ])
         ].join('');
     }
+    for (const c of [toolsContent, avContent, subContent]) c.addEventListener('click', toggleSec);
     toolsContent.addEventListener('click', (e) => {
         const b = e.target.closest('[data-act]');
         if (!b) return;
@@ -248,13 +272,13 @@
         const phone = !!(api && api.platform === 'android');
         const gpu = !phone && VideoEnhancer.webgpuAvailable();
         avContent.innerHTML = [
-            `<div class="av-sec-head"><span>Görüntü</span><button type="button" class="av-reset" data-av-act="resetPic">Sıfırla</button></div>`,
+            sec('pic', 'Görüntü', [
             slider('brightness', 'Parlaklık', 50, 150, 5, settings.brightness, '%'),
             slider('contrast', 'Kontrast', 50, 150, 5, settings.contrast, '%'),
             slider('saturate', 'Doygunluk', 0, 200, 5, settings.saturate, '%'),
-            row(`Döndür (${settings.rotate}°)`, btn('rot', '+90°') + btn('flip', 'Aynala', settings.flipH)),
-            `<div class="av-divider"></div>`,
-            `<div class="av-sec-head"><span>Video filtreleri</span><button type="button" class="av-reset" data-av-act="resetFx">Sıfırla</button></div>`,
+            row(`Döndür (${settings.rotate}°)`, btn('rot', '+90°') + btn('flip', 'Aynala', settings.flipH))
+            ], '<button type="button" class="av-reset" data-av-act="resetPic">Sıfırla</button>'),
+            sec('fx', 'Video filtreleri', [
             row('Büyütme', btn('up:standard', 'Standart', settings.upscale !== 'anime4k')
                 + `<button class="menu-btn${settings.upscale === 'anime4k' ? ' active' : ''}" data-act="up:anime4k"${gpu ? '' : ` disabled title="${phone ? 'Telefonda çok yavaş' : 'Ekran kartı WebGPU desteklemiyor'}"`}>Anime4K</button>`),
             row('Netleştirme', ENHANCE.map(([v, n]) => btn('enh' + v, n, settings.enhance === v)).join('')),
@@ -262,12 +286,13 @@
             row('Derin renkler', btn('deband', settings.deband ? 'Açık' : 'Kapalı', settings.deband)),
             `<div class="av-sub-head">Renkler</div>`,
             `<div class="look-grid">${Object.entries(VideoEnhancer.LOOKS).map(([k, l]) =>
-                `<button type="button" class="look-tile${settings.look === k ? ' active' : ''}" data-act="look:${k}" aria-pressed="${settings.look === k}"><span class="look-thumb" data-look="${k}"></span><span class="look-name">${l.name}</span></button>`).join('')}</div>`,
-            `<div class="av-divider"></div>`,
-            `<div class="av-sec-head"><span>Ses modları</span><button type="button" class="av-reset" data-av-act="resetEq">Sıfırla</button></div>`,
+                `<button type="button" class="look-tile${settings.look === k ? ' active' : ''}" data-act="look:${k}" aria-pressed="${settings.look === k}"><span class="look-thumb" data-look="${k}"></span><span class="look-name">${l.name}</span></button>`).join('')}</div>`
+            ], '<button type="button" class="av-reset" data-av-act="resetFx">Sıfırla</button>'),
+            sec('eq', 'Ses modları', [
             `<div class="seg seg-wrap">${Object.entries(EQ_PRESETS).map(([k, [name]]) => btn('eqp:' + k, name, settings.eqPreset === k)).join('')}</div>`,
             `<div class="eq-grid">${EQ_BANDS.map((lbl, i) => `<label class="eq-band"><span class="av-val" data-av-val="eq${i}">${eqVal(settings.eq[i] || 0)}</span>`
                 + `<input type="range" data-av="eq${i}" min="-12" max="12" step="1" value="${settings.eq[i] || 0}" aria-label="${lbl} Hz"><span class="eq-hz">${lbl}</span></label>`).join('')}</div>`
+            ], '<button type="button" class="av-reset" data-av-act="resetEq">Sıfırla</button>')
         ].join('');
         drawLookThumbs();
     }
@@ -589,7 +614,6 @@
         `<button class="swatch${settings[key] === c ? ' active' : ''}" data-act="${key}:${c}" style="--sw:${c}" aria-label="${n}" aria-pressed="${settings[key] === c}" title="${n}"></button>`).join('')}</div>`;
     const slider = (label, key, min, max, step) => `<div class="av-slider-row"><span>${label}</span><input type="range" min="${min}" max="${max}" step="${step}" value="${settings[key]}" data-sub="${key}" aria-label="${label}"><span class="av-val">%${settings[key]}</span></div>`;
     const SAMPLE = 'Kaldığın yerden devam ediyoruz.<br>Hazır mısın?';
-    const head = (text, reset) => `<div class="av-sec-head"><span>${text}</span>${reset ? '<button class="av-reset" data-act="subReset">Sıfırla</button>' : ''}</div>`;
     function renderSubTab() {
         const scroll = subContent.scrollTop;
         const preset = (p) => Object.entries(p).every(([k, v]) => settings[k] === v);
@@ -597,30 +621,34 @@
             `<div class="sub-stage" aria-hidden="true"><canvas></canvas><span class="sub-sample">${SAMPLE}</span></div>`,
             row('Altyazı' + hint('V'), btn('subshow', 'Görünür', !settings.subHidden) + btn('subhide', 'Gizli', settings.subHidden)),
             row('Konum' + hint('U'), btn('posbottom', 'Alt', settings.subPos !== 'top') + btn('postop', 'Üst', settings.subPos === 'top')),
-            head('Arama dili'),
-            `<div class="seg seg-wrap" id="subLangRow">${SubtitleEngine.SUB_LANGS.map(([c, n]) => btn('lang:' + c, n, settings.subLang === c)).join('')}</div>`,
-            '<p class="sub-note">Otomatik arama bu dili arar, bulamazsa İngilizceye döner.</p>',
-            head('Hazır stiller', true),
-            `<div class="sub-presets">${SUB_PRESETS.map(([id, name, p]) => `<button class="sub-preset${preset(p) ? ' active' : ''}" data-act="preset:${id}" aria-pressed="${preset(p)}">`
-                + `<span class="sub-preset-pic"><span style="${subLook(15, { ...SUB_DEFAULTS, subSize: 100, subBgColor: '#000000', ...p }).replace(/"/g, '&quot;')}">Aa</span></span>${name}</button>`).join('')}</div>`,
-            head('Yazı tipi'),
+            sec('sublang', 'Arama dili', [
+                `<div class="seg seg-wrap" id="subLangRow">${SubtitleEngine.SUB_LANGS.map(([c, n]) => btn('lang:' + c, n, settings.subLang === c)).join('')}</div>`,
+                '<p class="sub-note">Otomatik arama bu dili arar, bulamazsa İngilizceye döner.</p>'
+            ]),
+            sec('subpre', 'Hazır stiller', `<div class="sub-presets">${SUB_PRESETS.map(([id, name, p]) => `<button class="sub-preset${preset(p) ? ' active' : ''}" data-act="preset:${id}" aria-pressed="${preset(p)}">`
+                + `<span class="sub-preset-pic"><span style="${subLook(15, { ...SUB_DEFAULTS, subSize: 100, subBgColor: '#000000', ...p }).replace(/"/g, '&quot;')}">Aa</span></span>${name}</button>`).join('')}</div>`, '<button class="av-reset" data-act="subReset">Sıfırla</button>'),
+            sec('subfont', 'Yazı tipi', [
             `<div class="font-grid">${shownFonts().map(([v, n, stack, variant]) => `<button class="font-tile${settings.subFont === v ? ' active' : ''}" data-act="font:${v}" aria-pressed="${settings.subFont === v}">`
                 + `<b style="font-family:${stack.replace(/"/g, '&quot;')};${variant ? 'font-variant:' + variant : ''}">Aa</b>${n}</button>`).join('')}</div>`,
             slider('Boyut', 'subSize', 50, 300, 10),
             row('Kalın', btn('bold:1', 'Açık', settings.subBold) + btn('bold:0', 'Kapalı', !settings.subBold)),
-            head('Yazı rengi'), swatches('subColor', SUB_COLORS), slider('Opaklık', 'subOpacity', 0, 100, 5),
-            head('Kenar'),
-            `<div class="seg seg-wrap">${SUB_EDGES.map(([v, n]) => btn('edge:' + v, n, settings.subEdge === v)).join('')}</div>`,
-            settings.subEdge !== 'none' ? swatches('subEdgeColor', SUB_COLORS) : '',
-            head('Arka plan kutusu'), swatches('subBgColor', SUB_COLORS), slider('Opaklık', 'subBgOpacity', 0, 100, 5),
-            head('ASS altyazılar'),
-            row('Stil', btn('ass:mine', 'Ayarlarım', settings.subAss !== 'original') + btn('ass:original', 'Orijinal', settings.subAss === 'original')),
-            '<p class="sub-note">Tabelalar ve şarkı sözleri her zaman orijinal kalır.</p>',
-            head('İkinci altyazı'),
+            '<div class="av-sub-head">Yazı rengi</div>', swatches('subColor', SUB_COLORS), slider('Opaklık', 'subOpacity', 0, 100, 5)
+            ]),
+            sec('subedge', 'Kenar', [
+                `<div class="seg seg-wrap">${SUB_EDGES.map(([v, n]) => btn('edge:' + v, n, settings.subEdge === v)).join('')}</div>`,
+                settings.subEdge !== 'none' ? swatches('subEdgeColor', SUB_COLORS) : ''
+            ]),
+            sec('subbg', 'Arka plan kutusu', [swatches('subBgColor', SUB_COLORS), slider('Opaklık', 'subBgOpacity', 0, 100, 5)]),
+            sec('subass', 'ASS altyazılar', [
+                row('Stil', btn('ass:mine', 'Ayarlarım', settings.subAss !== 'original') + btn('ass:original', 'Orijinal', settings.subAss === 'original')),
+                '<p class="sub-note">Tabelalar ve şarkı sözleri her zaman orijinal kalır.</p>'
+            ]),
+            sec('sub2', 'İkinci altyazı', [
             // The loaded one is lit, and its own row has the Kapat button
             row('Dosyadan', btn('sub2file', 'Dosya', sub2From === 'file') + (sub2From === 'file' ? btn('sub2off', 'Kapat', true) : '')),
             sub2Embedded().length ? row('Gömülüden', sub2Embedded().map(s => btn('sub2emb' + s.subtitleIndex, escapeHtml(s.language && s.language !== 'und' ? s.language.toUpperCase() : s.title.slice(0, 10)), sub2From === s.subtitleIndex)).join('')
                 + (typeof sub2From === 'number' ? btn('sub2off', 'Kapat', true) : '')) : ''
+            ])
         ].join('');
         subContent.scrollTop = scroll;
         // The sample sits on the film's own current frame; with nothing loaded the stage stays flat grey
