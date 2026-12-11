@@ -685,6 +685,8 @@
         // Once per install, and only from a copy that has settings (a fresh install's state has none yet)
         if (!prefs || !Object.keys(prefs).length || localStorage.getItem('echoplay:prefsRestored')) return;
         localStorage.setItem('echoplay:prefsRestored', '1');
+        // Settings already here are this install's own and newer than the copy: only a reinstall has none
+        if (localStorage.getItem('echoplay:settings') !== null) return;
         let changed = false;
         for (const k of PREF_KEYS) {
             if (typeof prefs[k] === 'string' && localStorage.getItem(k) !== prefs[k]) { localStorage.setItem(k, prefs[k]); changed = true; }
