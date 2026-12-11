@@ -432,22 +432,25 @@
             #splashScreen.has-history .drop-bar .splash-actions .btn { flex: 1; }
         }
         #splashScreen.has-history > #historyList { order: 2; }
-        /* Interface language on the start screen: a quiet chip in the top corner, the list drops under it */
-        .lang-pick { position: absolute; top: 16px; right: calc(min(150px, 12vw) + 14px); z-index: 2; text-align: left; }
+        /* Interface language: a house setting, not part of the show. It sits on the stage floor, bottom centre, as
+           plain text like the language line of a printed programme; the list opens upward. With history it ends the column. */
+        .lang-pick { position: absolute; left: 50%; bottom: calc(18px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); z-index: 2; text-align: left; }
+        #splashScreen.has-history .lang-pick { position: relative; left: auto; bottom: auto; transform: none; order: 4; align-self: center; margin-top: 22px; }
         .lang-btn {
-            display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 12px;
-            border-radius: var(--radius-sm); border: 1px solid var(--line-strong); background: rgba(14, 11, 10, 0.72);
-            color: var(--text-2); font-size: var(--fs-md); font-weight: 500; cursor: pointer;
-            transition: color 0.15s, border-color 0.15s, background 0.15s;
+            display: flex; align-items: center; gap: 7px; height: 36px; padding: 0 12px;
+            border: 0; border-radius: var(--radius-sm); background: none;
+            color: var(--text-3); font-size: var(--fs-md); font-weight: 500; cursor: pointer;
+            transition: color 0.15s, background 0.15s;
         }
-        .lang-btn:hover, .lang-btn[aria-expanded="true"] { color: var(--text); border-color: rgba(244, 239, 230, 0.34); background: var(--bg); }
-        .lang-btn .ph-translate { font-size: 16px; }
-        .lang-btn .ph-caret-down { font-size: 11px; color: var(--text-3); transition: transform 0.15s var(--ease); }
-        .lang-btn[aria-expanded="true"] .ph-caret-down { transform: rotate(180deg); }
+        .lang-btn:hover, .lang-btn[aria-expanded="true"] { color: var(--text); background: rgba(244, 239, 230, 0.06); }
+        .lang-btn .ph-globe-simple { font-size: 16px; }
+        .lang-btn .ph-caret-up { font-size: 11px; transition: transform 0.15s var(--ease); }
+        .lang-btn[aria-expanded="true"] .ph-caret-up { transform: rotate(180deg); }
         .lang-btn:focus-visible, .lang-list button:focus-visible { outline: 2px solid var(--go); outline-offset: 2px; }
         .lang-list {
-            position: absolute; right: 0; top: calc(100% + 6px); min-width: 210px; padding: 5px;
+            position: absolute; left: 50%; bottom: calc(100% + 8px); transform: translateX(-50%); min-width: 220px; padding: 5px;
             background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--radius-sm);
+            box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55), 0 2px 6px rgba(0, 0, 0, 0.4);
         }
         .lang-list button {
             display: flex; align-items: center; justify-content: space-between; gap: 16px; width: 100%; padding: 8px 10px;
@@ -456,7 +459,6 @@
         .lang-list button:hover { background: var(--surface-3); color: var(--text); }
         .lang-list button[aria-selected="true"] { color: var(--text); font-weight: 600; }
         .lang-list .ph-check { font-size: 14px; }
-        @media (max-width: 600px) { .lang-pick { top: 12px; right: 12px; } }
         .btn {
             display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 44px; padding: 0 22px;
             border-radius: 10px; font-size: var(--fs-lg); font-weight: 600; border: 1px solid transparent;
@@ -881,10 +883,10 @@
                 <div class="head"><div class="beam"><i style="--x:347px;--y:651px;--d:-9.1s;--s:0.66"></i><i style="--x:495px;--y:673px;--d:-0.8s;--s:1.01"></i><i style="--x:146px;--y:696px;--d:-1.0s;--s:0.67"></i><i style="--x:417px;--y:755px;--d:-1.7s;--s:0.78"></i><i style="--x:559px;--y:802px;--d:-8.1s;--s:0.92"></i><i style="--x:803px;--y:552px;--d:-12.0s;--s:0.83"></i><i style="--x:221px;--y:666px;--d:-4.3s;--s:1.25"></i><i style="--x:247px;--y:708px;--d:-8.9s;--s:0.90"></i><i style="--x:503px;--y:611px;--d:-0.8s;--s:0.76"></i><i style="--x:596px;--y:682px;--d:-4.4s;--s:1.07"></i><i style="--x:437px;--y:665px;--d:-11.1s;--s:1.16"></i><i style="--x:291px;--y:709px;--d:-7.4s;--s:1.30"></i></div><svg class="fresnel" viewBox="0 0 132 80"><use href="#fx-fresnel"/></svg><div class="flare"></div><div class="knob"></div></div></div>
             <div class="fringe"></div><div class="valance"></div>
         </div>
-        <!-- Interface language: the room's corner, out of the way of the stage -->
+        <!-- Interface language: on the stage floor, below everything else -->
         <div class="lang-pick">
             <button type="button" id="langBtn" class="lang-btn" aria-haspopup="listbox" aria-expanded="false" aria-controls="langList" title="Arayüz dili">
-                <i class="ph-bold ph-translate" aria-hidden="true"></i><span id="langName" data-no-i18n></span><i class="ph-bold ph-caret-down" aria-hidden="true"></i>
+                <i class="ph-bold ph-globe-simple" aria-hidden="true"></i><span id="langName" data-no-i18n></span><i class="ph-bold ph-caret-up" aria-hidden="true"></i>
             </button>
             <div id="langList" class="lang-list" role="listbox" aria-label="Arayüz dili" hidden></div>
         </div>
