@@ -374,6 +374,7 @@
         ['~(ASS, {#} Diyalog)', '(ASS, {} lines)', '(ASS, {} falas)', '(ASS, {} Zeilen)', '(ASS, {} répliques)', '(ASS, {} regels)', '(ASS, {} baris)'],
         ['~· Sese uyum %{#}', '· audio match {}%', '· combina {}% com o áudio', '· {} % Tonübereinstimmung', '· correspondance audio {} %', '· {}% audiomatch', '· cocok audio {}%'],
         ['~· {#}s senkronlandı', '· shifted {}s', '· ajustada {}s', '· um {} s verschoben', '· décalés de {} s', '· {}s verschoven', '· digeser {}s'],
+        ['~· sese göre senkronlanıyor…', '· syncing to the audio…', '· sincronizando com o áudio…', '· wird an den Ton angepasst …', '· synchronisation avec l’audio…', '· wordt op het geluid afgestemd…', '· menyelaraskan dengan audio…'],
         ['~· önbellek', '· cached', '· do cache', '· aus dem Cache', '· en cache', '· uit cache', '· dari cache'],
         ['~: bu bölümün sesine uymuyor', ': doesn’t match this episode’s audio', ': não combina com o áudio deste episódio', ': passt nicht zum Ton dieser Folge', ' : ne correspond pas au son de cet épisode', ': past niet bij de audio van deze aflevering', ': tidak cocok dengan audio episode ini'],
         ['~: sese uyuyor', ': matches the audio', ': combina com o áudio', ': passt zum Ton', ' : correspond au son', ': past bij de audio', ': cocok dengan audio'],

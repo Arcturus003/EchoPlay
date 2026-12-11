@@ -119,7 +119,7 @@ function createHandlers({ dataDir, picturesDir, fontDirs, mediaSource = localOnl
             return true;
         },
         'extract-embedded-subtitle': (filePath, subtitleIndex) => streamServer.extractSubtitle(filePath, subtitleIndex),
-        'find-subtitles': (filePath, meta, force) => subtitleSources.findSubtitles({ filePath, meta, force, userDataDir: dataDir }),
+        'find-subtitles': (filePath, meta, force, quick) => subtitleSources.findSubtitles({ filePath, meta, force, quick: !!quick, userDataDir: dataDir }),
         'download-subtitle-candidate': (url, filePath, audio) => subtitleSources.downloadCandidate(url, mediaSource(filePath), audioArg(audio)),
         // A subtitle file the user loaded for a video, read again when the video reopens. Subtitle files only.
         'read-subtitle-file': async (filePath) => {

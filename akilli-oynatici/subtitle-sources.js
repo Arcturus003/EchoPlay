@@ -25,6 +25,7 @@ const LANGS = Object.fromEntries(SubtitleEngine.SUB_LANGS.flatMap(([c, , , iso3]
 const langName = (c) => SubtitleEngine.SUB_LANGS.find(l => l[0] === c)[2];
 const WIN = 0.1;            // speech mask resolution, seconds
 const MASK_SECONDS = 1200;  // shortcut: only the first 20 min are analysed; enough for alignment
+const MASK_PIECE = 300;     // decoded side by side in pieces of this many seconds
 const AUDIO_SCORE_TOP = 4;  // how many candidates get audio-scored
 const LIST_SIZE = 8;        // distinct files offered in the list
 const MAX_DOWNLOADS = 24;   // shortcut: stops looking for distinct files after this many downloads
@@ -312,14 +313,28 @@ function speechMask(src, audio = 0) {
         const dir = modelDir();
         const filter = (dir ? 'aresample=48000,arnndn=m=sh.rnnn,' : '') + 'highpass=f=300,lowpass=f=3400';
         const lead = audioLead(src, audio);
-        const proc = spawn(getBinaryPath('ffmpeg'), ['-v', 'quiet', '-t', String(MASK_SECONDS), ...inputArgs(src), '-map', `0:a:${audio}`,
-            '-af', filter, '-ac', '1', '-ar', '8000', '-f', 's16le', 'pipe:1'], dir ? { cwd: dir } : undefined);
-        const chunks = [];
-        proc.stdout.on('data', c => chunks.push(c));
-        proc.on('error', () => resolve(null));
-        proc.on('close', async () => {
+        // RNNoise runs on one core: the minutes are decoded as pieces side by side (a phone: 35 s -> ~8 s for 12 min)
+        const piece = (start) => new Promise((done) => {
+            const proc = spawn(getBinaryPath('ffmpeg'), ['-v', 'quiet', '-ss', String(start), '-t', String(MASK_PIECE), ...inputArgs(src), '-map', `0:a:${audio}`,
+                '-af', filter, '-ac', '1', '-ar', '8000', '-f', 's16le', 'pipe:1'], dir ? { cwd: dir } : undefined);
+            const chunks = [];
+            proc.stdout.on('data', c => chunks.push(c));
+            proc.on('error', () => done(null));
+            proc.on('close', () => done(Buffer.concat(chunks)));
+        });
+        Promise.all(Array.from({ length: MASK_SECONDS / MASK_PIECE }, (_, i) => piece(i * MASK_PIECE))).then(async (pieces) => {
             try {
-                let buf = Buffer.concat(chunks);
+                if (pieces.includes(null)) return resolve(null);
+                // Every piece but the last fills its length, so each later one keeps its place in time. The
+                // first starts where the audio does (its lead): padded in front, the whole mask starts at 0.
+                const full = MASK_PIECE * 8000 * 2;
+                const last = pieces.map(b => b.length > 0).lastIndexOf(true);
+                const fit = (b, i) => {
+                    if (i === last) return b;
+                    const pad = Buffer.alloc(Math.max(0, full - b.length));
+                    return (i === 0 ? Buffer.concat([pad, b]).subarray(-full) : Buffer.concat([b, pad]).subarray(0, full));
+                };
+                let buf = Buffer.concat(pieces.slice(0, last + 1).map(fit));
                 if (buf.byteOffset % 2 !== 0) buf = Buffer.from(buf);
                 const samples = new Int16Array(buf.buffer, buf.byteOffset, Math.floor(buf.length / 2));
                 const w = 8000 * WIN;
@@ -334,7 +349,7 @@ function speechMask(src, audio = 0) {
                 const med = sorted[Math.floor(sorted.length * 0.5)], p90 = sorted[Math.floor(sorted.length * 0.9)];
                 const th = med + 0.4 * (p90 - med);
                 const mask = Uint8Array.from(energy, e => (e > th ? 1 : 0));
-                const shift = Math.round((await lead) / WIN);
+                const shift = last > 0 ? 0 : Math.round((await lead) / WIN);   // more pieces: already placed from 0
                 if (shift > 0) { const padded = new Uint8Array(mask.length + shift); padded.set(mask, shift); return resolve(padded); }
                 resolve(shift < 0 ? mask.slice(-shift) : mask);
             } catch {
@@ -413,12 +428,50 @@ function cachePath(userDataDir, filePath, meta) {
     return path.join(userDataDir, 'subtitle-cache', crypto.createHash('sha1').update(key).digest('hex') + '.json');
 }
 
-async function findSubtitles({ filePath, meta, userDataDir, force = false }) {
+// quick: the top-ranked subtitle without waiting for the audio scoring (best.audio unset), to show it at once.
+// The full call that follows reuses that search and its downloads and only waits for the speech analysis.
+const gathered = new Map();   // file|meta -> { at, p }: one search shared by a quick call and the full one
+async function findSubtitles({ filePath, meta, userDataDir, force = false, quick = false }) {
     const cacheFile = userDataDir ? cachePath(userDataDir, filePath, meta) : null;
     if (!force && cacheFile && fs.existsSync(cacheFile)) {
         try { return { ...JSON.parse(fs.readFileSync(cacheFile, 'utf8')), cached: true }; } catch {}
     }
+    if (filePath) speechMask(filePath);   // the speech analysis runs while the sources answer; scoring awaits it
+    const key = filePath + '|' + JSON.stringify(meta);
+    for (const [k, g] of gathered) if (Date.now() - g.at > 60000) gathered.delete(k);
+    if (!gathered.has(key)) gathered.set(key, { at: Date.now(), p: gatherSubtitles(filePath, meta) });
+    const found = await gathered.get(key).p;
+    if (!quick) gathered.delete(key);
+    const strip = ({ vtt, ...c }) => c;
+    if (!found.listed) return { best: null, candidates: [], reason: found.reason, errors: found.errors };
+    const listed = found.listed, errors = [...found.errors];
+    if (quick) return { best: { ...strip(listed[0]), vtt: listed[0].vtt }, candidates: listed.map(strip), reason: null, errors };
 
+    // Audio-score the top few; the rest stay as manual choices
+    const usable = listed.slice(0, AUDIO_SCORE_TOP);
+    await Promise.all(usable.map(async (c) => {
+        try { c.audio = await scoreSubtitle(filePath, c.vtt); } catch (e) { errors.push(`${c.source}: ${e.message}`); }
+    }));
+
+    // Hash match wins; then how well each fits the audio: after its shift when that shift is certain
+    // (the player applies it), else as it is. A subtitle made for another cut of the episode (TV vs BD)
+    // fits the first minutes unshifted but drifts later: it is never certain, so it no longer beats one
+    // that is off by a constant second (Code Geass E03: [gg] TV sub 0.42 unshifted, drifts 2 s after
+    // minute 16; a BD-timed sub fits everywhere after -1.0 s).
+    const fit = (c) => (!c.audio ? 0 : sureFit(c.audio) ? c.audio.score : c.audio.atZero);
+    usable.sort((a, b) => (b.hashMatch - a.hashMatch) || (fit(b) - fit(a)) || (b.rank - a.rank));
+    const best = usable[0];
+    const result = { best: { ...strip(best), vtt: best.vtt, lang: best.lang }, candidates: listed.map(strip), reason: null, errors };
+    // A source that failed (timeout, 5xx) may hold the better subtitle: don't keep a partial answer
+    if (cacheFile && !errors.length) {
+        fs.mkdirSync(path.dirname(cacheFile), { recursive: true });
+        fs.writeFileSync(cacheFile, JSON.stringify(result));
+    }
+    return result;
+}
+
+// The sources' answers for this file, ranked, downloaded, each distinct file once: { listed, errors } or { reason, errors }
+async function gatherSubtitles(filePath, meta) {
     const errors = [];
     const fileName = filePath ? path.basename(filePath) : (meta.title || '');
     const isEpisode = meta.episode > 0;
@@ -450,7 +503,7 @@ async function findSubtitles({ filePath, meta, userDataDir, force = false }) {
 
     if (!cands.length) {
         const reason = !id ? `"${meta.title}" için IMDb kaydı bulunamadı` : `Kaynaklarda bu bölüm için ${SubtitleEngine.SUB_LANGS.find(l => l[0] === pref)[1]}${pref === 'en' ? '' : ' veya İngilizce'} altyazı yok`;
-        return { best: null, candidates: [], reason, errors };
+        return { reason, errors };
     }
 
     // Sites re-host each other's files under other names: download in rank order and list each file once
@@ -469,30 +522,8 @@ async function findSubtitles({ filePath, meta, userDataDir, force = false }) {
             listed.push(c);
         }
     }
-    if (!listed.length) return { best: null, candidates: [], reason: 'Altyazı dosyaları indirilemedi', errors };
-
-    // Audio-score the top few; the rest stay as manual choices
-    const usable = listed.slice(0, AUDIO_SCORE_TOP);
-    await Promise.all(usable.map(async (c) => {
-        try { c.audio = await scoreSubtitle(filePath, c.vtt); } catch (e) { errors.push(`${c.source}: ${e.message}`); }
-    }));
-
-    // Hash match wins; then how well each fits the audio: after its shift when that shift is certain
-    // (the player applies it), else as it is. A subtitle made for another cut of the episode (TV vs BD)
-    // fits the first minutes unshifted but drifts later: it is never certain, so it no longer beats one
-    // that is off by a constant second (Code Geass E03: [gg] TV sub 0.42 unshifted, drifts 2 s after
-    // minute 16; a BD-timed sub fits everywhere after -1.0 s).
-    const fit = (c) => (!c.audio ? 0 : sureFit(c.audio) ? c.audio.score : c.audio.atZero);
-    usable.sort((a, b) => (b.hashMatch - a.hashMatch) || (fit(b) - fit(a)) || (b.rank - a.rank));
-    const best = usable[0];
-    const strip = ({ vtt, ...c }) => c;
-    const result = { best: { ...strip(best), vtt: best.vtt, lang: best.lang }, candidates: listed.map(strip), reason: null, errors };
-    // A source that failed (timeout, 5xx) may hold the better subtitle: don't keep a partial answer
-    if (cacheFile && !errors.length) {
-        fs.mkdirSync(path.dirname(cacheFile), { recursive: true });
-        fs.writeFileSync(cacheFile, JSON.stringify(result));
-    }
-    return result;
+    if (!listed.length) return { reason: 'Altyazı dosyaları indirilemedi', errors };
+    return { listed, errors };
 }
 
 async function downloadCandidate(url, filePath, audio = 0) {

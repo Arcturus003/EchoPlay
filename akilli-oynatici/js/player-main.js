@@ -218,11 +218,30 @@
             // Desktop: multi-source search in the main process (OpenSubtitles V3 + TürkçeAltyazı + Addic7ed, plus Wyzie/SubSource/SubDL when their key ships; ranked by hash/release/audio)
             if (window.electronAPI && typeof window.electronAPI.findSubtitles === 'function') {
                 const plainMeta = { title: meta.title, season: meta.season, episode: meta.episode, imdb: meta.imdb, lang };
-                const result = await window.electronAPI.findSubtitles(currentLocalVideoPath || '', plainMeta, !!customMeta);
-                if (src !== videoSrc) return;   // another video was opened meanwhile
-                if (opts.auto && parsedDialogues.length) return;
+                const args = [currentLocalVideoPath || '', plainMeta, !!customMeta];
+                const label = (b) => `${b.source} (${b.lang.toUpperCase()})`;
+                // The speech analysis takes a while (a phone: half a minute): the top-ranked subtitle shows at
+                // once, unshifted; when the audio check is done it is shifted, swapped for a better fit or taken off
+                let result = null, quick = null;
+                if (args[0]) {
+                    const q = await window.electronAPI.findSubtitles(...args, true);
+                    if (src !== videoSrc) return;   // another video was opened meanwhile
+                    if (opts.auto && parsedDialogues.length) return;
+                    if (q.best && !q.cached) {
+                        applySubtitle(q.best.vtt, label(q.best));
+                        quick = { cues: parsedDialogues, url: q.best.url };
+                        renderSubtitleCandidates(q.candidates || []);
+                        showFeedback(`<i class="ph-bold ph-subtitles"></i> ${escapeHtml(q.best.source)} ${q.best.lang.toUpperCase()} (${parsedDialogues.length} diyalog) · sese göre senkronlanıyor…`, window.innerWidth / 2);
+                    } else result = q;   // from the cache (already checked) or nothing found
+                }
+                if (!result) result = await window.electronAPI.findSubtitles(...args);
+                if (src !== videoSrc) return;
+                // A subtitle loaded meanwhile (by hand, or the shown one replaced) stays
+                if (quick ? parsedDialogues !== quick.cues : (opts.auto && parsedDialogues.length)) return;
+                const takeOff = () => { if (quick) applySubtitle('WEBVTT\n\n', ''); };
                 renderSubtitleCandidates(result.candidates || []);
                 if (!result.best) {
+                    takeOff();
                     showFeedback(`<div style="font-size:16px; line-height:1.4;"><i class="ph-bold ph-warning" style="color:#c9bcab;"></i><br>${escapeHtml(result.reason || 'Altyazı bulunamadı')}<br><span style="font-size:12px; opacity:0.8;">(Menüden orijinal adıyla aramayı deneyin)</span></div>`, window.innerWidth / 2);
                     if (result.errors && result.errors.length) console.warn('[AutoSub]', result.errors);
                     return;
@@ -231,10 +250,11 @@
                 // video fits no shift of the audio (margin < 0.02; right ones measured >= 0.04): don't apply it.
                 const a = result.best.audio;
                 if (a && a.margin < 0.02 && !result.best.hashMatch) {
+                    takeOff();
                     showFeedback(`<div style="font-size:16px; line-height:1.4;"><i class="ph-bold ph-warning" style="color:#c9bcab;"></i><br>Bulunan altyazı bu videonun sesine uymuyor<br><span style="font-size:12px; opacity:0.8;">${escapeHtml(result.best.release || '')}<br>(Menüden orijinal adıyla aramayı deneyin)</span></div>`, window.innerWidth / 2);
                     return;
                 }
-                applySubtitle(result.best.vtt, `${result.best.source} (${result.best.lang.toUpperCase()})`);
+                if (!quick || quick.url !== result.best.url) applySubtitle(result.best.vtt, label(result.best));   // the shown one stays: no flicker
                 rememberTitle(customMeta);
                 const shift = applyMeasuredShift(a);
                 const fit = a ? ` · Sese uyum %${Math.round((shift ? a.score : a.atZero) * 100)}` : '';
