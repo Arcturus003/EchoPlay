@@ -53,7 +53,7 @@ test('on open, an embedded Turkish subtitle is turned on by itself', async () =>
         '-c:v', 'copy', '-c:a', 'copy', '-c:s', 'srt', '-metadata:s:s:0', 'language=tur', f);
     process.env.ECHOPLAY_NO_AUTO_SUBS = '0';   // this test is about the search on open
     try {
-        const r = await withApp(f, `${PAGE.waitFor('parsedDialogues.length > 0', 15000)} return { lines: parsedDialogues.length, first: parsedDialogues[0] && parsedDialogues[0].text };`);
+        const r = await withApp(f, `${PAGE.pickSubLang} ${PAGE.waitFor('parsedDialogues.length > 0', 15000)} return { lines: parsedDialogues.length, first: parsedDialogues[0] && parsedDialogues[0].text };`);
         assert.ok(r.lines > 5, JSON.stringify(r));
     } finally { delete process.env.ECHOPLAY_NO_AUTO_SUBS; }
 });
@@ -64,12 +64,12 @@ test('reopening a file keeps the subtitle shift the user set', async () => {
         '-c:v', 'copy', '-c:a', 'copy', '-c:s', 'srt', '-metadata:s:s:0', 'language=tur', f);
     process.env.ECHOPLAY_NO_AUTO_SUBS = '0';   // the embedded Turkish track loads by itself on open
     try {
-        const first = await withApp(f, `${PAGE.waitFor('parsedDialogues.length > 0', 15000)}
+        const first = await withApp(f, `${PAGE.pickSubLang} ${PAGE.waitFor('parsedDialogues.length > 0', 15000)}
             const key = (code) => document.dispatchEvent(new KeyboardEvent('keydown', { code, bubbles: true }));
             key('KeyG'); key('KeyG'); key('KeyG');   // 1.5 s earlier
             v.pause(); await W(500);
             return { offset: subtitleSyncOffset, start: parsedDialogues[0].startTime };`, 'shift');
-        const again = await withApp(f, `${PAGE.waitFor('parsedDialogues.length > 0 && subtitleSyncOffset !== 0', 15000)}
+        const again = await withApp(f, `${PAGE.pickSubLang} ${PAGE.waitFor('parsedDialogues.length > 0 && subtitleSyncOffset !== 0', 15000)}
             return { offset: subtitleSyncOffset, start: parsedDialogues[0].startTime };`, 'shift');
         assert.deepStrictEqual(again, first);
         assert.strictEqual(first.offset, -1.5);
@@ -146,6 +146,8 @@ test('playlist panel lists the folder, marks the open episode and plays the one 
             items: [...document.querySelectorAll('#playlistItems .playlist-item')].map(b => b.querySelector('.name').textContent + (b.classList.contains('current') ? '*' : '')) };
         document.querySelectorAll('#playlistItems .playlist-item')[2].click();
         ${PAGE.waitFor("/S01E03/.test(currentLocalVideoPath) && v.currentTime > 0.5", 20000)}
+        // the list is redrawn after the folder is read again
+        ${PAGE.waitFor("document.querySelector('#playlistItems .playlist-item.current') === document.querySelectorAll('#playlistItems .playlist-item')[2]", 5000)}
         out.closed = !menu.classList.contains('show');
         out.now = document.getElementById('playlistCount').textContent;
         return out;`);
@@ -410,7 +412,7 @@ test('embedded audio and subtitle picked by hand are chosen again in the next fi
     for (const f of [ep1, ep2]) ffmpeg('-t', '40', '-i', media('07_ToS klip - iki ses DTS + AAC.mkv'), '-i', media(CLIP), '-map', '0:v', '-map', '0:a', '-map', '1:s', '-c', 'copy', f);
     process.env.ECHOPLAY_NO_AUTO_SUBS = '0';   // the subtitle choice is applied with the subtitle check on open
     try {
-        await withApp(ep1, `
+        await withApp(ep1, `${PAGE.pickSubLang}
             document.querySelectorAll('#audioTracksList .menu-btn')[1].click(); await W(1500);
             [...document.querySelectorAll('#subtitleTracksList .menu-btn')].find(b => /Deutsch/.test(b.textContent)).click();
             ${PAGE.waitFor('parsedDialogues.length > 0')}
@@ -653,7 +655,7 @@ test('new player settings: Space hold 2x, skip X, video filters with look previe
 
         // Anime4K needs WebGPU; without it the setting falls back to standard and says why
         act('up:anime4k'); await W(5000);
-        out.a4k = { gpu: !!navigator.gpu, active: VideoEnhancer.anime4kActive, upscale: JSON.parse(localStorage.getItem('echoplay:settings')).upscale, ...frame() };
+        out.a4k = { gpu: !!navigator.gpu, active: VideoEnhancer.anime4kActive, upscale: JSON.parse(localStorage.getItem('echoplay:settings')).upscale, ...frame(), msg: ${PAGE.feedback} };
 
         // Sound modes and the 10-band EQ
         act('eqp:action'); await W(200);
