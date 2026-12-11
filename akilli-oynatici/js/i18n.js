@@ -76,6 +76,8 @@
         ['Görüntü iyileştirme', 'Picture enhancement', 'Melhoria de imagem', 'Bildverbesserung', 'Amélioration de l’image', 'Beeldverbetering', 'Peningkatan gambar'],
         ['Görüntü iyileştirme: {*}', 'Picture enhancement: {}', 'Melhoria de imagem: {}', 'Bildverbesserung: {}', 'Amélioration de l’image : {}', 'Beeldverbetering: {}', 'Peningkatan gambar: {}'],
         ['Görüntü', 'Picture', 'Imagem', 'Bild', 'Image', 'Beeld', 'Gambar'],
+        ['Görüntü ve ses', 'Picture and sound', 'Imagem e som', 'Bild und Ton', 'Image et son', 'Beeld en geluid', 'Gambar dan suara'],
+        ['Oynatma', 'Playback', 'Reprodução', 'Wiedergabe', 'Lecture', 'Afspelen', 'Pemutaran'],
         ['Görüntü: {*}', 'Picture: {}', 'Imagem: {}', 'Bild: {}', 'Image : {}', 'Beeld: {}', 'Gambar: {}'],
         ['Gece modu (ses dengeleme)', 'Night mode (evens out the volume)', 'Modo noturno (equilibra o volume)', 'Nachtmodus (gleicht die Lautstärke aus)', 'Mode nuit (égalise le volume)', 'Nachtmodus (vlakt het volume af)', 'Mode malam (meratakan volume)'],
         ['Gece modu açık', 'Night mode on', 'Modo noturno ligado', 'Nachtmodus an', 'Mode nuit activé', 'Nachtmodus aan', 'Mode malam nyala'],
