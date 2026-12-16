@@ -1,6 +1,6 @@
 # EchoPlay privacy policy
 
-Last updated: 2026-12-10
+Last updated: 2026-12-16
 
 EchoPlay is a video player for Windows. It has no accounts, no ads and no analytics, and it does not collect
 personal data.
@@ -18,11 +18,13 @@ name), the season and episode number, and, once found, the IMDb id of the title 
 
 - Subtitle services: OpenSubtitles (through the Stremio add-on), Wyzie, SubSource, SubDL, Gestdown and
   Türkçealtyazı. EchoPlay downloads the subtitle files they return.
+- OpenSubtitles also gets the file's size and a short fingerprint (a checksum of its first and last 64 KB), to find
+  the subtitle made for exactly that file. The video can't be rebuilt from it.
 - Title lookup: Cinemeta (Stremio) and IMDb's title suggestions.
-- Anime episode information and intro/outro times: AniList and AniSkip.
+- Anime episode information and intro/outro times: AniList and AniSkip. AniSkip also gets the episode's length.
 
-No file contents, file paths, user names or device identifiers are sent. Each service has its own privacy
-policy.
+The video itself, file paths, user names and device identifiers are not sent. Like any website, these services see
+your IP address when EchoPlay contacts them. Each service has its own privacy policy.
 
 When you open a web address in EchoPlay (for example a link handed over by the EchoPlay browser extension),
 the player downloads the video from that address, like any browser would.
