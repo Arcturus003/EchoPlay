@@ -1,7 +1,7 @@
 # Microsoft Store listing text
 
-Paste these into Partner Center. Screenshots: only the user's own local videos (anime, films, series). No
-streaming sites, no site names, no browser windows.
+Paste these into Partner Center. Screenshots: only openly licensed films (Blender's Sintel, Big Buck Bunny,
+Tears of Steel), never commercial films or series. No streaming sites, no site names, no browser windows.
 
 ## Türkçe
 
