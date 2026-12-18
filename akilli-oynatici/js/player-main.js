@@ -1076,12 +1076,22 @@
         qualityTabContent.style.display = 'none';
     });
 
-    function changeSpeed(speed, clickedBtn) {
-        video.playbackRate = speed;
-        document.getElementById('speedTabContent').querySelectorAll('.menu-btn').forEach(b => b.classList.remove('active'));
-        clickedBtn.classList.add('active');
-        closeAllMenus();
-    }
+    // Speed panel like YouTube's: slider 0.25x-2x in 0.05 steps (positions 0-35), - / + buttons, preset list
+    const speedSlider = document.getElementById('speedSlider'), speedValue = document.getElementById('speedValue');
+    const speedAt = (i) => +(0.25 + i * 0.05).toFixed(2);
+    const speedIndex = (r) => Math.max(0, Math.min(35, Math.round((r - 0.25) / 0.05)));
+    const setSpeed = (r) => { video.playbackRate = Math.max(0.25, Math.min(2, +r.toFixed(2))); };
+    const showSpeed = () => {
+        const r = +video.playbackRate.toFixed(2);
+        speedSlider.value = speedIndex(r);
+        speedValue.textContent = r + 'x';
+        document.querySelectorAll('#speedTabContent [data-speed]').forEach(b => b.classList.toggle('active', +b.dataset.speed === r));
+    };
+    speedSlider.addEventListener('input', () => setSpeed(speedAt(+speedSlider.value)));
+    document.getElementById('speedMinus').addEventListener('click', () => setSpeed(video.playbackRate - 0.05));
+    document.getElementById('speedPlus').addEventListener('click', () => setSpeed(video.playbackRate + 0.05));
+    // The 2x of a held Space is not the chosen speed: the panel keeps showing that one
+    video.addEventListener('ratechange', () => { if (!isSpaceHolding) showSpeed(); });
 
     // Auto-Hide Kontrolleri
     let isHoveringControls = false;
@@ -1816,5 +1826,5 @@
         const sub = e.target.closest('[data-sub-mode]');
         if (sub) { setSubtitleMode(sub.dataset.subMode, sub); return; }
         const speed = e.target.closest('[data-speed]');
-        if (speed) { changeSpeed(parseFloat(speed.dataset.speed), speed); return; }
+        if (speed) { setSpeed(parseFloat(speed.dataset.speed)); return; }
     }, true);

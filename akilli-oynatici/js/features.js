@@ -25,7 +25,7 @@
         subBold: true, subOpacity: 100, subEdge: 'outline', subEdgeColor: '#000000',
         subBgColor: '#000000', subBgOpacity: 0, subAss: 'mine',
         // Settings sections folded away: only the everyday ones start open
-        closedSecs: ['tpic', 'fx', 'eq', 'sublang', 'subfont', 'subedge', 'subbg', 'subass', 'sub2']
+        closedSecs: ['tpic', 'fx', 'eq', 'subfont', 'subedge', 'subbg', 'subass', 'sub2']
     }, store.get('echoplay:settings', {}));
     // Before the Altyazı tab: background was none/half/solid, and Trebuchet was an option next to the default
     if (settings.subBg !== undefined) { settings.subBgOpacity = { half: 50, solid: 90 }[settings.subBg] || 0; delete settings.subBg; }
@@ -619,10 +619,6 @@
             `<div class="sub-stage" aria-hidden="true"><canvas></canvas><span class="sub-sample">${SAMPLE}</span></div>`,
             row('Altyazı' + hint('V'), btn('subshow', 'Görünür', !settings.subHidden) + btn('subhide', 'Gizli', settings.subHidden)),
             row('Konum' + hint('U'), btn('posbottom', 'Alt', settings.subPos !== 'top') + btn('postop', 'Üst', settings.subPos === 'top')),
-            sec('sublang', 'Altyazı dili', [
-                `<div class="seg seg-wrap" id="subLangRow">${SubtitleEngine.SUB_LANGS.map(([c, n]) => btn('lang:' + c, n, settings.subLang === c)).join('')}</div>`,
-                '<p class="sub-note">Video açılınca bu dilde gömülü altyazı seçilir, yoksa İngilizce.</p>'
-            ]),
             sec('subpre', 'Hazır stiller', `<div class="sub-presets">${SUB_PRESETS.map(([id, name, p]) => `<button class="sub-preset${preset(p) ? ' active' : ''}" data-act="preset:${id}" aria-pressed="${preset(p)}">`
                 + `<span class="sub-preset-pic"><span style="${subLook(15, { ...SUB_DEFAULTS, subSize: 100, subBgColor: '#000000', ...p }).replace(/"/g, '&quot;')}">Aa</span></span>${name}</button>`).join('')}</div>`, '<button class="av-reset" data-act="subReset">Sıfırla</button>'),
             sec('subfont', 'Yazı tipi', [
@@ -687,7 +683,6 @@
         else if (k === 'edge') settings.subEdge = v;
         else if (/^sub(Color|EdgeColor|BgColor)$/.test(k)) settings[k] = v;
         else if (k === 'ass') settings.subAss = v;
-        else if (k === 'lang') { settings.subLang = v; saveSettings(); }
         else if (k === 'preset') Object.assign(settings, SUB_PRESETS.find(p => p[0] === v)[2]);
         applySubStyle();
         drawSub2();
@@ -1426,10 +1421,9 @@
     };
     window.preferredAudioTrack = (tracks) => MediaName.pickTrack(tracks, settings.audioTrack);
 
-    // MKV files tag Brazilian tracks "por" too
-    const subLangCodes = () => { const l = SubtitleEngine.SUB_LANGS.find(x => x[0] === (settings.subLang || 'tr')); return [l[0], ...l[3], ...(l[0] === 'pb' ? ['por'] : [])]; };
+    const TURKISH_CODES = ['tr', 'tur'];
 
-    // On open: an embedded track in the subtitle language if the file has one. Nothing if the
+    // On open: the remembered embedded track, else a Turkish one, else English. Nothing if the
     // user already loaded a subtitle or opened another file meanwhile.
     // A file opened before gets back the subtitle picked for it and the shift set on it.
     async function autoSubtitle(path) {
@@ -1438,8 +1432,8 @@
         if (!(saved && saved.file && await window.loadSavedSubtitleFile(saved.file))) {
             if (path !== currentLocalVideoPath || parsedDialogues.length) return;
             const text = (currentMediaTracks.subtitleTracks || []).filter(t => !/pgs|dvd|dvb|xsub/i.test(t.codec || ''));
-            // The embedded track picked in an earlier file of the series, else one in the search language
-            const tr = MediaName.pickTrack(text, settings.subtitleTrack) || text.find(t => subLangCodes().includes((t.language || '').toLowerCase()))
+            // The embedded track picked in an earlier file of the series, else a Turkish one
+            const tr = MediaName.pickTrack(text, settings.subtitleTrack) || text.find(t => TURKISH_CODES.includes((t.language || '').toLowerCase()))
                 // else the file's own English track, dialogue before signs/songs
                 || text.filter(t => /^(eng|en)$/i.test(t.language || ''))
                     .sort((a, b) => /sign|song|forced/i.test(a.title || '') - /sign|song|forced/i.test(b.title || ''))[0];
@@ -1477,8 +1471,8 @@
 
     // ------------------------------------------------------------------ Playback settings kept between videos and runs
     // Speed: defaultPlaybackRate is what every newly loaded video starts at (a load resets playbackRate to it)
+    settings.speed = Math.min(2, Math.max(0.25, Number(settings.speed) || 1));   // the speed panel's range
     video.defaultPlaybackRate = video.playbackRate = settings.speed;
-    document.querySelectorAll('#speedTabContent [data-speed]').forEach(b => b.classList.toggle('active', Number(b.dataset.speed) === settings.speed));
     video.addEventListener('ratechange', () => {
         // Holding Space (2x) and the speech scan (4x) are temporary, not the user's speed
         if (isSpaceHolding || isScanningAudio || video.playbackRate === settings.speed) return;
