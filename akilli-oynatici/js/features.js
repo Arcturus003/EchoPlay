@@ -706,7 +706,7 @@
         : Promise.resolve();
     // Settings live in localStorage, which goes with the app; they ride along in the state file so a
     // reinstall (Android keeps a copy in Documents/) gets them back
-    const PREF_KEYS = ['echoplay:settings', 'echoplay:titleAliases'];
+    const PREF_KEYS = ['echoplay:settings'];
     function restorePrefs(prefs) {
         // Once per install, and only from a copy that has settings (a fresh install's state has none yet)
         if (!prefs || !Object.keys(prefs).length || localStorage.getItem('echoplay:prefsRestored')) return;
@@ -1416,7 +1416,7 @@
             api.thumbnails(path).then(t => { if (path === currentLocalVideoPath) thumbs = t; }).catch(() => {});
         }, 5000);
         setLivePreview(path, startThumbs);
-        setTimeout(() => autoSubtitle(path), 1500);
+        if (!api.noAutoSubs) setTimeout(() => autoSubtitle(path), 1500);
     }
 
     // Embedded audio/subtitle tracks the user picks by hand are remembered by language and name

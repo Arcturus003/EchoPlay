@@ -149,3 +149,19 @@ test('freeze watchdog: a still scene in a variable-frame-rate file is not taken 
         return { freezes, t: v.currentTime, vis: document.visibilityState, err: v.error && v.error.message };`);
     assert.ok(s.t >= 12 && !s.freezes.length && !s.err && s.vis === 'visible', JSON.stringify(s));
 });
+
+test('Space: many quick taps and holds leave the speed at 1x and playback going', async () => {
+    const f = path.join(dir, 'space.mp4');
+    ffmpeg('-f', 'lavfi', '-i', 'testsrc=size=320x180:rate=25', '-f', 'lavfi', '-i', 'sine=frequency=440', '-t', '40', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', f);
+    const r = await withApp(f, `
+        const key = (type) => document.dispatchEvent(new KeyboardEvent(type, { code: 'Space', key: ' ', bubbles: true, cancelable: true }));
+        await W(1500);
+        for (let i = 0; i < 60; i++) { key('keydown'); await W(i % 6 === 0 ? 400 : 30); key('keyup'); await W(30); }
+        if (v.paused) { key('keydown'); await W(30); key('keyup'); }
+        await W(300);
+        const t0 = v.currentTime; await W(3000);
+        return { rate: v.playbackRate, def: v.defaultPlaybackRate, paused: v.paused, moved: v.currentTime - t0, badge: !document.querySelector('.hold-badge').hidden };`);
+    assert.strictEqual(r.rate, r.def, JSON.stringify(r));
+    assert.strictEqual(r.badge, false, JSON.stringify(r));
+    assert.ok(!r.paused && r.moved > 2.5 && r.moved < 3.5, JSON.stringify(r));
+});

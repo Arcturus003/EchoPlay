@@ -212,8 +212,7 @@ if (!gotTheLock) {
   }
   // Start-screen "reset everything": watch state, caches and the page's own storage
   ipcMain.handle('reset-all', async () => {
-    const dir = app.getPath('userData');
-    for (const n of ['watch-state.json', 'subtitle-cache', 'thumbs']) fs.rmSync(path.join(dir, n), { recursive: true, force: true });
+    handlers['reset-all-data']();
     await session.defaultSession.clearStorageData();
     return true;
   });
@@ -240,7 +239,6 @@ if (!gotTheLock) {
     const ud = app.getPath('userData');
     try {
       mediaTools.pruneCache(path.join(ud, 'thumbs'), 50);
-      mediaTools.pruneCache(path.join(ud, 'subtitle-cache'), 200);
       mediaTools.pruneCache(path.join(require('node:os').tmpdir(), 'echoplay-fonts'), 20);
     } catch (e) { console.warn('[EchoPlay] cache prune failed:', e.message); }
 

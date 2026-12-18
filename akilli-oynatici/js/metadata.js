@@ -154,12 +154,6 @@
         return { imdb, season, episode, title, displayTitle };
     }
 
-    // A fansub release with no subtitle stream has its subtitles burned into the picture
-    // (Code Geass "[Blood Moon Dragon]" MKVs carry them as a stream; the Dr. Stone fansub MP4s don't)
-    function burnedInSubs(fileName, subtitleStreams) {
-        return !subtitleStreams && /fansub/i.test(String(fileName || '').split(/[\\/]/).pop());
-    }
-
     // Chapters the release itself names as intro/ending/recap/preview, as skip segments.
     // chapters: [{ start, end, title }] sorted by start; a missing end runs to the next chapter.
     const CHAPTER_KIND = [
@@ -214,7 +208,7 @@
     // Files that count as videos: folder playlists, next episode, drag and drop (main process uses it too)
     const VIDEO_EXT = /\.(mp4|mkv|webm|m4v|mov|avi|ts|m2ts|flv)$/i;
 
-    const api = { parse, burnedInSubs, chapterSkips, pickTrack, aniSkip, VIDEO_EXT };
+    const api = { parse, chapterSkips, pickTrack, aniSkip, VIDEO_EXT };
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
     else root.MediaName = api;
 })(typeof window !== 'undefined' ? window : globalThis);

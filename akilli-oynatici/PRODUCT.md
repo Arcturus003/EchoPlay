@@ -14,11 +14,11 @@ The developer and the people around them. They watch anime and series, mostly Tu
 
 ## Product Purpose
 
-A personal video player that removes the chores around watching: it finds and syncs subtitles to the audio, remembers where each episode and each folder was left, skips openings and endings, and plays files Chromium can't (MKV with AC3/DTS, HEVC, AV1) through ffmpeg. Success: open a folder, keep watching, never fiddle.
+A personal video player that removes the chores around watching: it picks the file's own subtitles and syncs them to the audio, remembers where each episode and each folder was left, skips openings and endings, and plays files Chromium can't (MKV with AC3/DTS, HEVC, AV1) through ffmpeg. Success: open a folder, keep watching, never fiddle.
 
 ## Positioning
 
-Built around how one person actually watches series: folder-as-season resume that ignores episodes opened by mistake, subtitle search plus audio-based sync, OP/ED skip from chapters, AniSkip or audio fingerprints, and a mini player that keeps subtitles.
+Built around how one person actually watches series: folder-as-season resume that ignores episodes opened by mistake, embedded-subtitle pick plus audio-based sync, OP/ED skip from chapters, AniSkip or audio fingerprints, and a mini player that keeps subtitles.
 
 ## Operating Context
 

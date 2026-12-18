@@ -118,6 +118,14 @@ function createHandlers({ dataDir, picturesDir, fontDirs, mediaSource = localOnl
             }
             return true;
         },
+        // Start screen "reset everything" (the page clears its own storage): state files and caches.
+        // An empty file, not a missing one: the Store edition imports the GitHub edition's state when its own is missing.
+        'reset-all-data': () => {
+            try { mediaTools.saveState(stateFile, backupFile ? { backupMerged } : {}); } catch (e) { console.warn('[EchoPlay] reset failed:', e.message); }
+            if (backupMerged && backupFile) { try { mediaTools.saveState(backupFile, {}); } catch (e) { console.warn('[EchoPlay] backup reset failed:', e.message); } }
+            for (const n of ['thumbs', 'subtitle-cache']) fs.rmSync(path.join(dataDir, n), { recursive: true, force: true });
+            return true;
+        },
         'extract-embedded-subtitle': (filePath, subtitleIndex) => streamServer.extractSubtitle(filePath, subtitleIndex),
         // A subtitle file the user loaded for a video, read again when the video reopens. Subtitle files only.
         'read-subtitle-file': async (filePath) => {
