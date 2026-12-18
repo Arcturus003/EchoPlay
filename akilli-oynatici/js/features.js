@@ -732,7 +732,12 @@
     // Splash "reset everything": history, positions, subtitles, settings and caches. Reload starts clean.
     document.getElementById('resetAllBtn').addEventListener('click', async (e) => {
         e.stopPropagation();
-        if (!confirm('Geçmiş, kaldığın yerler, altyazılar ve tüm ayarlar silinecek. Bu geri alınamaz. Devam edilsin mi?')) return;
+        const yes = await askConfirm({
+            title: 'Tüm veriler silinsin mi?',
+            text: 'Geçmiş, kaldığın yerler, altyazılar ve tüm ayarlar silinir. Videolarına dokunulmaz. Bu geri alınamaz.',
+            ok: 'Hepsini sil'
+        });
+        if (!yes) return;
         stateLoaded = false;   // the save on unload must not write the old state back
         try { if (api && api.resetAll) await api.resetAll(); else if (desktop && api.saveState) api.saveState({}, true); } catch (err) {}
         try { localStorage.clear(); } catch (err) {}
