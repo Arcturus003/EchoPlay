@@ -16,7 +16,7 @@
         set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
     };
     const settings = Object.assign({
-        autoNext: true, autoSubs: true, subHidden: false, subPos: 'bottom', skipSecs: 10,
+        autoNext: true, subHidden: false, subPos: 'bottom', skipSecs: 10,
         speed: 1, volume: 1, muted: false, night: false, dialogSkip: false, autoSkip: false,
         zoom: 'fit', enhance: 'off', subSize: 100, subColor: '#ffffff',
         brightness: 100, contrast: 100, saturate: 100, rotate: 0, flipH: false,
@@ -140,7 +140,6 @@
             sec('tplay', 'Oynatma', [
                 // Next-episode and audio-delay need the desktop app (folder access, ffmpeg)
                 desktop || playlist.length ? row('Otomatik sonraki video', btn('autonext', settings.autoNext ? 'Açık' : 'Kapalı', settings.autoNext)) : '',
-                desktop ? row('Açılışta altyazı ara', btn('autosubs', settings.autoSubs ? 'Açık' : 'Kapalı', settings.autoSubs)) : '',
                 desktop ? row('Opening/ending otomatik atla', btn('autoskip', settings.autoSkip ? 'Açık' : 'Kapalı', settings.autoSkip)) : '',
                 row('Atlama süresi' + hint('← →'), SKIP_SECS.map(n => btn('skip' + n, n + ' sn', settings.skipSecs === n)).join('')),
                 chapters.length ? row(`Bölüm${hint('PgUp/PgDn')}`, btn('chap-', '<i class="ph-bold ph-skip-back"></i>') + btn('chap+', '<i class="ph-bold ph-skip-forward"></i>')) : '',
@@ -166,7 +165,6 @@
         else if (a === 'autonext') { settings.autoNext = !settings.autoNext; saveSettings(); }
         else if (a.startsWith('enh')) setEnhance(a.slice(3));
         else if (a.startsWith('zoom')) setZoom(a.slice(4));
-        else if (a === 'autosubs') { settings.autoSubs = !settings.autoSubs; saveSettings(); if (settings.autoSubs && !settings.subLang) { window.ensureSubLang(); return; } }
         else if (a === 'autoskip') { settings.autoSkip = !settings.autoSkip; saveSettings(); }
         else if (a === 'delay-') setAudioDelay(audioDelay - 0.1);
         else if (a === 'delay+') setAudioDelay(audioDelay + 0.1);
@@ -621,9 +619,9 @@
             `<div class="sub-stage" aria-hidden="true"><canvas></canvas><span class="sub-sample">${SAMPLE}</span></div>`,
             row('Altyazı' + hint('V'), btn('subshow', 'Görünür', !settings.subHidden) + btn('subhide', 'Gizli', settings.subHidden)),
             row('Konum' + hint('U'), btn('posbottom', 'Alt', settings.subPos !== 'top') + btn('postop', 'Üst', settings.subPos === 'top')),
-            sec('sublang', 'Arama dili', [
+            sec('sublang', 'Altyazı dili', [
                 `<div class="seg seg-wrap" id="subLangRow">${SubtitleEngine.SUB_LANGS.map(([c, n]) => btn('lang:' + c, n, settings.subLang === c)).join('')}</div>`,
-                '<p class="sub-note">Otomatik arama bu dili arar, bulamazsa İngilizceye döner.</p>'
+                '<p class="sub-note">Video açılınca bu dilde gömülü altyazı seçilir, yoksa İngilizce.</p>'
             ]),
             sec('subpre', 'Hazır stiller', `<div class="sub-presets">${SUB_PRESETS.map(([id, name, p]) => `<button class="sub-preset${preset(p) ? ' active' : ''}" data-act="preset:${id}" aria-pressed="${preset(p)}">`
                 + `<span class="sub-preset-pic"><span style="${subLook(15, { ...SUB_DEFAULTS, subSize: 100, subBgColor: '#000000', ...p }).replace(/"/g, '&quot;')}">Aa</span></span>${name}</button>`).join('')}</div>`, '<button class="av-reset" data-act="subReset">Sıfırla</button>'),
@@ -689,7 +687,7 @@
         else if (k === 'edge') settings.subEdge = v;
         else if (/^sub(Color|EdgeColor|BgColor)$/.test(k)) settings[k] = v;
         else if (k === 'ass') settings.subAss = v;
-        else if (k === 'lang') { settings.subLang = v; saveSettings(); while (subLangWaiters.length) subLangWaiters.shift()(v); }
+        else if (k === 'lang') { settings.subLang = v; saveSettings(); }
         else if (k === 'preset') Object.assign(settings, SUB_PRESETS.find(p => p[0] === v)[2]);
         applySubStyle();
         drawSub2();
@@ -731,6 +729,16 @@
         else { store.set('echoplay:positions', state.positions); store.set('echoplay:history', state.history); }
     }
 
+    // Splash "reset everything": history, positions, subtitles, settings and caches. Reload starts clean.
+    document.getElementById('resetAllBtn').addEventListener('click', async (e) => {
+        e.stopPropagation();
+        if (!confirm('Geçmiş, kaldığın yerler, altyazılar ve tüm ayarlar silinecek. Bu geri alınamaz. Devam edilsin mi?')) return;
+        stateLoaded = false;   // the save on unload must not write the old state back
+        try { if (api && api.resetAll) await api.resetAll(); else if (desktop && api.saveState) api.saveState({}, true); } catch (err) {}
+        try { localStorage.clear(); } catch (err) {}
+        location.reload();
+    });
+
     let resumedKey = null;
     // The file the video element holds now. Opening another file changes the path (and title) before the
     // old video stops playing; saving under those would give the old position to the new file.
@@ -752,14 +760,14 @@
         if (folder) folder.last = { key, done: finished, title: loaded.title, t: video.currentTime };
         state.history = state.history.filter(h => h.key !== key);
         state.history.unshift({ key, path: loaded.path, title: loaded.title, t: video.currentTime, dur: video.duration, done: finished, ts: Date.now() });
-        state.history = state.history.slice(0, 15);
+        state.history = state.history.slice(0, 100);   // the start screen shows the newest 5; deleting one pulls the next older in
         // The subtitle and its shift, so reopening the file doesn't undo the user's sync
         if (parsedDialogues.length || currentSubFile) {
             state.subs = state.subs || {};
             delete state.subs[key];   // re-insert: keys stay in last-saved order for the cap below
             // file: a subtitle loaded from disk, by its path (a browser upload has only a name: not kept)
             const file = /^([a-z]:)?[\\/]/i.test(currentSubFile) ? currentSubFile : undefined;
-            state.subs[key] = { sig: subSignature(), offset: subtitleSyncOffset, url: currentSubUrl, file };
+            state.subs[key] = { sig: subSignature(), offset: subtitleSyncOffset, file };
             const keys = Object.keys(state.subs);
             for (const k of keys.slice(0, Math.max(0, keys.length - 200))) delete state.subs[k];
         }
@@ -955,6 +963,19 @@
                 : `<button class="btn btn-go" data-a="go"><i class="ph-fill ph-play"></i> ${next ? 'Sıradakini oynat' : h.done ? 'Yeniden izle' : 'Devam et'}</button>`)
             + (!h.done ? '<button class="btn btn-secondary" data-a="restart">Baştan başlat</button>' : '') + '</div></div>'
             + (!h.done ? `<div class="resume-bar"><i style="width:${(100 * h.t / h.dur).toFixed(1)}%"></i></div>` : '');
+        // Cross, top right: forget this record; the deck then fills its 5 places with the next older ones
+        const rm = document.createElement('button');
+        rm.className = 'folder-remove resume-remove';
+        rm.title = rm.ariaLabel = 'Bu izleme kaydını sil';
+        rm.innerHTML = '<i class="ph-bold ph-x" aria-hidden="true"></i>';
+        rm.onclick = (e) => {
+            e.stopPropagation();
+            state.history = state.history.filter(x => x.key !== h.key);
+            delete state.positions[h.key];
+            persistState();
+            renderHistory();
+        };
+        card.appendChild(rm);
         // A folder's card is drawn again once its episode list is known: was that the season's last episode?
         if (h.done && folder && !items && !older) listOnce(folder).then(list => { if (list && list.length && card.isConnected) card.replaceWith(resumeCard(h, folder, list)); });
         card.onclick = (e) => {
@@ -1390,9 +1411,7 @@
             api.thumbnails(path).then(t => { if (path === currentLocalVideoPath) thumbs = t; }).catch(() => {});
         }, 5000);
         setLivePreview(path, startThumbs);
-        // A subtitle file the user loaded for this video comes back even with automatic subtitles off
-        const own = state.subs && state.subs[path] && state.subs[path].file;
-        if (own || (settings.autoSubs && !api.noAutoSubs)) setTimeout(() => autoSubtitle(path), 1500);
+        setTimeout(() => autoSubtitle(path), 1500);
     }
 
     // Embedded audio/subtitle tracks the user picks by hand are remembered by language and name
@@ -1402,44 +1421,24 @@
     };
     window.preferredAudioTrack = (tracks) => MediaName.pickTrack(tracks, settings.audioTrack);
 
-    // The online search language. Never chosen yet: open the Altyazı tab at the language row and wait for a pick
-    const subLangWaiters = [];
-    window.ensureSubLang = () => {
-        if (settings.subLang) return Promise.resolve(settings.subLang);
-        if (!document.getElementById('settingsMenu').classList.contains('show')) document.getElementById('settingsBtn').click();
-        setTab(tabSub); renderSubTab();
-        document.getElementById('subLangRow').scrollIntoView({ block: 'center' });
-        fb('<i class="ph-bold ph-translate"></i> Altyazı dilini seç');
-        return new Promise(r => subLangWaiters.push(r));
-    };
     // MKV files tag Brazilian tracks "por" too
     const subLangCodes = () => { const l = SubtitleEngine.SUB_LANGS.find(x => x[0] === (settings.subLang || 'tr')); return [l[0], ...l[3], ...(l[0] === 'pb' ? ['por'] : [])]; };
 
-    // On open: an embedded track in the search language if the file has one, else the online search. Nothing if the
+    // On open: an embedded track in the subtitle language if the file has one. Nothing if the
     // user already loaded a subtitle or opened another file meanwhile.
     // A file opened before gets back the subtitle picked for it and the shift set on it.
     async function autoSubtitle(path) {
         if (path !== currentLocalVideoPath || parsedDialogues.length) return;
         const saved = state.subs && state.subs[path];
-        // A fansub release with no subtitle stream has them burned into the picture: another one would cover them
-        if (!saved && MediaName.burnedInSubs(path, (currentMediaTracks.subtitleTracks || []).length)) {
-            fb('<i class="ph-bold ph-info"></i> Videoda yakılmış altyazı var gibi, otomatik arama yapılmadı');
-            return;
-        }
-        if (!(saved && saved.file && await window.loadSavedSubtitleFile(saved.file)) &&
-            settings.autoSubs && !api.noAutoSubs && !(saved && saved.url && await loadSavedCandidate(saved.url))) {
-            await window.ensureSubLang();
+        if (!(saved && saved.file && await window.loadSavedSubtitleFile(saved.file))) {
             if (path !== currentLocalVideoPath || parsedDialogues.length) return;
             const text = (currentMediaTracks.subtitleTracks || []).filter(t => !/pgs|dvd|dvb|xsub/i.test(t.codec || ''));
             // The embedded track picked in an earlier file of the series, else one in the search language
-            const tr = MediaName.pickTrack(text, settings.subtitleTrack) || text.find(t => subLangCodes().includes((t.language || '').toLowerCase()));
-            if (tr) await window.selectEmbeddedSubtitle(tr, null);
-            else if (!(await autoFetchSubtitles(null, { auto: true })) && path === currentLocalVideoPath && !parsedDialogues.length) {
-                // Nothing online (or it didn't fit the audio): the file's own English track, dialogue before signs/songs
-                const en = text.filter(t => /^(eng|en)$/i.test(t.language || ''))
+            const tr = MediaName.pickTrack(text, settings.subtitleTrack) || text.find(t => subLangCodes().includes((t.language || '').toLowerCase()))
+                // else the file's own English track, dialogue before signs/songs
+                || text.filter(t => /^(eng|en)$/i.test(t.language || ''))
                     .sort((a, b) => /sign|song|forced/i.test(a.title || '') - /sign|song|forced/i.test(b.title || ''))[0];
-                if (en) await window.selectEmbeddedSubtitle(en, null);
-            }
+            if (tr) await window.selectEmbeddedSubtitle(tr, null);
         }
         if (saved && path === currentLocalVideoPath) applySavedShift(saved);
     }

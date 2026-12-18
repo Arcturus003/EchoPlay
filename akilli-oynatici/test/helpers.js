@@ -87,7 +87,7 @@ async function moveToSecondScreen(inspectorUrl) {
 async function launch(args, profile) {
     const portFile = path.join(profile, 'DevToolsActivePort');
     fs.rmSync(portFile, { force: true });   // a reused profile still has the last run's port
-    const proc = spawn(require('electron'), ['--inspect=0', ...args.slice(0, 1), `--user-data-dir=${profile}`, '--remote-debugging-port=0', ...args.slice(1)], { stdio: ['ignore', 'ignore', 'pipe'], env: { ...process.env, ECHOPLAY_NO_AUTO_SUBS: process.env.ECHOPLAY_NO_AUTO_SUBS || '1' } });
+    const proc = spawn(require('electron'), ['--inspect=0', ...args.slice(0, 1), `--user-data-dir=${profile}`, '--remote-debugging-port=0', ...args.slice(1)], { stdio: ['ignore', 'ignore', 'pipe'] });
     let stderr = '', started = false;
     const moved = new Promise((resolve) => {
         proc.stderr.on('data', (c) => {
@@ -161,10 +161,8 @@ const PAGE = {
     waitFor: (cond, ms = 15000) => `{ const t0 = Date.now(); while (!(${cond}) && Date.now() - t0 < ${ms}) await new Promise(r => setTimeout(r, 200)); }`
 };
 
-// The first automatic subtitle search waits for the user to pick a search language: picks Turkish
-PAGE.pickSubLang = `${PAGE.waitFor(`JSON.parse(localStorage.getItem('echoplay:settings') || '{}').subLang || document.querySelector('[data-act="lang:tr"]')`, 8000)}
-    if (!JSON.parse(localStorage.getItem('echoplay:settings') || '{}').subLang) document.querySelector('[data-act="lang:tr"]').click();`;
-
+// The subtitle language no longer needs picking on open
+PAGE.pickSubLang = '';
 // Chromium writes localStorage to disk seconds after a change; tests kill the app, so a restart test
 // first waits until `needle` (part of the saved JSON) is in the profile's storage files
 async function storedOnDisk(profile, needle, ms = 20000) {

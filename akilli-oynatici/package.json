@@ -1,6 +1,6 @@
 {
   "name": "echoplay",
-  "version": "2.0.12",
+  "version": "2.0.13",
   "description": "",
   "main": "main.js",
   "scripts": {
@@ -15,7 +15,6 @@
     "pack:ext": "node scripts/pack-ext.js",
     "test-media": "node scripts/test-media.js",
     "test:fast": "node --test \"test/unit/*.test.js\"",
-    "test:net": "node --test \"test/net/*.test.js\"",
     "build:android": "node scripts/vendor.js --web --android && npx cap sync android && cd android && gradlew assembleDebug"
   },
   "keywords": [],
@@ -50,8 +49,10 @@
       "!scripts/**",
       "!build/**",
       "!dist/**",
+      "!docs/**",
       "!.impeccable/**",
       "!DESIGN.md",
+      "!subtitle-keys.json",
       "!PRODUCT.md"
     ],
     "publish": [
@@ -60,6 +61,9 @@
         "owner": "Arcturus003",
         "repo": "EchoPlay"
       }
+    ],
+    "extraFiles": [
+      "THIRD_PARTY_NOTICES.md"
     ],
     "extraResources": [
       {

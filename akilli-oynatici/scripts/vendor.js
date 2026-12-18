@@ -38,13 +38,10 @@ if (process.argv.includes('--web')) {
         const node = path.join(web, 'nodejs');
         fs.cpSync(path.join(root, 'android-node'), node, { recursive: true });
         // handlers.js and what it requires, in the same layout ('./js/metadata.js', 'models/sh.rnnn')
-        for (const item of ['handlers.js', 'stream-server.js', 'subtitle-sources.js', 'media-tools.js', 'run-pure.js',
+        for (const item of ['handlers.js', 'stream-server.js', 'sync-score.js', 'media-tools.js', 'run-pure.js',
             'js/metadata.js', 'js/subtitle-engine.js', 'models']) {
             fs.cpSync(path.join(root, item), path.join(node, item), { recursive: true });
         }
-        // API keys stay out of git; a build without them skips those subtitle sources
-        const keys = path.join(root, 'subtitle-keys.json');
-        if (fs.existsSync(keys)) fs.copyFileSync(keys, path.join(node, 'subtitle-keys.json'));
         console.log('web-build/nodejs/ updated');
     }
 }

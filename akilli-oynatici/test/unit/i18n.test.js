@@ -11,11 +11,8 @@ test('i18n: phrases, patterns, hints and fragments', () => {
     assert.strictEqual(t('%87', 'fr'), '87 %');
     assert.strictEqual(t('B05', 'en'), 'E05');
     assert.strictEqual(t('Bas', 'en'), 'Bass');   // a word, not the B05 episode pattern
-    assert.strictEqual(t('OpenSubtitles TR (120 diyalog) · Sese uyum %87 · +1.2s senkronlandı', 'en'),
-        'OpenSubtitles TR (120 lines) · audio match 87% · shifted +1.2s');
-    // A language name inside a sentence is translated (lower case in Portuguese); a file name is not
-    assert.strictEqual(t('Kaynaklarda bu bölüm için Almanca veya İngilizce altyazı yok', 'pb'),
-        'Nenhuma fonte tem legenda em alemão ou inglês para este episódio');
+    assert.strictEqual(t('OpenSubtitles TR (120 diyalog) · +1.2s senkronlandı', 'en'),
+        'OpenSubtitles TR (120 lines) · shifted +1.2s');
     assert.strictEqual(t('Yüklendi: Alt', 'en'), 'Loaded: Alt');
     assert.strictEqual(translate('Bilinmeyen bir cümle', 'en'), null);
 });

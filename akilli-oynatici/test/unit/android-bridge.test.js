@@ -71,7 +71,7 @@ test('a slow call is not sent twice while the same Node is alive', async () => {
     const ch = fakeChannel();
     const api = createAndroidApi(ch, { timeoutMs: 30, restartNode: () => ch.emit('event', { name: 'ready', data: { boot: 'A' } }) });
     ch.emit('event', { name: 'ready', data: { boot: 'A' } });
-    const p = api.findSubtitles('/a.mkv', {}, false);
+    const p = api.scoreSubtitle('/a.mkv', 'WEBVTT', 0);
     await new Promise(r => setTimeout(r, 100));
     assert.strictEqual(ch.sent.filter(s => s.name === 'rpc').length, 1);
     ch.emit('rpc', { id: 1, ok: true, value: [] });

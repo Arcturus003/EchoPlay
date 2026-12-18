@@ -25,8 +25,7 @@
         screenshot: 'screenshot', thumbnails: 'thumbnails', skipTimes: 'skip-times', extractAss: 'extract-ass',
         // No assetUrl: the page is http://localhost and loads vendor/ itself (Node's asset server has no CORS)
         systemFont: 'system-font', loadState: 'state-load',
-        extractEmbeddedSubtitle: 'extract-embedded-subtitle', findSubtitles: 'find-subtitles',
-        downloadSubtitleCandidate: 'download-subtitle-candidate', scoreSubtitle: 'score-subtitle',
+        extractEmbeddedSubtitle: 'extract-embedded-subtitle', scoreSubtitle: 'score-subtitle',
         readSubtitleFile: 'read-subtitle-file'
     };
 
@@ -79,7 +78,6 @@
         const api = {
             isElectron: true,
             platform: 'android',
-            noAutoSubs: false,
             // Set by the native file picker (Task 2.2); a plain <input type=file> file has no path
             getPathForFile: (file) => (file && file.__androidPath) || '',
             // The page is http://localhost: it can't load file://, so Node serves the file (with Range)

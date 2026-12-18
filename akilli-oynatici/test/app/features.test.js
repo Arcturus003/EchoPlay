@@ -51,7 +51,6 @@ test('on open, an embedded Turkish subtitle is turned on by itself', async () =>
     const f = path.join(dir, 'tr-embedded.mkv');
     ffmpeg('-t', '60', '-i', media('02_Sintel (2010) 720p.mkv'), '-i', media('02_Sintel (2010) 720p.tr.srt'), '-map', '0:v', '-map', '0:a', '-map', '1:s',
         '-c:v', 'copy', '-c:a', 'copy', '-c:s', 'srt', '-metadata:s:s:0', 'language=tur', f);
-    process.env.ECHOPLAY_NO_AUTO_SUBS = '0';   // this test is about the search on open
     try {
         const r = await withApp(f, `${PAGE.pickSubLang} ${PAGE.waitFor('parsedDialogues.length > 0', 15000)} return { lines: parsedDialogues.length, first: parsedDialogues[0] && parsedDialogues[0].text };`);
         assert.ok(r.lines > 5, JSON.stringify(r));
@@ -62,7 +61,6 @@ test('reopening a file keeps the subtitle shift the user set', async () => {
     const f = path.join(dir, 'tr-shift.mkv');
     ffmpeg('-t', '90', '-i', media('02_Sintel (2010) 720p.mkv'), '-i', media('02_Sintel (2010) 720p.tr.srt'), '-map', '0:v', '-map', '0:a', '-map', '1:s',
         '-c:v', 'copy', '-c:a', 'copy', '-c:s', 'srt', '-metadata:s:s:0', 'language=tur', f);
-    process.env.ECHOPLAY_NO_AUTO_SUBS = '0';   // the embedded Turkish track loads by itself on open
     try {
         const first = await withApp(f, `${PAGE.pickSubLang} ${PAGE.waitFor('parsedDialogues.length > 0', 15000)}
             const key = (code) => document.dispatchEvent(new KeyboardEvent('keydown', { code, bubbles: true }));
@@ -410,7 +408,6 @@ test('embedded audio and subtitle picked by hand are chosen again in the next fi
     // Two "episodes" with the same tracks: 07 (DTS eng + AAC tur), 03 (subtitles eng/ger/fre)
     const ep1 = path.join(dir, 'Seri - 01.mkv'), ep2 = path.join(dir, 'Seri - 02.mkv');
     for (const f of [ep1, ep2]) ffmpeg('-t', '40', '-i', media('07_ToS klip - iki ses DTS + AAC.mkv'), '-i', media(CLIP), '-map', '0:v', '-map', '0:a', '-map', '1:s', '-c', 'copy', f);
-    process.env.ECHOPLAY_NO_AUTO_SUBS = '0';   // the subtitle choice is applied with the subtitle check on open
     try {
         await withApp(ep1, `${PAGE.pickSubLang}
             document.querySelectorAll('#audioTracksList .menu-btn')[1].click(); await W(1500);

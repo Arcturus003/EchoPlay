@@ -8,7 +8,7 @@ const path = require('node:path');
 const http = require('node:http');
 const { media, tmp, ffmpeg } = require('../helpers');
 const ss = require('../../stream-server');
-const s = require('../../subtitle-sources');
+const s = require('../../sync-score');
 
 const BROKEN = '11_ToS klip - SES 2sn GEC (bozuk).mkv';
 const GOOD = '03_ToS klip - H264 + AC3 5.1 + 3 gomulu altyazi.mkv';
