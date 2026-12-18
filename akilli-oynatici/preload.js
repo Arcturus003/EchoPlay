@@ -3,8 +3,6 @@ const { pathToFileURL } = require('url');
 
 contextBridge.exposeInMainWorld('electronAPI', {
   isElectron: true,
-  // Tests turn off the subtitle search on open: it goes online and would race their own subtitles
-  noAutoSubs: process.env.ECHOPLAY_NO_AUTO_SUBS === '1',
   getPathForFile: (file) => {
     try {
       if (webUtils && typeof webUtils.getPathForFile === 'function') {
@@ -44,12 +42,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
   openPath: (filePath) => ipcRenderer.send('open-path', filePath),
   assetUrl: (name) => ipcRenderer.invoke('asset-url', name),
   systemFont: (id) => ipcRenderer.invoke('system-font', id),
+  resetAll: () => ipcRenderer.invoke('reset-all'),
   loadState: () => ipcRenderer.invoke('state-load'),
   // sync: the last save before the window closes must be on disk; the periodic ones don't block the page
   saveState: (state, sync) => sync ? ipcRenderer.sendSync('state-save', state) : ipcRenderer.send('state-save', state),
   extractEmbeddedSubtitle: (filePath, subtitleIndex) => ipcRenderer.invoke('extract-embedded-subtitle', filePath, subtitleIndex),
-  findSubtitles: (filePath, meta, force, quick) => ipcRenderer.invoke('find-subtitles', filePath, meta, force, quick),
-  downloadSubtitleCandidate: (url, filePath, audio) => ipcRenderer.invoke('download-subtitle-candidate', url, filePath, audio),
   scoreSubtitle: (filePath, vtt, audio) => ipcRenderer.invoke('score-subtitle', filePath, vtt, audio),
   readSubtitleFile: (filePath) => ipcRenderer.invoke('read-subtitle-file', filePath)
 });

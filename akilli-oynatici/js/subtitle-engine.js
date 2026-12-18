@@ -103,7 +103,7 @@
         return cues;
     }
 
-    // SRT (or VTT, returned as it is) to WebVTT; the main process uses it too (subtitle-sources.js)
+    // SRT (or VTT, returned as it is) to WebVTT; the main process uses it too (sync-score.js)
     function srtToVtt(srtText) {
         const body = srtText.replace(/^﻿/, '').replace(/\r/g, '');
         if (body.startsWith('WEBVTT')) return body;

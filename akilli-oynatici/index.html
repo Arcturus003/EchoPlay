@@ -232,8 +232,7 @@
         .panel-col { background: rgba(0,0,0,0.28); border: 1px solid var(--line); border-radius: 10px; padding: 8px; min-width: 0; }
         .panel-label { font-size: 12px; color: var(--text-3); margin: 2px 4px 6px; font-weight: 600; display: flex; align-items: center; gap: 5px; }
         .track-list { display: flex; flex-direction: column; gap: 2px; max-height: 150px; overflow-y: auto; }
-        .track-list .menu-btn, #subtitleCandidatesList .menu-btn { font-size: 12.5px; padding: 7px 8px; }
-        #subtitleCandidatesList:not(:empty) { margin-top: 6px; }
+        .track-list .menu-btn { font-size: 12.5px; padding: 7px 8px; }
         .panel-foot { border-top: 1px solid var(--line); padding-top: 10px; display: flex; flex-direction: column; gap: 8px; }
         .sync-btn { justify-content: center; background: var(--accent-soft); color: var(--accent-text); font-weight: 600; font-size: 12.5px; }
         .sync-btn:hover { background: var(--accent-fill-hover); color: #fff; }
@@ -446,7 +445,7 @@
         #splashScreen.has-history > #historyList { order: 2; }
         /* Interface language: a house setting, not part of the show. It sits on the stage floor, bottom centre, as
            plain text like the language line of a printed programme; the list opens upward. With history it ends the column. */
-        .lang-pick { position: absolute; left: 50%; bottom: calc(18px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); z-index: 2; text-align: left; }
+        .lang-pick { display: flex; align-items: center; position: absolute; left: 50%; bottom: calc(18px + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); z-index: 2; text-align: left; }
         #splashScreen.has-history .lang-pick { position: relative; left: auto; bottom: auto; transform: none; order: 4; align-self: center; margin-top: 22px; }
         .lang-btn {
             display: flex; align-items: center; gap: 7px; height: 36px; padding: 0 12px;
@@ -527,7 +526,8 @@
             border: 0; border-radius: 6px; background: none; color: var(--text-3); font-size: 13px;
             opacity: 0; transition: opacity 0.15s, color 0.15s, background 0.15s;
         }
-        .folder-slot:hover .folder-remove, .folder-remove:focus-visible { opacity: 1; }
+        .folder-slot:hover .folder-remove, .resume-card:hover .resume-remove, .folder-remove:focus-visible { opacity: 1; }
+        .resume-remove { z-index: 2; }
         .folder-remove:hover { color: var(--text); background: rgba(244, 239, 230, 0.08); }
         .folder-remove:focus-visible { outline: 2px solid var(--go); outline-offset: 1px; }
         /* The app's own confirm (features.js askConfirm): the system dialog is out of place in the theatre */
@@ -902,6 +902,7 @@
                 <i class="ph-bold ph-globe-simple" aria-hidden="true"></i><span id="langName" data-no-i18n></span><i class="ph-bold ph-caret-up" aria-hidden="true"></i>
             </button>
             <div id="langList" class="lang-list" role="listbox" aria-label="Arayüz dili" hidden></div>
+            <button type="button" id="resetAllBtn" class="lang-btn"><i class="ph-bold ph-trash" aria-hidden="true"></i>Tüm verileri sıfırla</button>
         </div>
         <!-- Whole sentences: word order differs between languages -->
         <h2><span class="drop-word">Bir video ya da klasör bırak, başlayalım</span><span class="tap-word" style="display:none">Bir video ya da klasör seç, başlayalım</span></h2>
@@ -970,11 +971,7 @@
                             <button class="menu-btn active" id="subOffBtn" data-sub-mode="off">
                                 <i class="ph-bold ph-eye-slash"></i> Kapalı
                             </button>
-                            <button class="menu-btn" id="subAutoBtn" data-sub-mode="auto">
-                                <i class="ph-bold ph-magnifying-glass"></i> Otomatik ara
-                            </button>
                         </div>
-                        <div id="subtitleCandidatesList" class="track-list"></div>
                     </div>
                 </div>
 
@@ -984,8 +981,6 @@
                         <i class="ph-bold ph-waveform"></i> Altyazıyı bu sese göre eşitle
                     </button>
                     <div class="search-row">
-                        <input type="text" id="manualSubSearchInput" class="text-input" placeholder="Anime/Dizi adı..." aria-label="Altyazı ara">
-                        <button id="manualSubSearchBtn" class="icon-btn" title="Altyazı ara" aria-label="Altyazı ara"><i class="ph-bold ph-magnifying-glass"></i></button>
                         <button class="menu-btn ghost-btn" id="uploadSubBtn" title="Altyazı dosyası yükle" aria-label="Altyazı dosyası yükle">
                             <i class="ph-bold ph-upload-simple"></i> Yükle
                         </button>

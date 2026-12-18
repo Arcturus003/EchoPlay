@@ -8,7 +8,11 @@ const crypto = require('node:crypto');
 const { spawn } = require('node:child_process');
 const { getBinaryPath } = require('./stream-server');
 const { runPure } = require('./run-pure');
-const { getJson } = require('./subtitle-sources');
+async function getJson(url, opts = {}) {
+    const res = await fetch(url, { signal: AbortSignal.timeout(8000), ...opts, headers: { 'User-Agent': 'EchoPlay', ...(opts.headers || {}) } });
+    if (!res.ok) throw new Error(`${res.status} ${url}`);
+    return res.json();
+}
 
 const MediaName = require('./js/metadata.js');
 const { VIDEO_EXT } = MediaName;

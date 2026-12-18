@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const streamServer = require('./stream-server');
-const subtitleSources = require('./subtitle-sources');
+const syncScore = require('./sync-score');
 const mediaTools = require('./media-tools');
 
 // The subtitle font picked in the Altyazı tab, for ASS (libass can't see installed fonts). Only these files.
@@ -119,8 +119,6 @@ function createHandlers({ dataDir, picturesDir, fontDirs, mediaSource = localOnl
             return true;
         },
         'extract-embedded-subtitle': (filePath, subtitleIndex) => streamServer.extractSubtitle(filePath, subtitleIndex),
-        'find-subtitles': (filePath, meta, force, quick) => subtitleSources.findSubtitles({ filePath, meta, force, quick: !!quick, userDataDir: dataDir }),
-        'download-subtitle-candidate': (url, filePath, audio) => subtitleSources.downloadCandidate(url, mediaSource(filePath), audioArg(audio)),
         // A subtitle file the user loaded for a video, read again when the video reopens. Subtitle files only.
         'read-subtitle-file': async (filePath) => {
             if (typeof filePath !== 'string' || !/\.(srt|vtt|ass|ssa)$/i.test(filePath)) return null;
@@ -130,7 +128,7 @@ function createHandlers({ dataDir, picturesDir, fontDirs, mediaSource = localOnl
                 return await fs.promises.readFile(filePath);
             } catch { return null; }
         },
-        'score-subtitle': (filePath, vtt, audio) => subtitleSources.scoreSubtitle(mediaSource(filePath), vtt, audioArg(audio))
+        'score-subtitle': (filePath, vtt, audio) => syncScore.scoreSubtitle(mediaSource(filePath), vtt, audioArg(audio))
     };
 }
 

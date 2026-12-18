@@ -105,9 +105,12 @@ if (!gotTheLock) {
     else pendingArgs.push(commandLine);
   });
 
+  // Smallest normal window; the mini player lowers it and puts it back
+  const MIN_W = 605, MIN_H = 475;
   function createWindow () {
     mainWindow = new BrowserWindow({
       width: 1280, height: 720,
+      minWidth: MIN_W, minHeight: MIN_H,
       title: 'EchoPlay',
       icon: path.join(__dirname, 'icon.png'),
       backgroundColor: '#0e0b0a',
@@ -199,7 +202,7 @@ if (!gotTheLock) {
       mainWindow.setAlwaysOnTop(false);
       mainWindow.setTitleBarOverlay(TITLE_BAR);
       mainWindow.setMaximizable(true);
-      mainWindow.setMinimumSize(0, 0);
+      mainWindow.setMinimumSize(MIN_W, MIN_H);
       mainWindow.setBounds(pip.bounds);
       if (pip.maximized) mainWindow.maximize();
       pip = null;
@@ -207,6 +210,13 @@ if (!gotTheLock) {
     mainWindow.webContents.send('pip-changed', !!pip);
     return !!pip;
   }
+  // Start-screen "reset everything": watch state, caches and the page's own storage
+  ipcMain.handle('reset-all', async () => {
+    const dir = app.getPath('userData');
+    for (const n of ['watch-state.json', 'subtitle-cache', 'thumbs']) fs.rmSync(path.join(dir, n), { recursive: true, force: true });
+    await session.defaultSession.clearStorageData();
+    return true;
+  });
   ipcMain.handle('set-pip', (_event, on, aspect) => setPip(!!on, Number(aspect)));
 
   app.whenReady().then(async () => {

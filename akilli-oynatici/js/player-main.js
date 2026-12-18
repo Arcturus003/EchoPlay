@@ -31,16 +31,10 @@
     // One_Punch_Man_2.Sezon_12.Bölüm_720p.mp4      -> One Punch Man S02B12
     // bleach_366.mp4                                -> bleach S01B366
     // Parsing lives in js/metadata.js (tested in test/metadata.test.js)
-    // Names the user corrected with the manual search ("Doktor Taş" -> "Dr Stone"), keyed by the
-    // name guessed from the file, so subtitles and skip times find the right show next time too
+    // Names corrected earlier (kept from before the search was removed), keyed by the name guessed from the file
     const titleAliases = {
         key: (t) => String(t || '').toLocaleLowerCase('tr').replace(/\s+/g, ' ').trim(),
         all() { try { return JSON.parse(localStorage.getItem('echoplay:titleAliases')) || {}; } catch (e) { return {}; } },
-        set(from, to) {
-            const a = this.all();
-            if (this.key(from) === this.key(to)) delete a[this.key(from)]; else a[this.key(from)] = to;
-            try { localStorage.setItem('echoplay:titleAliases', JSON.stringify(a)); } catch (e) {}
-        }
     };
     function detectVideoMetadata(src) {
         const m = MediaName.parse(src, Object.fromEntries(new URLSearchParams(window.location.search)), window.location.href);
@@ -129,24 +123,13 @@
     // 3. Subtitles: search, download and parsing
     // =========================================================================
     let parsedDialogues = [];
-    let currentSubUrl = '';   // the search candidate the user picked, '' for any other subtitle
     let currentSubFile = '';  // a subtitle file the user loaded from disk (its path on desktop), '' for any other
     const syncRemoveBtn = () => { document.getElementById('removeSubBtn').hidden = !currentSubFile; };
 
     // Which subtitle is loaded, independent of its shift: to tell whether a saved shift applies to it
     function subSignature() { return parsedDialogues.length ? parsedDialogues.length + '|' + parsedDialogues[0].text : ''; }
 
-    // Reopening a file: the search candidate picked for it last time (true if it loaded)...
-    async function loadSavedCandidate(url) {
-        const src = videoSrc;
-        const r = await window.electronAPI.downloadSubtitleCandidate(url, currentLocalVideoPath, syncAudio()).catch(() => null);
-        if (!r || src !== videoSrc) return false;
-        applySubtitle(r.vtt, 'Kayıtlı altyazı');
-        currentSubtitleMode = 'auto';
-        currentSubUrl = url;
-        return true;
-    }
-    // ...and the shift set on it (G/H, smart sync), if the same subtitle is loaded again
+    // The shift set on the subtitle (G/H, smart sync), if the same subtitle is loaded again
     function applySavedShift(saved) {
         if (subSignature() !== saved.sig) return;
         const d = saved.offset - subtitleSyncOffset;
@@ -173,14 +156,12 @@
         window.echoHooks.onResetSubtitles && window.echoHooks.onResetSubtitles();
         parsedDialogues = [];
         subtitleSyncOffset = 0;
-        currentSubUrl = '';
         currentSubFile = '';
         syncRemoveBtn();
         for (const t of video.textTracks) t.mode = 'disabled';
         // Remove, not just hide: a <track default> is switched back on when the next video loads
         const track = document.getElementById('subtitleTrack');
         if (track) track.remove();
-        renderSubtitleCandidates([]);
     }
 
     function applySubtitle(vttText, label = "Türkçe", isSyncAdjustment = false) {
@@ -188,192 +169,33 @@
         if (!isSyncAdjustment) {
             parsedDialogues = SubtitleEngine.parseVttCues(vttText);
             subtitleSyncOffset = 0;
-            currentSubUrl = '';
-            currentSubFile = '';
+                currentSubFile = '';
             syncRemoveBtn();
         }
         // A shift (G/H, smart sync) re-applies the cues: a subtitle turned off ("Kapalı") stays off
         SubtitleEngine.applyToVideo(parsedDialogues, video, label, !(isSyncAdjustment && currentSubtitleMode === 'off'));
     }
 
-    // Oynatıcı Başladığında Otomatik Altyazı Sorgula (Arka Planda Otonom Çeker)
-    // A manual search that found a fitting subtitle names the show right: use that name for this file's series from now on
-    function rememberTitle(customMeta) {
-        if (!customMeta || !currentMeta.fileTitle) return;
-        titleAliases.set(currentMeta.fileTitle, customMeta.title);
-        currentMeta.title = customMeta.title;
-    }
-
-    // opts.auto: started on open, not by the user; then a subtitle the user loaded meanwhile wins
-    async function autoFetchSubtitles(customMeta = null, opts = {}) {
+    // YouTube (extension): the video's own captions are known to fit, so they load on open
+    async function loadYoutubeSubtitles(ytSub) {
         try {
-            // customMeta varsa (manuel aramadan geliyorsa) onu kullan, yoksa otomatik çıkarılanı (currentMeta) kullan.
-            const meta = customMeta || currentMeta;
             const src = videoSrc;
-            const lang = window.ensureSubLang ? await window.ensureSubLang() : 'tr';
-            if (src !== videoSrc) return;
-
-            showFeedback(`<i class="ph-bold ph-spinner-gap"></i> Altyazı aranıyor...`, window.innerWidth / 2);
-            
-            // Desktop: multi-source search in the main process (OpenSubtitles V3 + TürkçeAltyazı + Addic7ed, plus Wyzie/SubSource/SubDL when their key ships; ranked by hash/release/audio)
-            if (window.electronAPI && typeof window.electronAPI.findSubtitles === 'function') {
-                const plainMeta = { title: meta.title, season: meta.season, episode: meta.episode, imdb: meta.imdb, lang };
-                const args = [currentLocalVideoPath || '', plainMeta, !!customMeta];
-                const label = (b) => `${b.source} (${b.lang.toUpperCase()})`;
-                // The speech analysis takes a while (a phone: half a minute): the top-ranked subtitle shows at
-                // once, unshifted; when the audio check is done it is shifted, swapped for a better fit or taken off
-                let result = null, quick = null;
-                if (args[0]) {
-                    const q = await window.electronAPI.findSubtitles(...args, true);
-                    if (src !== videoSrc) return;   // another video was opened meanwhile
-                    if (opts.auto && parsedDialogues.length) return;
-                    if (q.best && !q.cached) {
-                        applySubtitle(q.best.vtt, label(q.best));
-                        quick = { cues: parsedDialogues, url: q.best.url };
-                        renderSubtitleCandidates(q.candidates || []);
-                        showFeedback(`<i class="ph-bold ph-subtitles"></i> ${escapeHtml(q.best.source)} ${q.best.lang.toUpperCase()} (${parsedDialogues.length} diyalog) · sese göre senkronlanıyor…`, window.innerWidth / 2);
-                    } else result = q;   // from the cache (already checked) or nothing found
-                }
-                if (!result) result = await window.electronAPI.findSubtitles(...args);
-                if (src !== videoSrc) return;
-                // A subtitle loaded meanwhile (by hand, or the shown one replaced) stays
-                if (quick ? parsedDialogues !== quick.cues : (opts.auto && parsedDialogues.length)) return;
-                const takeOff = () => { if (quick) applySubtitle('WEBVTT\n\n', ''); };
-                renderSubtitleCandidates(result.candidates || []);
-                if (!result.best) {
-                    takeOff();
-                    showFeedback(`<div style="font-size:16px; line-height:1.4;"><i class="ph-bold ph-warning" style="color:#c9bcab;"></i><br>${escapeHtml(result.reason || 'Altyazı bulunamadı')}<br><span style="font-size:12px; opacity:0.8;">(Menüden orijinal adıyla aramayı deneyin)</span></div>`, window.innerWidth / 2);
-                    if (result.errors && result.errors.length) console.warn('[AutoSub]', result.errors);
-                    return;
-                }
-                // A title can resolve to another show ("Doktor Taş" -> Doctor Who). A subtitle of another
-                // video fits no shift of the audio (margin < 0.02; right ones measured >= 0.04): don't apply it.
-                const a = result.best.audio;
-                if (a && a.margin < 0.02 && !result.best.hashMatch) {
-                    takeOff();
-                    showFeedback(`<div style="font-size:16px; line-height:1.4;"><i class="ph-bold ph-warning" style="color:#c9bcab;"></i><br>Bulunan altyazı bu videonun sesine uymuyor<br><span style="font-size:12px; opacity:0.8;">${escapeHtml(result.best.release || '')}<br>(Menüden orijinal adıyla aramayı deneyin)</span></div>`, window.innerWidth / 2);
-                    return;
-                }
-                if (!quick || quick.url !== result.best.url) applySubtitle(result.best.vtt, label(result.best));   // the shown one stays: no flicker
-                rememberTitle(customMeta);
-                const shift = applyMeasuredShift(a);
-                const fit = a ? ` · Sese uyum %${Math.round((shift ? a.score : a.atZero) * 100)}` : '';
-                showFeedback(`<i class="ph-bold ph-subtitles"></i> ${escapeHtml(result.best.source)} ${result.best.lang.toUpperCase()} (${parsedDialogues.length} diyalog)${fit}${shift ? ` · ${shift > 0 ? '+' : ''}${shift.toFixed(1)}s senkronlandı` : ''}${result.cached ? ' · önbellek' : ''}`, window.innerWidth / 2);
-                return true;   // applied: the caller's fallback (an embedded English track) is not needed
-            }
-
-            // YouTube (extension): the video's own captions. A search by the page title finds some film instead.
-            const ytSub = urlParams.get('ytSub');
-            if (ytSub && !customMeta) {
-                const json = await (await fetch(ytSub)).json();
-                if (src !== videoSrc) return;
-                if (opts.auto && parsedDialogues.length) return;
-                applySubtitle(SubtitleEngine.youtubeJson3ToVtt(json), urlParams.get('ytSubLabel') || 'YouTube');
-                showFeedback(`<i class="ph-bold ph-subtitles"></i> YouTube altyazısı: ${escapeHtml(urlParams.get('ytSubLabel') || '')} (${parsedDialogues.length} diyalog)`, window.innerWidth / 2);
-                return;
-            }
-
-            // Web: browser-side search. Cinemeta and OpenSubtitles V3 both allow CORS.
-            // shortcut: single source, no hash/audio ranking; desktop path above does the full job.
-            const isEpisode = meta.episode > 0;
-            let imdb = meta.imdb;
-            let type = isEpisode ? 'series' : 'movie';
-            if (!imdb) {
-                for (const t of (isEpisode ? ['series', 'movie'] : ['movie', 'series'])) {
-                    const res = await fetch(`https://v3-cinemeta.strem.io/catalog/${t}/top/search=${encodeURIComponent(meta.title)}.json`);
-                    const hit = res.ok ? ((await res.json()).metas || [])[0] : null;
-                    if (hit) { imdb = hit.imdb_id || hit.id; type = t; break; }
-                }
-            }
-            const subs = imdb ? await fetch(`https://opensubtitles-v3.strem.io/subtitles/${type}/${type === 'series' ? `${imdb}:${meta.season || 1}:${meta.episode || 1}` : imdb}.json`)
-                .then(r => r.ok ? r.json() : { subtitles: [] }).then(d => d.subtitles || []) : [];
-            const want = SubtitleEngine.SUB_LANGS.find(l => l[0] === lang) || SubtitleEngine.SUB_LANGS[0];
-            const pick = subs.find(s => want[3].includes(s.lang)) || subs.find(s => s.lang === 'eng');
-            if (!pick) {
-                const reason = imdb ? 'Bu bölüm için altyazı yok' : `"${meta.title}" bulunamadı`;
-                showFeedback(`<div style="font-size:16px; line-height:1.4;"><i class="ph-bold ph-warning" style="color:#c9bcab;"></i><br>${escapeHtml(reason)}<br><span style="font-size:12px; opacity:0.8;">(Menüden orijinal adıyla aramayı deneyin)</span></div>`, window.innerWidth / 2);
-                return;
-            }
-            const text = await (await fetch(pick.url)).text();
-            if (src !== videoSrc) return;
-            applySubtitle(text.startsWith('WEBVTT') ? text : SubtitleEngine.srtToVtt(text), pick.lang === 'eng' ? 'İngilizce' : want[1]);
-            rememberTitle(customMeta);
-            showFeedback(`<i class="ph-bold ph-subtitles"></i> Altyazı İndirildi (${parsedDialogues.length} diyalog)`, window.innerWidth / 2);
-        } catch (e) {
-            console.log("Otonom altyazı çekme bilgisi:", e);
-            showFeedback(`<i class="ph-bold ph-warning"></i> Altyazı indirilemedi. İnternet bağlantını kontrol edip menüden yeniden ara.`, window.innerWidth / 2);
-        }
+            const json = await (await fetch(ytSub)).json();
+            if (src !== videoSrc || parsedDialogues.length) return;
+            applySubtitle(SubtitleEngine.youtubeJson3ToVtt(json), urlParams.get('ytSubLabel') || 'YouTube');
+            showFeedback(`<i class="ph-bold ph-subtitles"></i> YouTube altyazısı: ${escapeHtml(urlParams.get('ytSubLabel') || '')} (${parsedDialogues.length} diyalog)`, window.innerWidth / 2);
+        } catch (e) { console.warn('YouTube altyazısı alınamadı:', e); }
     }
-    // autoFetchSubtitles() artık sayfa yüklendiğinde değil, menüden seçilince tetiklenecek.
-    // Except a YouTube video's own captions: they are known to fit, so load them on open
-    if (urlParams.get('ytSub')) autoFetchSubtitles(null, { auto: true });
+    if (urlParams.get('ytSub')) loadYoutubeSubtitles(urlParams.get('ytSub'));
 
     function escapeHtml(s) {
         return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-    }
-
-    // How a downloaded subtitle fits the audio (measured by the search): sure, unsure, or not this video
-    const sureFit = (a) => !!a && (a.margin >= 0.05 || a.agree === true);
-    const noFit = (a) => !!a && a.margin < 0.02;
-
-    // The search already measured the shift against the audio: apply it when it is certain
-    function applyMeasuredShift(a) {
-        const shift = sureFit(a) && Math.abs(a.offset) >= 0.5 && a.scale === 1 ? a.offset + (window.echoAudioDelay || 0) : 0;
-        if (shift) {
-            SubtitleEngine.adjustSync(parsedDialogues, shift);
-            subtitleSyncOffset = shift;
-            applySubtitle(null, 'Senkronlu Altyazı', true);
-        }
-        return shift;
-    }
-
-    function renderSubtitleCandidates(cands) {
-        const list = document.getElementById('subtitleCandidatesList');
-        if (!list) return;
-        list.innerHTML = '';
-        // Ones that don't fit this video's audio (another season or episode, mislabelled) go last
-        [...cands].sort((x, y) => noFit(x.audio) - noFit(y.audio)).forEach((c) => {
-            const btn = document.createElement('button');
-            btn.className = 'menu-btn';
-            btn.title = c.release + (noFit(c.audio) ? ': bu bölümün sesine uymuyor' : sureFit(c.audio) ? ': sese uyuyor' : '');
-            const tag = (c.hashMatch ? ' ✓dosya' : '') + (sureFit(c.audio) ? ' ✓ses' : noFit(c.audio) ? ' ✗ses' : '');
-            btn.innerHTML = `<i class="ph-bold ph-download-simple"></i> ${escapeHtml(c.source)} ${c.lang.toUpperCase()}${tag} · ${escapeHtml((c.release || '').slice(0, 28))}`;
-            btn.onclick = async (e) => {
-                e.stopPropagation();
-                // The one on screen: clicking it again turns it off
-                if (btn.classList.contains('active')) { setSubtitleMode('off', document.getElementById('subOffBtn')); return; }
-                showFeedback('<i class="ph-bold ph-spinner-gap"></i> Altyazı indiriliyor...', window.innerWidth / 2);
-                try {
-                    const src = videoSrc;
-                    const r = await window.electronAPI.downloadSubtitleCandidate(c.url, syncSource(), syncAudio());
-                    if (src !== videoSrc) return;
-                    applySubtitle(r.vtt, `${c.source} (${c.lang.toUpperCase()})`);
-                    currentSubUrl = c.url;
-                    currentSubtitleMode = 'auto';
-                    list.querySelectorAll('.menu-btn').forEach(b => b.classList.remove('active'));
-                    // "Kapalı" and the file's own tracks are not what is on screen any more
-                    document.querySelectorAll('#subtitleTracksList .menu-btn').forEach(b => b.classList.remove('active'));
-                    btn.classList.add('active');
-                    if (noFit(r.audio)) {
-                        showFeedback('<i class="ph-bold ph-warning"></i> Bu altyazı bu bölümün sesine uymuyor (başka sezon ya da bölüm olabilir)', window.innerWidth / 2);
-                        return;
-                    }
-                    const shift = applyMeasuredShift(r.audio);
-                    const fit = r.audio ? ` · Sese uyum %${Math.round((shift ? r.audio.score : r.audio.atZero) * 100)}` : '';
-                    showFeedback(`<i class="ph-bold ph-subtitles"></i> ${escapeHtml(c.source)} (${parsedDialogues.length} diyalog)${fit}${shift ? ` · ${shift > 0 ? '+' : ''}${shift.toFixed(1)}s senkronlandı` : ''}`, window.innerWidth / 2);
-                } catch (err) {
-                    showFeedback(`<i class="ph-bold ph-warning"></i> Altyazı indirilemedi. Bağlantını kontrol edip yeniden dene.`, window.innerWidth / 2);
-                }
-            };
-            list.appendChild(btn);
-        });
     }
 
     function setSubtitleMode(mode, btnElement) {
         window.echoHooks.onSubtitleMode && window.echoHooks.onSubtitleMode(mode);
         currentSubtitleMode = mode;
         document.getElementById('subtitleTracksList').querySelectorAll('.menu-btn').forEach(b => b.classList.remove('active'));
-        if (mode === 'off') document.querySelectorAll('#subtitleCandidatesList .menu-btn').forEach(b => b.classList.remove('active'));
         if (btnElement) btnElement.classList.add('active');
         closeAllMenus();
 
@@ -392,36 +214,8 @@
                 const customTrack = document.getElementById('subtitleTrack');
                 if (customTrack && customTrack.track) customTrack.track.mode = 'showing';
             }
-            // Always search: a loaded embedded track (e.g. a foreign-language one) must not stop it.
-            // Repeats are cheap: desktop results are cached per file.
-            autoFetchSubtitles();
         }
     }
-
-    // Manuel Orijinal İsimle Arama
-    const manualSubSearchBtn = document.getElementById('manualSubSearchBtn');
-    const manualSubSearchInput = document.getElementById('manualSubSearchInput');
-    
-    manualSubSearchInput.addEventListener('keypress', (e) => {
-        if (e.key === 'Enter') {
-            e.preventDefault();
-            manualSubSearchBtn.click();
-        }
-    });
-
-    manualSubSearchBtn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        const query = manualSubSearchInput.value.trim();
-        if (!query) {
-            showFeedback('<i class="ph-bold ph-warning"></i> Lütfen anime adını yazın', window.innerWidth / 2);
-            return;
-        }
-        
-        // Mevcut meta üzerinden sadece başlığı eziyoruz, böylece sezon ve bölüm numaraları korunur.
-        const customMeta = {...currentMeta, title: query};
-        autoFetchSubtitles(customMeta);
-        closeAllMenus();
-    });
 
     // Kullanıcının Kendi Dosyasını Yüklemesi
     const uploadSubBtn = document.getElementById('uploadSubBtn');
@@ -546,9 +340,6 @@
             <button class="menu-btn ${currentSubtitleMode === 'off' ? 'active' : ''}" id="subOffBtn" data-sub-mode="off">
                 <i class="ph-bold ph-eye-slash"></i> Kapalı
             </button>
-            <button class="menu-btn ${currentSubtitleMode === 'auto' ? 'active' : ''}" id="subAutoBtn" data-sub-mode="auto">
-                <i class="ph-bold ph-magnifying-glass"></i> Otomatik ara
-            </button>
         `;
 
         if (meta && meta.subtitleTracks && meta.subtitleTracks.length > 0) {
@@ -623,8 +414,7 @@
             const vttText = await window.electronAPI.extractEmbeddedSubtitle(path, sub.subtitleIndex);
             if (path !== currentLocalVideoPath) return;   // another video was opened meanwhile
             if (vttText) {
-                currentSubUrl = '';
-                subtitleSyncOffset = 0;
+                        subtitleSyncOffset = 0;
                 // Still 'off' from startup otherwise: the video-filter overlay (enhance.js) would draw nothing
                 currentSubtitleMode = 'auto';
                 window.applySubtitle(vttText, sub.title, false);
@@ -1564,7 +1354,8 @@
     // Back to the speed before the hold (1x unless the user picked another)
     function endSpaceHold() {
         if (!isSpaceHolding) return;
-        video.playbackRate = originalPlaybackRate;
+        // defaultPlaybackRate is the user's speed (features.js keeps it): a stale captured value must not stick
+        video.playbackRate = video.defaultPlaybackRate || originalPlaybackRate;
         isSpaceHolding = false;
         holdBadge.hidden = true;
         if (pausedBeforeHold) video.pause();
@@ -1679,6 +1470,7 @@
     });
 
     document.addEventListener('keyup', (e) => {
+        if (e.code === 'Space' && isSpaceHolding) { e.preventDefault(); clearTimeout(spaceHoldTimer); spaceHoldTimer = null; endSpaceHold(); return; }   // also when focus is in a field
         if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
         if (e.code === 'Space' && splashUp() && !spaceHoldTimer && !isSpaceHolding) return;   // the keydown above resumed instead
         if (e.code === 'Space') {
@@ -1947,14 +1739,18 @@
         // Codecs the probe calls playable can still fail in Chromium's own demuxer (e.g. AAC in some
         // MKVs: "Failed to send audio packet for decoding"). ffmpeg reads anything: fall back to its stream.
         if (meta && meta.duration > 0) {
-            video.addEventListener('error', () => {
-                if (currentLocalVideoPath !== filePath || activeTransmux || !video.error || video.error.code < 3) return;
+            // Not {once}: an earlier error that returns below would use the listener up before the real decode error
+            const onDirectFail = () => {
+                if (currentLocalVideoPath !== filePath || activeTransmux) return video.removeEventListener('error', onDirectFail);
+                if (!video.error || video.error.code < 3) return;
+                video.removeEventListener('error', onDirectFail);
                 console.warn('[EchoPlay] Doğrudan oynatılamadı, ffmpeg akışına geçiliyor:', video.error.message);
                 // Re-encode the picture too unless only the audio failed (ffmpeg always re-encodes audio)
                 meta.needsVideoTranscode = meta.needsVideoTranscode || !/audio/i.test(video.error.message || '');
                 startTransmux(filePath, meta, 0);
                 showFeedback('<i class="ph-bold ph-lightning"></i> Video canlı çözümleniyor...', window.innerWidth / 2);
-            }, { once: true });
+            };
+            video.addEventListener('error', onDirectFail);
         }
     }
 
