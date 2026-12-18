@@ -388,15 +388,15 @@ test('holding ArrowRight fills the skip ring and skips; Ctrl+Arrow jumps chapter
 test('speed and volume are kept for the next video and after a restart', async () => {
     const a = media(path.join(SERIES, 'EchoTest S01E01.mp4')), b = media(path.join(SERIES, 'EchoTest S01E02.mp4'));
     const first = await withApp(a, `
-        document.querySelector('#speedTabContent [data-speed="1.5"]').click();
+        { const s = document.getElementById('speedSlider'); s.value = 25; s.dispatchEvent(new Event('input')); }
         const s = document.getElementById('volumeSlider'); s.value = 0.4; s.dispatchEvent(new Event('input'));
         window.electronAPI.openPath(${JSON.stringify(b)});
         ${PAGE.waitFor("/S01E02/.test(currentLocalVideoPath) && v.currentTime > 1", 20000)}
         return { rate: v.playbackRate, vol: +v.volume.toFixed(2) };`, 'keep-settings', '"speed":1.5');
     const again = await withApp(a, `return { rate: v.playbackRate, vol: +v.volume.toFixed(2), slider: document.getElementById('volumeSlider').value,
-        active: document.querySelector('#speedTabContent .menu-btn.active').dataset.speed };`, 'keep-settings');
+        active: document.getElementById('speedValue').textContent };`, 'keep-settings');
     assert.deepStrictEqual(first, { rate: 1.5, vol: 0.4 });
-    assert.deepStrictEqual(again, { rate: 1.5, vol: 0.4, slider: '0.4', active: '1.5' });
+    assert.deepStrictEqual(again, { rate: 1.5, vol: 0.4, slider: '0.4', active: '1.5x' });
 });
 
 test('embedded audio and subtitle picked by hand are chosen again in the next file', async () => {

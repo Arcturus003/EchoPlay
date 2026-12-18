@@ -300,6 +300,13 @@
         .av-reset:hover { text-decoration: underline; }
         .av-slider-row { display: grid; grid-template-columns: 78px 1fr 44px; align-items: center; gap: 8px; padding: 4px 4px; font-size: 12.5px; color: var(--text-2); }
         .av-slider-row input[type="range"] { width: 100%; accent-color: var(--accent); cursor: pointer; height: 4px; }
+        .speed-big { display: block; text-align: center; font: 600 26px/1.2 var(--font); font-variant-numeric: tabular-nums; color: var(--text); padding: 8px 0 2px; }
+        .speed-ctl { display: flex; align-items: center; gap: 10px; padding: 6px 4px 10px; }
+        .speed-ctl input[type="range"] { flex: 1; min-width: 0; accent-color: var(--accent); cursor: pointer; height: 4px; }
+        .speed-step { flex: none; width: 28px; height: 28px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--text-2); font-size: 20px; line-height: 1; cursor: pointer; transition: background 0.15s, color 0.15s; }
+        .speed-step:hover { background: rgba(244, 239, 230, 0.08); color: var(--text); }
+        .speed-step:focus-visible { outline: 2px solid var(--go); outline-offset: 1px; }
+        .speed-presets { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
         .av-slider-row .av-val { text-align: right; font-variant-numeric: tabular-nums; color: var(--text-3); font-size: 12px; }
         /* Folding sections: the whole head is the switch, the caret turns sideways when folded */
         .set-sec + .set-sec { border-top: 1px solid var(--line); margin-top: 4px; }
@@ -1024,12 +1031,23 @@
                         <div id="qualityList"></div>
                     </div>
                     <div id="speedTabContent">
-                        <button class="menu-btn" data-speed="0.5">0.5x</button>
-                        <button class="menu-btn" data-speed="0.75">0.75x</button>
-                        <button class="menu-btn active" data-speed="1">1x (Normal)</button>
-                        <button class="menu-btn" data-speed="1.25">1.25x</button>
-                        <button class="menu-btn" data-speed="1.5">1.5x</button>
-                        <button class="menu-btn" data-speed="2">2x</button>
+                        <!-- Like YouTube's speed panel: big value, - / + around a slider (0.25x-2x in 0.05 steps), preset list -->
+                        <output class="speed-big" id="speedValue" for="speedSlider">1x</output>
+                        <div class="speed-ctl">
+                            <button type="button" class="speed-step" id="speedMinus" aria-label="Yavaşlat">&minus;</button>
+                            <input type="range" id="speedSlider" min="0" max="35" step="1" value="15" aria-label="Oynatma hızı">
+                            <button type="button" class="speed-step" id="speedPlus" aria-label="Hızlandır">+</button>
+                        </div>
+                        <div class="speed-presets">
+                            <button class="menu-btn" data-speed="0.25">0.25x</button>
+                            <button class="menu-btn" data-speed="0.5">0.5x</button>
+                            <button class="menu-btn" data-speed="0.75">0.75x</button>
+                            <button class="menu-btn active" data-speed="1">Normal</button>
+                            <button class="menu-btn" data-speed="1.25">1.25x</button>
+                            <button class="menu-btn" data-speed="1.5">1.5x</button>
+                            <button class="menu-btn" data-speed="1.75">1.75x</button>
+                            <button class="menu-btn" data-speed="2">2x</button>
+                        </div>
                     </div>
                 </div>
             </div>

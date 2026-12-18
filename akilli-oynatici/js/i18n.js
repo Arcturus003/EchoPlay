@@ -179,8 +179,6 @@
         ['Konum', 'Position', 'Posição', 'Position', 'Position', 'Positie', 'Posisi'],
         ['Alt', 'Bottom', 'Embaixo', 'Unten', 'En bas', 'Onder', 'Bawah'],
         ['Üst', 'Top', 'Em cima', 'Oben', 'En haut', 'Boven', 'Atas'],
-        ['Altyazı dili', 'Subtitle language', 'Idioma da legenda', 'Untertitelsprache', 'Langue des sous-titres', 'Ondertiteltaal', 'Bahasa subtitle'],
-        ['Video açılınca bu dilde gömülü altyazı seçilir, yoksa İngilizce.', 'When a video opens, its embedded subtitle in this language is picked, else English.', 'Ao abrir um vídeo, a legenda embutida neste idioma é escolhida; se não houver, inglês.', 'Beim Öffnen eines Videos wird die eingebettete Untertitelspur in dieser Sprache gewählt, sonst Englisch.', 'À l’ouverture d’une vidéo, la piste de sous-titres intégrée dans cette langue est choisie, sinon l’anglais.', 'Bij het openen van een video wordt het ingebouwde ondertitelspoor in deze taal gekozen, anders Engels.', 'Saat video dibuka, subtitle tertanam dalam bahasa ini dipilih, jika tidak ada pakai bahasa Inggris.'],
         ['Hazır stiller', 'Presets', 'Estilos prontos', 'Vorlagen', 'Styles prédéfinis', 'Voorinstellingen', 'Gaya siap pakai'],
         ['Yazı tipi', 'Font', 'Fonte', 'Schriftart', 'Police', 'Lettertype', 'Font'],
         ['Boyut', 'Size', 'Tamanho', 'Größe', 'Taille', 'Grootte', 'Ukuran'],
@@ -332,28 +330,9 @@
         ['Sonra derseniz uygulamayı kapattığınızda kurulur.', 'If you choose Later, it installs when you close the app.', 'Se escolher Depois, ela será instalada quando você fechar o app.', 'Wenn du „Später“ wählst, wird es beim Schließen der App installiert.', 'Si vous choisissez Plus tard, elle s’installera à la fermeture de l’application.', 'Kies je Later, dan wordt hij geïnstalleerd zodra je de app sluit.', 'Jika memilih Nanti, pembaruan dipasang saat aplikasi ditutup.'],
         ['Yeniden başlat', 'Restart', 'Reiniciar', 'Neu starten', 'Redémarrer', 'Herstarten', 'Mulai ulang'],
 
-        // Language names (subtitle search languages)
+        // Language names
         ['Türkçe', 'Turkish', 'Turco', 'Türkisch', 'Turc', 'Turks', 'Turki'],
         ['İngilizce', 'English', 'Inglês', 'Englisch', 'Anglais', 'Engels', 'Inggris'],
-        ['Almanca', 'German', 'Alemão', 'Deutsch', 'Allemand', 'Duits', 'Jerman'],
-        ['Fransızca', 'French', 'Francês', 'Französisch', 'Français', 'Frans', 'Prancis'],
-        ['İspanyolca', 'Spanish', 'Espanhol', 'Spanisch', 'Espagnol', 'Spaans', 'Spanyol'],
-        ['İtalyanca', 'Italian', 'Italiano', 'Italienisch', 'Italien', 'Italiaans', 'Italia'],
-        ['Portekizce', 'Portuguese', 'Português (Portugal)', 'Portugiesisch', 'Portugais', 'Portugees', 'Portugis'],
-        ['Portekizce (Brezilya)', 'Portuguese (Brazil)', 'Português (Brasil)', 'Portugiesisch (Brasilien)', 'Portugais (Brésil)', 'Portugees (Brazilië)', 'Portugis (Brasil)'],
-        ['Rusça', 'Russian', 'Russo', 'Russisch', 'Russe', 'Russisch', 'Rusia'],
-        ['Arapça', 'Arabic', 'Árabe', 'Arabisch', 'Arabe', 'Arabisch', 'Arab'],
-        ['Felemenkçe', 'Dutch', 'Holandês', 'Niederländisch', 'Néerlandais', 'Nederlands', 'Belanda'],
-        ['Lehçe', 'Polish', 'Polonês', 'Polnisch', 'Polonais', 'Pools', 'Polandia'],
-        ['Yunanca', 'Greek', 'Grego', 'Griechisch', 'Grec', 'Grieks', 'Yunani'],
-        ['İsveççe', 'Swedish', 'Sueco', 'Schwedisch', 'Suédois', 'Zweeds', 'Swedia'],
-        ['Japonca', 'Japanese', 'Japonês', 'Japanisch', 'Japonais', 'Japans', 'Jepang'],
-        ['Korece', 'Korean', 'Coreano', 'Koreanisch', 'Coréen', 'Koreaans', 'Korea'],
-        ['Çince', 'Chinese', 'Chinês', 'Chinesisch', 'Chinois', 'Chinees', 'Mandarin'],
-        ['Endonezce', 'Indonesian', 'Indonésio', 'Indonesisch', 'Indonésien', 'Indonesisch', 'Indonesia'],
-        ['Hintçe', 'Hindi', 'Hindi', 'Hindi', 'Hindi', 'Hindi', 'Hindi'],
-        ['Urduca', 'Urdu', 'Urdu', 'Urdu', 'Ourdou', 'Urdu', 'Urdu'],
-        ['Bengalce', 'Bengali', 'Bengali', 'Bengalisch', 'Bengali', 'Bengaals', 'Bengali'],
 
         // Fragments inside longer messages (search results list, result toasts)
         ['~({#} diyalog)', '({} lines)', '({} falas)', '({} Zeilen)', '({} répliques)', '({} regels)', '({} baris)'],
