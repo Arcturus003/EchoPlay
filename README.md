@@ -1,13 +1,13 @@
 ﻿# EchoPlay
 
-Dizi ve anime izlemek için Windows video oynatıcısı. Altyazıyı bulur ve sese oturtur. Her bölümün ve her klasörün nerede kaldığını hatırlar, açılış ve kapanış müziklerini atlar.
+Dizi ve anime izlemek için Windows video oynatıcısı. Dosyadaki ve yüklediğin altyazıyı sese oturtur. Her bölümün ve her klasörün nerede kaldığını hatırlar, açılış ve kapanış müziklerini atlar.
 
 ![EchoPlay başlangıç ekranı: kaldığın video ve devam düğmesi](docs/baslangic.jpg)
 
 ## Neler yapar
 
 - Kaldığın yeri hatırlar. Başlangıç ekranında son izlediğin beş video durur; Space ya da Enter ile devam edersin. Bir klasörü sezon gibi takip eder ve hangi bölümlerin bittiğini gösterir. Bölüm bitince sıradakini açar.
-- Altyazı bulur. OpenSubtitles ve Addic7ed'de arar, Türkçeyi önce dener. Dosyanın içindeki altyazıları da listeler. ASS altyazılar kendi stilleriyle görünür.
+- Altyazıyı yönetir. Dosyanın içindeki altyazıları listeler ve seçtiğin dilde olanı açar; kendi .srt, .vtt ve .ass dosyanı yükleyebilirsin. ASS altyazılar kendi stilleriyle görünür.
 - Altyazıyı sese oturtur. Sesteki konuşmayı dinler ve altyazıyı ilk repliğe kaydırır. Elle ayar için G ve H tuşları var.
 - Açılış ve kapanışı atlar. Bölüm işaretlerinden ya da AniSkip verisinden atlanacak yeri bulur; elle ya da otomatik atlarsın.
 - Zor dosyaları oynatır. Tarayıcı motorunun açamadığı ses ve görüntü biçimlerini ffmpeg ile anında çevirir. Birden fazla ses ve altyazı dili seçilebilir.
@@ -17,7 +17,7 @@ Dizi ve anime izlemek için Windows video oynatıcısı. Altyazıyı bulur ve se
 
 ![Altyazı ayarları: örnek altyazı videonun o anki karesinin üstünde](docs/altyazi-ayarlari.jpg)
 
-![Ses ve altyazı menüsü: dosyadaki altyazılar, arama ve sese göre eşitleme](docs/ses-ve-altyazi.jpg)
+![Ses ve altyazı menüsü: dosyadaki altyazılar, dosya yükleme ve sese göre eşitleme](docs/ses-ve-altyazi.jpg)
 
 ## Kurulum
 

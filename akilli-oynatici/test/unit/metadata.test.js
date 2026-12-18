@@ -1,7 +1,7 @@
 // File name -> title / season / episode, as used for the title bar and the subtitle search.
 const test = require('node:test');
 const assert = require('node:assert');
-const { parse, burnedInSubs, aniSkip } = require('../../js/metadata.js');
+const { parse, aniSkip } = require('../../js/metadata.js');
 
 const cases = {
     'anime fansub releases': [
@@ -62,13 +62,6 @@ test('IMDb id in the name is picked up', () => {
 test('title bar text: SxxByy for episodes, the plain title for films', () => {
     assert.strictEqual(parse('Breaking.Bad.S01E05.mkv').displayTitle, 'Breaking Bad - S01B05');
     assert.strictEqual(parse('Inception.2010.1080p.mkv').displayTitle, 'Inception');
-});
-
-test('burned-in subtitles: fansub release without a subtitle stream', () => {
-    assert.strictEqual(burnedInSubs('C:\\Downloads\\[Ashikaga Fansub]  Doktor Taş - 06.mp4', 0), true);
-    assert.strictEqual(burnedInSubs('C:\\Downloads\\[Blood Moon Dragon] Code Geass - 01 (BD).mkv', 1), false);   // subtitle stream
-    assert.strictEqual(burnedInSubs('C:\\Fansub Arsivi\\Sintel.mkv', 0), false);   // only the folder says fansub
-    assert.strictEqual(burnedInSubs('Sintel (2010) 720p.mkv', 0), false);
 });
 
 test('chapter titles mark intro/ending/recap/preview to skip', () => {

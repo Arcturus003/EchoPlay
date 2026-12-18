@@ -3,6 +3,8 @@ const { pathToFileURL } = require('url');
 
 contextBridge.exposeInMainWorld('electronAPI', {
   isElectron: true,
+  // Tests turn off the embedded-subtitle pick on open: it would race their own subtitles
+  noAutoSubs: process.env.ECHOPLAY_NO_AUTO_SUBS === '1',
   getPathForFile: (file) => {
     try {
       if (webUtils && typeof webUtils.getPathForFile === 'function') {

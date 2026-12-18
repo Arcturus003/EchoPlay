@@ -87,7 +87,7 @@ async function moveToSecondScreen(inspectorUrl) {
 async function launch(args, profile) {
     const portFile = path.join(profile, 'DevToolsActivePort');
     fs.rmSync(portFile, { force: true });   // a reused profile still has the last run's port
-    const proc = spawn(require('electron'), ['--inspect=0', ...args.slice(0, 1), `--user-data-dir=${profile}`, '--remote-debugging-port=0', ...args.slice(1)], { stdio: ['ignore', 'ignore', 'pipe'] });
+    const proc = spawn(require('electron'), ['--inspect=0', ...args.slice(0, 1), `--user-data-dir=${profile}`, '--remote-debugging-port=0', ...args.slice(1)], { stdio: ['ignore', 'ignore', 'pipe'], env: { ...process.env, ECHOPLAY_NO_AUTO_SUBS: process.env.ECHOPLAY_NO_AUTO_SUBS || '1' } });
     let stderr = '', started = false;
     const moved = new Promise((resolve) => {
         proc.stderr.on('data', (c) => {

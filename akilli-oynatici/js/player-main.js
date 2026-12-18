@@ -31,15 +31,8 @@
     // One_Punch_Man_2.Sezon_12.Bölüm_720p.mp4      -> One Punch Man S02B12
     // bleach_366.mp4                                -> bleach S01B366
     // Parsing lives in js/metadata.js (tested in test/metadata.test.js)
-    // Names corrected earlier (kept from before the search was removed), keyed by the name guessed from the file
-    const titleAliases = {
-        key: (t) => String(t || '').toLocaleLowerCase('tr').replace(/\s+/g, ' ').trim(),
-        all() { try { return JSON.parse(localStorage.getItem('echoplay:titleAliases')) || {}; } catch (e) { return {}; } },
-    };
     function detectVideoMetadata(src) {
         const m = MediaName.parse(src, Object.fromEntries(new URLSearchParams(window.location.search)), window.location.href);
-        m.fileTitle = m.title;
-        m.title = titleAliases.all()[titleAliases.key(m.title)] || m.title;
         return m;
     }
 

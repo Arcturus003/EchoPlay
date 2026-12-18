@@ -13,7 +13,7 @@ test('handler names match the preload channels', () => {
     assert.deepStrictEqual(Object.keys(h).sort(), [
         'adjacent-episode', 'asset-url', 'extract-ass', 'extract-embedded-subtitle',
         'get-transmux-url', 'has-video-frames', 'list-folder', 'probe-media', 'read-local-m3u8',
-        'read-subtitle-file', 'score-subtitle', 'screenshot', 'skip-times', 'state-load', 'state-save', 'system-font',
+        'read-subtitle-file', 'reset-all-data', 'score-subtitle', 'screenshot', 'skip-times', 'state-load', 'state-save', 'system-font',
         'thumbnails'
     ]);
 });
