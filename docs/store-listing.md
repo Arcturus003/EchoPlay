@@ -12,7 +12,7 @@ Kendi videolarınız için dosyadaki altyazıyı açan, sesi ve altyazıyı senk
 EchoPlay, bilgisayarınızdaki MKV, MP4 ve M3U8 dosyalarını oynatır ve izlemenin etrafındaki işleri sizin
 yerinize yapar.
 
-- Altyazıyı kendisi açar: dosyadaki altyazı parçalarından seçtiğiniz dildeki olanı açar; kendi .srt, .vtt ve .ass dosyanızı da yükleyebilirsiniz.
+- Altyazıyı kendisi açar: videoyu açınca dosyadaki altyazı parçasından önce hatırladığınızı, yoksa Türkçeyi, o da yoksa İngilizceyi açar; kendi .srt, .vtt ve .ass dosyanızı da yükleyebilirsiniz.
 - Ses ve altyazı senkronu: kayan altyazıyı tek tuşla düzeltin; dosyadaki ses ve altyazı parçaları arasında
   geçiş yapın, seçiminiz sonraki bölümde de hatırlanır.
 - Açılış ve kapanışı atlama: anime ve dizilerde jenerikleri tek tuşla geçin.
@@ -32,7 +32,7 @@ A video player for your own files that turns on the subtitles inside them and ke
 **Description**
 EchoPlay plays the MKV, MP4 and M3U8 files on your computer and takes care of the chores around watching.
 
-- Turns on subtitles by itself: picks the embedded subtitle track in your language, and you can load your own
+- Turns on subtitles by itself: picks the embedded subtitle track: the one you chose before, else Turkish, else English. You can load your own
   .srt, .vtt and .ass files.
 - Sound and subtitle sync: fix drifting subtitles with one key; switch between the audio and subtitle tracks in
   the file, and the choice carries over to the next episode.

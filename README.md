@@ -7,7 +7,7 @@ Dizi ve anime izlemek için Windows video oynatıcısı. Dosyadaki ve yüklediğ
 ## Neler yapar
 
 - Kaldığın yeri hatırlar. Başlangıç ekranında son izlediğin beş video durur; Space ya da Enter ile devam edersin. Bir klasörü sezon gibi takip eder ve hangi bölümlerin bittiğini gösterir. Bölüm bitince sıradakini açar.
-- Altyazıyı yönetir. Dosyanın içindeki altyazıları listeler ve seçtiğin dilde olanı açar; kendi .srt, .vtt ve .ass dosyanı yükleyebilirsin. ASS altyazılar kendi stilleriyle görünür.
+- Altyazıyı yönetir. Dosyanın içindeki altyazıları listeler; videoyu açınca hatırladığın parçayı, yoksa Türkçeyi, o da yoksa İngilizceyi açar; kendi .srt, .vtt ve .ass dosyanı yükleyebilirsin. ASS altyazılar kendi stilleriyle görünür.
 - Altyazıyı sese oturtur. Sesteki konuşmayı dinler ve altyazıyı ilk repliğe kaydırır. Elle ayar için G ve H tuşları var.
 - Açılış ve kapanışı atlar. Bölüm işaretlerinden ya da AniSkip verisinden atlanacak yeri bulur; elle ya da otomatik atlarsın.
 - Zor dosyaları oynatır. Tarayıcı motorunun açamadığı ses ve görüntü biçimlerini ffmpeg ile anında çevirir. Birden fazla ses ve altyazı dili seçilebilir.
