@@ -970,8 +970,15 @@
         rm.innerHTML = '<i class="ph-bold ph-x" aria-hidden="true"></i>';
         rm.onclick = (e) => {
             e.stopPropagation();
-            state.history = state.history.filter(x => x.key !== h.key);
-            delete state.positions[h.key];
+            // A video of a followed folder: the folder starts over too (its watched ticks, last episode, the other
+            // episodes' places), else the folder card would still say "6/13 izlendi" after the record is gone
+            const dir = dirOf(h.path), folder = (state.folders || []).find(f => f.dir === dir);
+            const mine = (k) => folder ? typeof k === 'string' && dirOf(k) === dir : k === h.key;
+            for (const x of state.history.filter(x => folder ? x.path && dirOf(x.path) === dir : x.key === h.key)) delete state.positions[x.key];
+            for (const k of Object.keys(state.positions)) if (mine(k)) delete state.positions[k];
+            for (const k of Object.keys(state.subs || {})) if (mine(k)) delete state.subs[k];
+            state.history = state.history.filter(x => folder ? !(x.path && dirOf(x.path) === dir) : x.key !== h.key);
+            if (folder) { delete folder.last; delete folder.shownCount; }
             persistState();
             renderHistory();
         };
