@@ -239,7 +239,7 @@ function keyframeBefore(filePath, time) {
         execFile(getBinaryPath('ffprobe'), ['-v', 'error', '-select_streams', 'v:0', '-skip_frame', 'nokey',
             '-show_entries', 'frame=pts_time', '-of', 'csv=p=0', '-read_intervals', `${Math.max(0, time - 30)}%${time + 0.05}`, filePath],
             { timeout: 10000 }, (err, stdout) => {
-                const keys = (stdout || '').split(/\s+/).map(Number).filter(t => isFinite(t) && t <= time + 0.001);
+                const keys = (stdout || '').split(/\s+/).map(parseFloat).filter(t => isFinite(t) && t <= time + 0.001);
                 resolve(keys.length ? Math.max(...keys) : time);
             });
     });
