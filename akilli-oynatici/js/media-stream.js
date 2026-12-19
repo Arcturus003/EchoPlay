@@ -183,6 +183,8 @@
                     if (gen !== state.generation) break;
                     const behind = videoElement.currentTime - BEHIND_KEEP;
                     if (sb.buffered.length && sb.buffered.start(0) < behind) {
+                        await waitIdle(sb);
+                        if (gen !== state.generation) break;
                         sb.remove(0, behind);
                         await waitIdle(sb);
                     }
