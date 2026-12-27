@@ -39,7 +39,7 @@
 
         // --- Dosya adını normalize et ---
         let stripped = filename
-            .replace(/\.(mp4|m4v|mkv|webm|m3u8|avi|ts|m2ts|mov|wmv|flv)$/i, '')
+            .replace(/\.(mp4|m4v|mkv|webm|m3u8|avi|ts|m2ts|mts|mov|wmv|flv|mpe?g|ogv|3gp)$/i, '')
             .replace(/\[[^\]]*\]/g, ' ')    // [TempestFansub], [1080p], [ABCD1234]
             .replace(/\([^)]*\)/g, ' ');    // (BD 1080p), (WEB)
 
@@ -119,8 +119,12 @@
                 const sx = /\bS0*\d{1,2}\s*E0*\d{1,4}(?:v\d)?\b/i.exec(stripped);
                 const cut = movie && year ? stripped.lastIndexOf(year) : sx && sx.index > 0 ? sx.index : -1;
                 let clean = (cut > 0 ? stripped.slice(0, cut) : stripped)
+                    // \b doesn't count ı and ş as letters: the end of a Turkish word needs \p{L}
+                    .replace(/(?<![\p{L}\d])türkçe\s*altyaz[ıi](?:l[ıi])?(?![\p{L}\d])/giu, ' ')
+                    // "Opus" names the sound only next to other tags; alone it can be the title
+                    .replace(/(?<=\b(?:\d{3,4}p|x26[45]|hevc|av1|(?:10|8)bit|bd|bluray|web|dl|rip|bdrip|flac|aac)\s+)opus\b(?:\s+\d\s+\d\b)?|\bopus\s+\d\s+\d\b/gi, ' ')
                     // Kalite/Codec
-                    .replace(/\b(1080p|720p|480p|360p|2160p|4k|uhd|fhd|hd|sd|web[\s-]*dl|web[\s-]*rip|bdrip|dvdrip|bluray|blu\s*ray|x264|x265|hevc|h\s*264|h\s*265|avc|aac|flac|opus|10bit|8bit|hi10p|dual\s*audio|multi\s*sub|eng?\s*sub|tr\s*alt|türkçe\s*altyazılı?|hardcoded|softcoded|izle|online)\b/gi, ' ')
+                    .replace(/\b(1080p|720p|480p|360p|2160p|4k|uhd|fhd|hd|sd|web[\s-]*dl|web[\s-]*rip|bdrip|dvdrip|bluray|blu\s*ray|x264|x265|hevc|h\s*264|h\s*265|avc|aac|flac|10bit|8bit|hi10p|dual\s*audio|multi\s*sub|eng?\s*sub|tr\s*alt|hardcoded|softcoded|online\s+izle|izle(?:\s+online)?)\b/gi, ' ')
                     // SxxExx
                     .replace(/\bS0*\d{1,2}\s*E0*\d{1,4}(?:v\d)?\b/gi, ' ')
                     // Season/Sezon
@@ -134,7 +138,7 @@
                     .replace(/\b\d{1,4}\s+(?:bölüm|bolum)\b/gi, ' ')
                     .replace(/\b(?:bölüm|bolum)\s+0*\d{1,4}\b/gi, ' ')
                     .replace(/\b(?:bölüm|bolum)\b/gi, ' ')
-                    .replace(/\b(?:second)\b/gi, ' ')
+                    .replace(/\bsecond\s+season\b/gi, ' ')
                     // Fansub tire formatı: - 07
                     .replace(/\s-\s0*\d{1,4}(?:v\d)?\b/gi, ' ')
                     // Versiyon/R tag/S tag
@@ -156,11 +160,12 @@
 
     // Chapters the release itself names as intro/ending/recap/preview, as skip segments.
     // chapters: [{ start, end, title }] sorted by start; a missing end runs to the next chapter.
+    // The end is not \b, which doesn't count ş as a letter; [ıi] also takes the capital I of "AÇILIŞ"
     const CHAPTER_KIND = [
-        ['op', /^(intro|opening|op(\s*\d+)?|avant|açılış|jenerik)\b/i],
-        ['ed', /^(ending|ed(\s*\d+)?|outro|credits|end credits|kapanış)\b/i],
-        ['recap', /^(recap|previously|özet|önceki bölümde)\b/i],
-        ['preview', /^(preview|next episode|sonraki bölüm|fragman)\b/i]
+        ['op', /^(intro|opening|op(\s*\d+)?|avant|aç[ıi]l[ıi]ş|jener[iİ]k)(?![\p{L}\d_])/iu],
+        ['ed', /^(ending|ed(\s*\d+)?|outro|credits|end credits|kapan[ıi]ş)(?![\p{L}\d_])/iu],
+        ['recap', /^(recap|previously|özet|önceki bölümde)(?![\p{L}\d_])/iu],
+        ['preview', /^(preview|next episode|sonraki bölüm|fragman)(?![\p{L}\d_])/iu]
     ];
     function chapterSkips(chapters, duration) {
         const out = [];
@@ -207,10 +212,25 @@
         return (d && d.found ? d.results : []).map(r => ({ type: r.skipType, start: r.interval.startTime, end: r.interval.endTime, source: 'AniSkip' }));
     }
 
-    // Files that count as videos: folder playlists, next episode, drag and drop (main process uses it too)
-    const VIDEO_EXT = /\.(mp4|mkv|webm|m4v|mov|avi|ts|m2ts|flv)$/i;
+    // The next episode's address: the number changes in the last part of the path that has it (the file name, else a
+    // folder), never in the host ("cdn-1") or the query (a token). The same address back: no episode number found.
+    function nextEpisodeUrl(src, episode) {
+        const next = (old) => String(episode + 1).padStart(old.length, '0');   // E09 -> E10, 007 -> 008
+        const [, host = '', path, rest] = /^([a-z]+:\/\/[^/?#]*)?([^?#]*)([^]*)$/i.exec(src);
+        // Zyapbot/OpenAni addresses: /season/episode-...
+        if (/\/\d+\/\d+-/.test(path)) return host + path.replace(/(\/\d+\/)(\d+)-/, (m, season, old) => season + next(old) + '-') + rest;
+        const number = new RegExp(`([eE_.-])(0*${episode})\\b`), parts = path.split('/');
+        const at = parts.findLastIndex(p => number.test(p));
+        if (at >= 0) parts[at] = parts[at].replace(number, (m, sep, old) => sep + next(old));
+        return host + parts.join('/') + rest;
+    }
 
-    const api = { parse, chapterSkips, pickTrack, aniSkip, VIDEO_EXT };
+    // Files that count as videos: folder playlists, next episode, drag and drop (main process uses it too)
+    // The last four need the desktop's full ffmpeg: browsers and the Android build can't decode them
+    const fullFfmpeg = typeof window === 'undefined' ? process.platform !== 'android' : !!root.electronAPI && root.electronAPI.platform !== 'android';
+    const VIDEO_EXT = fullFfmpeg ? /\.(mp4|mkv|webm|m4v|mov|avi|ts|m2ts|mts|flv|3gp|wmv|mpe?g|ogv)$/i : /\.(mp4|mkv|webm|m4v|mov|avi|ts|m2ts|mts|flv|3gp)$/i;
+
+    const api = { parse, chapterSkips, pickTrack, aniSkip, nextEpisodeUrl, VIDEO_EXT };
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
     else root.MediaName = api;
 })(typeof window !== 'undefined' ? window : globalThis);

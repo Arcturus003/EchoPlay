@@ -2,6 +2,7 @@ const { app, BrowserWindow, ipcMain, dialog, screen, session } = require('electr
 const { autoUpdater } = require('electron-updater');
 const path = require('path');
 const fs = require('fs');
+const { pathToFileURL } = require('url');
 const streamServer = require('./stream-server');
 const mediaTools = require('./media-tools');
 const { cancelOtherMasks } = require('./sync-score');
@@ -46,6 +47,8 @@ function extractProtocolUrl(args) {
 
 // The stream the extension sent last: ffmpeg may read only this URL (subtitle sync), with the site's Referer
 let lastRemote = null;
+// Computers whose shared folders the user opened a video from: the page may load files from these only
+const openedHosts = new Set();
 function mediaSource(p) {
   if (typeof p !== 'string' || !/^https?:/i.test(p)) return p;
   return lastRemote && p === lastRemote.url ? lastRemote : null;
@@ -166,6 +169,7 @@ if (!gotTheLock) {
   for (const [name, fn] of Object.entries(handlers)) {
     ipcMain.handle(name, (_event, ...args) => {
       if (name === 'probe-media' && args[1] !== true) lastRemote = null;   // local file open: drop the previous extension stream's Referer
+      if (name === 'probe-media') { try { openedHosts.add(pathToFileURL(args[0]).hostname); } catch {} }
       if (name === 'state-save') return handlers.stateSaveAsync(...args);
       return fn(...args);
     });
@@ -234,6 +238,11 @@ if (!gotTheLock) {
   ipcMain.handle('set-pip', (_event, on, aspect) => setPip(!!on, Number(aspect)));
 
   app.whenReady().then(async () => {
+    // A playlist, also one from the web, can name files on another computer; Windows would sign in there by itself
+    session.defaultSession.webRequest.onBeforeRequest({ urls: ['file://*/*'] }, (details, callback) => {
+      const host = new URL(details.url).hostname;
+      callback({ cancel: !!host && !openedHosts.has(host) });
+    });
     // Attach Referer/Origin for streams handed off from the Chrome extension via echoplay://
     session.defaultSession.webRequest.onBeforeSendHeaders({ urls: ['http://*/*', 'https://*/*'] }, (details, callback) => {
       try {
@@ -259,6 +268,7 @@ if (!gotTheLock) {
       Promise.all([
         mediaTools.pruneCacheAsync(path.join(ud, 'thumbs'), 50),
         mediaTools.pruneCacheAsync(path.join(ud, 'fingerprints'), 200),
+        mediaTools.pruneCacheAsync(path.join(ud, 'subtitle-cache'), 200),
         mediaTools.pruneCacheAsync(fontCacheDir, 20)
       ]).catch(e => console.warn('[EchoPlay] cache prune failed:', e.message));
     }, 3000).unref();

@@ -368,13 +368,7 @@
                 await activeTransmux.setAudioIndex(track.audioIndex);
             } else {
                 // Natively playing file: switch to the transmux stream at the same position
-                startTransmux(currentLocalVideoPath, currentMediaTracks, track.audioIndex, curTime);
-                const src = video.src;
-                video.addEventListener('loadedmetadata', () => {
-                    if (video.src !== src) return;
-                    video.currentTime = curTime;
-                    if (wasPaused) video.pause();
-                }, { once: true });
+                restartAt(track.audioIndex, curTime, wasPaused);
             }
         } else if (track.hls && window.hlsInstance) {
             window.hlsInstance.audioTrack = track.audioIndex;
@@ -691,6 +685,7 @@
     }
 
     function handleSkipAction(direction) {
+        if (!(video.duration > 0)) return;   // nothing open yet: seeking to NaN throws and would leave the seek lock on
         if (isDialogSkipMode) {
             skipDialog(direction);
         } else {
@@ -853,12 +848,16 @@
         if (!fallback && window.hlsInstance) { window.hlsInstance.recoverMediaError(); return; }
         // Paused by the user, not just still loading: stay paused
         const paused = !fallback && video.paused && video.played.length > 0;
-        if (activeTransmux || fallback) {
-            startTransmux(currentLocalVideoPath, currentMediaTracks, syncAudio(), t);
-            if (fallback && !t) return;   // let the normal resume seek win on first load
-        } else {
-            video.load();
-        }
+        if (fallback && !t) startTransmux(currentLocalVideoPath, currentMediaTracks, syncAudio(), t);   // the normal resume seek wins on first load
+        else if (activeTransmux || fallback) restartAt(syncAudio(), t, paused);
+        else { video.load(); resumeOnLoad(t, paused); }
+    }
+    // The open file through a new ffmpeg stream, going on from t
+    function restartAt(audioIndex, t, paused) {
+        startTransmux(currentLocalVideoPath, currentMediaTracks, audioIndex, t);
+        resumeOnLoad(t, paused);
+    }
+    function resumeOnLoad(t, paused) {
         const src = video.src;
         video.addEventListener('loadedmetadata', () => {
             if (video.src !== src) return;
@@ -882,7 +881,7 @@
     async function checkFreeze() {
         // Hidden/minimized windows present no frames at all: not a freeze
         if (freezeCheckBusy || video.paused || video.ended || video.seeking || video.readyState < 2 || !video.videoWidth
-            || isDraggingProgress || isScanningAudio || window.VideoEnhancer?.anime4kPreparing || document.visibilityState !== 'visible') {
+            || isDraggingProgress || (isScanningAudio && isSeekingLock) || window.VideoEnhancer?.anime4kPreparing || document.visibilityState !== 'visible') {
             if (!freezeCheckBusy) freezeSnap = null;
             return;
         }
@@ -937,9 +936,10 @@
 
     function formatTime(seconds) {
         if (isNaN(seconds)) return "0:00";
-        const m = Math.floor(seconds / 60);
+        const h = Math.floor(seconds / 3600);
+        const m = Math.floor(seconds % 3600 / 60);
         const s = Math.floor(seconds % 60);
-        return `${m}:${s < 10 ? '0' : ''}${s}`;
+        return `${h ? `${h}:${m < 10 ? '0' : ''}` : ''}${m}:${s < 10 ? '0' : ''}${s}`;
     }
 
     // İlerleme Çubuğu Sürükleme (Hibrit: doğrudan videoda canlı, ffmpeg akışında önizleme + bırakınca tek sarma)
@@ -1041,7 +1041,12 @@
         volumeText.textContent = Math.round(percentage);
     }
 
+    // Turned down by slider or wheel: the ↑ boost goes too, or the sound would be louder than the number shown
+    function dropBoost() {
+        if (volumeBoost > 1) SpeechSyncEngine.setBoost(video, volumeBoost = 1);
+    }
     volumeSlider.addEventListener('input', (e) => {
+        dropBoost();
         video.volume = e.target.value;
         video.muted = video.volume === 0;
         updateMuteIcon();
@@ -1063,6 +1068,8 @@
 
     volumeContainer.addEventListener('wheel', (e) => {
         e.preventDefault(); 
+        if (video.muted && e.deltaY > 0) return;   // already silent: keep the volume to come back to
+        if (e.deltaY > 0) dropBoost();
         let currentVol = video.muted ? 0 : video.volume;
         if (e.deltaY < 0) currentVol = Math.min(1, currentVol + 0.05);
         else currentVol = Math.max(0, currentVol - 0.05);
@@ -1287,21 +1294,9 @@
             return;
         }
         if (currentMeta && currentMeta.episode) {
-            const currentEp = currentMeta.episode;
-            const nextEp = currentEp + 1;
-            
-            let newSrc = videoSrc;
-            const padded = (old) => String(nextEp).padStart(old.length, '0');   // E09 -> E10, 007 -> 008
-            
-            // Zyapbot/OpenAni URL deseni için basit değiştirme (/1/1-... -> /1/2-...)
-            const aniMatch = newSrc.match(/\/(\d+)\/(\d+)-/);
-            if (aniMatch) {
-                newSrc = newSrc.replace(`/${aniMatch[1]}/${aniMatch[2]}-`, `/${aniMatch[1]}/${padded(aniMatch[2])}-`);
-            } else {
-                // Klasik isim değiştirme
-                newSrc = newSrc.replace(new RegExp(`([eE_\\.-])(0*${currentEp})\\b`), (m, sep, old) => sep + padded(old));
-            }
-            
+            const nextEp = currentMeta.episode + 1;
+            const newSrc = MediaName.nextEpisodeUrl(videoSrc, currentMeta.episode);
+
             // URL'deki query parametrelerini güncelle (s=1&e=1 -> s=1&e=2 vb.)
             const url = new URL(window.location.href);
             if (url.searchParams.has('e')) url.searchParams.set('e', nextEp);
@@ -1376,6 +1371,12 @@
                 return here && here.length !== 0 ? here : pw.document[m](q);
             };
             showPipState(true);
+            // Keys pressed in the small window go to the page's shortcuts, which listen on the main document
+            for (const type of ['keydown', 'keyup']) pw.addEventListener(type, (e) => {
+                if (/^(INPUT|TEXTAREA)$/.test(e.target.tagName)) return;
+                if (!document.body.dispatchEvent(new KeyboardEvent(type, e))) e.preventDefault();
+            });
+            pw.addEventListener('blur', () => window.dispatchEvent(new Event('blur')));   // a held key's keyup is lost there too
             pw.addEventListener('pagehide', () => {
                 for (const m of lookups) delete document[m];
                 home.insertBefore(videoWrapper, next);
@@ -1473,6 +1474,8 @@
     // There and in dialogs Space presses the focused button. Over a film it always plays or pauses: a button
     // clicked with the mouse keeps the focus
     const pressesButton = (e) => e.code === 'Space' && (splashUp() || document.querySelector('dialog[open]')) && e.target.closest?.('button, a');
+    // A slider dragged with the mouse or a finger keeps the focus, and the shortcuts are off in inputs
+    document.addEventListener('pointerup', () => { if (document.activeElement?.type === 'range') document.activeElement.blur(); });
     document.addEventListener('keydown', (e) => {
         if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
         if (e.ctrlKey || e.altKey || e.metaKey || pressesButton(e)) return;   // Ctrl+F, Ctrl+P... are the browser's
@@ -1515,6 +1518,7 @@
                 break;
             case 'ArrowDown':
                 e.preventDefault(); 
+                if (video.muted) break;   // already silent: keep the volume to come back to
                 if (volumeBoost > 1) {
                     volumeBoost = Math.max(1, Math.round((volumeBoost - 0.1) * 10) / 10);
                     SpeechSyncEngine.setBoost(video, volumeBoost);
@@ -1629,6 +1633,7 @@
         localVideoInput.addEventListener('change', (e) => {
             const file = e.target.files[0];
             if (!file) return;
+            localVideoInput.value = '';   // the same file again must fire change
             loadUserVideo(file);
         });
     }
@@ -1821,14 +1826,17 @@
         return null;
     }
 
+    // "Profile 2" (10/12 bit) is a codec of its own to MSE
+    const vp9Tag = (meta) => `vp09.0${/\d/.exec(meta.videoProfile || '')?.[0] || 0}.51.${String(meta.videoBitDepth || 8).padStart(2, '0')}`;
+
     function startTransmux(filePath, meta, audioIndex, start = 0) {
         setQualityLevels([]);
-        // AV1 is copied into the stream; where MSE can't take it, it is re-encoded like other codecs
-        const av1Mime = transmuxCodecMime(meta, 'av01.0.08M.10');
-        let av1 = meta.videoCodec === 'av1' && !meta.forceVideoTranscode && !meta.needsVideoTranscode;
-        if (av1 && !(window.MediaSource && MediaSource.isTypeSupported(av1Mime))) {
+        // AV1 and VP9 are copied into the stream; where MSE can't take them, they are re-encoded like other codecs
+        const copyTag = { av1: 'av01.0.08M.10', vp9: vp9Tag(meta) }[meta.videoCodec];
+        let copyMime = copyTag && !meta.forceVideoTranscode && !meta.needsVideoTranscode ? transmuxCodecMime(meta, copyTag) : null;
+        if (copyMime && !(window.MediaSource && MediaSource.isTypeSupported(copyMime))) {
             meta.needsVideoTranscode = true;
-            av1 = false;
+            copyMime = null;
         }
         // HEVC: try zero-copy 8-bit/10-bit HEVC first on both Windows and Android whenever MSE supports the profile;
         // fall back immediately to GPU/CPU transcoding if unsupported or if decoding fails at runtime.
@@ -1847,11 +1855,11 @@
             audioIndex,
             audioOnly: !meta.videoCodec,
             start,
-            videoType: meta.needsVideoTranscode ? defaultMime : av1 ? av1Mime : hevcMime || defaultMime,
+            videoType: meta.needsVideoTranscode ? defaultMime : copyMime || hevcMime || defaultMime,
             getUrl: (start, audio) => window.electronAPI.getTransmuxStreamUrl(filePath, audio, start, meta.needsVideoTranscode, window.echoAudioDelay || 0),
             onError: () => {
-                // Zero-copy HEVC/AV1 stream rejected by SourceBuffer/decoder: immediately switch to video transcode
-                if (!meta.needsVideoTranscode && !meta.forceVideoTranscode && (meta.videoCodec === 'hevc' || meta.videoCodec === 'av1')) {
+                // Zero-copy HEVC/AV1/VP9 stream rejected by SourceBuffer/decoder: immediately switch to video transcode
+                if (!meta.needsVideoTranscode && !meta.forceVideoTranscode && ['hevc', 'av1', 'vp9'].includes(meta.videoCodec)) {
                     meta.forceVideoTranscode = true;
                     meta.needsVideoTranscode = true;
                     console.warn('[EchoPlay] Sıfır kopyalı akış çözülemedi, canlı dönüştürmeye geçiliyor:', meta.videoCodec);

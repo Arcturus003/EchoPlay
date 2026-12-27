@@ -142,6 +142,48 @@ test('second subtitle: an embedded track still being extracted does not replace 
     assert.strictEqual(r, 'MINE 2');
 });
 
+test('second subtitle from an ASS file', async () => {
+    const ass = '[Script Info]\nPlayResY: 288\n[Events]\nFormat: Layer, Start, End, Style, Text\nDialogue: 0,0:00:00.00,1:00:00.00,Default,{\\i1}Merhaba, ASS\n';
+    const r = await withApp(media(CLIP), `
+        const dt = new DataTransfer(); dt.items.add(new File([${JSON.stringify(ass)}], 'a.ass'));
+        const fi = document.getElementById('sub2FileInput'); fi.files = dt.files; fi.dispatchEvent(new Event('change'));
+        const box = document.getElementById('secondSubtitle');
+        ${PAGE.waitFor('box.textContent', 5000)}
+        return box.textContent;`);
+    assert.strictEqual(r, 'Merhaba, ASS');
+});
+
+test('turning the volume down with the slider also ends the boost past 100%', async () => {
+    const r = await withApp(media(CLIP), `
+        const key = (code) => document.dispatchEvent(new KeyboardEvent('keydown', { code, bubbles: true }));
+        v.muted = false; v.volume = 1;
+        for (let i = 0; i < 5; i++) key('ArrowUp');
+        const up = volumeBoost, s = document.getElementById('volumeSlider');
+        s.value = 0.3; s.dispatchEvent(new Event('input'));
+        const down = volumeBoost;
+        key('ArrowDown');
+        return { up, down, volume: +v.volume.toFixed(2) };`);
+    assert.deepStrictEqual(r, { up: 1.5, down: 1, volume: 0.25 });
+});
+
+test('an HLS stream that cannot be decoded ends with a message, not in endless retries', async () => {
+    const d = path.join(dir, 'mpeg2'); fs.mkdirSync(d);
+    ffmpeg('-f', 'lavfi', '-i', 'testsrc=s=352x288:r=25:d=8', '-c:v', 'mpeg2video', '-f', 'hls', '-hls_time', '4', path.join(d, 'm.m3u8'));
+    const server = await helpers.serve(d, { cors: true });
+    const app = await helpers.launchApp(null, profile('hls-mpeg2'));
+    try {
+        const r = await app.evaluate(`await (async () => {
+            ${PAGE.waitFor("document.readyState === 'complete'")}
+            const seen = [];
+            new MutationObserver(ms => ms.forEach(m => m.addedNodes.forEach(n => n.className === 'tap-feedback' && seen.push(n.innerText))))
+                .observe(document.getElementById('videoWrapper'), { childList: true });
+            loadMediaSource(${JSON.stringify(server.url + '/m.m3u8')}, '', true);
+            ${PAGE.waitFor("seen.some(s => s.includes('desteklenmiyor'))", 15000)}
+            return seen.filter(s => s.includes('desteklenmiyor')).length; })()`);
+        assert.strictEqual(r, 1);
+    } finally { await app.close(); server.close(); }
+});
+
 test('a stream rebuilt while paused stays paused, one that was playing goes on', async () => {
     const r = await withApp(media(CLIP), `
         v.pause(); await W(300); const t = v.currentTime;
@@ -964,4 +1006,46 @@ test('forgetting one episode keeps the other and the folder opens without its ol
         assert.deepStrictEqual(reset.subs, {});
         assert.strictEqual(reset.folders.length, 1);
     } finally { await app.close(); }
+});
+
+test('the audio delay of one file is not built into the stream of the next', async () => {
+    const r = await withApp(media(CLIP), `
+        for (let i = 0; i < 5; i++) document.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyK', key: 'k', bubbles: true }));
+        await W(1500);
+        const before = window.echoAudioDelay, asked = [], real = MediaStreamAdapter.loadTransmux;
+        MediaStreamAdapter.loadTransmux = (el, o) => real(el, { ...o, getUrl: async (...a) => { const u = await o.getUrl(...a); asked.push(new URL(u).searchParams.get('delay')); return u; } });
+        window.electronAPI.openPath(currentLocalVideoPath);
+        ${PAGE.waitFor('asked.length > 0')}
+        return { before, asked: asked[0] };`);
+    assert.deepStrictEqual(r, { before: 0.5, asked: '0' });
+});
+
+test('an arrow key on the start screen does not block seeking in the video opened next', async () => {
+    const app = await helpers.launchApp(null, profile('arrow'));
+    try {
+        const moved = await app.evaluate(`await (async () => {
+            const press = () => document.dispatchEvent(new KeyboardEvent('keydown', { code: 'ArrowRight', key: 'ArrowRight', bubbles: true }));
+            ${PAGE.waitFor("document.readyState === 'complete'")}
+            press();
+            window.electronAPI.openPath(${JSON.stringify(media(CLIP))});
+            ${PAGE.waitFor('video.currentTime > 1')}
+            const t = video.currentTime;
+            press();
+            ${PAGE.waitFor('video.currentTime > t + 8', 5000)}
+            return video.currentTime - t; })()`);
+        assert.ok(moved > 8, 'moved ' + moved);
+    } finally { await app.close(); }
+});
+
+test('shortcuts work after a slider was dragged; Down while muted keeps the volume', async () => {
+    const r = await withApp(media(CLIP), `
+        const slider = document.getElementById('volumeSlider');
+        v.volume = 0.3; slider.focus();
+        slider.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
+        const focused = document.activeElement === slider;
+        document.getElementById('muteBtn').click();
+        document.dispatchEvent(new KeyboardEvent('keydown', { code: 'ArrowDown', key: 'ArrowDown', bubbles: true }));
+        document.getElementById('muteBtn').click();
+        return { focused, muted: v.muted, volume: v.volume, time: [59, 3599, 5000].map(formatTime) };`);
+    assert.deepStrictEqual(r, { focused: false, muted: false, volume: 0.3, time: ['0:59', '59:59', '1:23:20'] });
 });

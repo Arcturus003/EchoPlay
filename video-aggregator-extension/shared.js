@@ -1,5 +1,8 @@
 // Pure helpers shared by background.js, the popup and the unit test.
 
+// Text in the browser's language (_locales/). The unit tests have no chrome.i18n: there the key itself comes back.
+const i18n = (key) => globalThis.chrome?.i18n?.getMessage(key) || key;
+
 // Chooses which stream seen on a tab to open.
 // list: [{ url, type: 'hls' | 'mp4', size }] in the order they were seen. Always the best quality on offer.
 const pathParts = (url) => new URL(url).pathname.split('/');
@@ -88,7 +91,7 @@ function withReferer(referer, run) {
 // found by scanning every frame. Returns { url, type } or { error }.
 async function findVideo(tab) {
   // youtube.js is empty in the Chrome Web Store edition
-  if (isYouTubeVideo(tab.url || '')) return typeof youTubeStream === 'function' ? youTubeStream(tab.url) : { error: 'YouTube videoları açılamıyor.' };
+  if (isYouTubeVideo(tab.url || '')) return typeof youTubeStream === 'function' ? youTubeStream(tab.url) : { error: i18n('errYouTube') };
   const streams = await capturedStreams(tab.id);
   const best = pickStream(streams);
   if (best?.type === 'hls') {
@@ -103,12 +106,12 @@ async function findVideo(tab) {
   if (best) return best;
   try {
     const results = await chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, files: ['content.js'] });
-    if (results.some(r => r.result && r.result.url === 'DRM')) return { error: 'DRM korumalı video: EchoPlay oynatamaz.' };
+    if (results.some(r => r.result && r.result.url === 'DRM')) return { error: i18n('errDrm') };
     const found = results.map(r => r.result).filter(r => r && r.type !== 'error');
     return found.find(r => r.type === 'video') || found.find(r => r.type === 'iframe')
-      || { error: 'Sayfada video bulunamadı. Videoyu 1-2 saniye oynatıp tekrar deneyin.' };
+      || { error: i18n('errNoVideo') };
   } catch (e) {
-    return { error: 'Bu sayfaya erişilemiyor (tarayıcı sayfası veya kısıtlı site).' };
+    return { error: i18n('errNoAccess') };
   }
 }
 
@@ -167,7 +170,7 @@ async function openInDesktop(tab, url, type, sub, referer) {
   let r;
   try { r = await chrome.runtime.sendNativeMessage('com.echoplay.youtube', { action: 'openDesktop', link }); } catch (e) {}
   if (r && r.ok) return {};
-  if (r && r.error) return { error: r.error };
+  if (r && r.error) return { error: i18n(r.error) + (r.detail ? ` (${r.detail})` : '') };
   await chrome.tabs.update(tab.id, { url: link });
   return {};
 }

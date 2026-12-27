@@ -30,7 +30,7 @@ test('conversion decisions for each codec mix', async () => {
         [CLIP, true, false, 1, 3],
         ['04_ToS klip - HEVC 10bit + EAC3.mkv', true, true, 1, 0],
         ['05_ToS klip - AV1 + Opus.webm', false, false, 1, 0],         // plays directly; streamed, AV1 is copied, not re-encoded
-        ['06_ToS klip - VP9 + AC3.mkv', true, true, 1, 0],
+        ['06_ToS klip - VP9 + AC3.mkv', true, false, 1, 0],           // VP9 is copied too
         ['07_ToS klip - iki ses DTS + AAC.mkv', true, false, 2, 0],   // first track DTS
     ];
     for (const [file, transmux, transcode, audio, subs] of cases) {

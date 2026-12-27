@@ -7,9 +7,18 @@
     'use strict';
 
     function attachHlsErrorRecovery(hls, onFeedback) {
-        let retrying = false;
+        let retrying = false, recoveries = 0, lastRecovery = 0, unreadable = 0, played = false;
+        hls.on(Hls.Events.BUFFER_APPENDED, () => { played = true; });
         hls.on(Hls.Events.FRAG_LOADED, () => { retrying = false; });
         hls.on(Hls.Events.ERROR, function(event, data) {
+            // A codec hls.js doesn't know (MPEG-2) is no fatal error to it: it skips piece after piece in silence
+            if (!data.fatal && !played && data.details === Hls.ErrorDetails.FRAG_PARSING_ERROR && data.frag?.type === 'main') {
+                const pieces = hls.levels[data.frag.level]?.details?.fragments.length || 3;
+                if (++unreadable < Math.min(3, pieces) * hls.levels.length) return;
+                if (onFeedback) onFeedback('<i class="ph-bold ph-warning-circle"></i> Video formatı/codec desteklenmiyor');
+                hls.destroy();
+                return;
+            }
             if (data.fatal) {
                 switch (data.type) {
                     case Hls.ErrorTypes.NETWORK_ERROR:
@@ -26,7 +35,16 @@
                         hls.destroy();
                         break;
                     case Hls.ErrorTypes.MEDIA_ERROR:
+                        if (Date.now() - lastRecovery > 30000) recoveries = 0;
+                        // No rendition this device can decode, or the same error right after every recovery
+                        if (data.details === Hls.ErrorDetails.MANIFEST_INCOMPATIBLE_CODECS_ERROR || recoveries >= 3) {
+                            if (onFeedback) onFeedback('<i class="ph-bold ph-warning-circle"></i> Video formatı/codec desteklenmiyor');
+                            hls.destroy();
+                            break;
+                        }
                         console.log('[MediaStreamAdapter] HLS Medya Hatası kurtarılıyor...', data);
+                        recoveries++;
+                        lastRecovery = Date.now();
                         hls.recoverMediaError();
                         break;
                     default:

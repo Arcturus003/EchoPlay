@@ -94,7 +94,18 @@ test('YouTube video pages go to the native helper, other YouTube pages do not', 
 
 // shared.js alone, without youtube.js, is what the store package has
 test('Chrome Web Store edition: a YouTube page gives a message, not a video', async () => {
-    assert.deepStrictEqual(await findVideo({ url: 'https://www.youtube.com/watch?v=abc' }), { error: 'YouTube videoları açılamıyor.' });
+    assert.deepStrictEqual(await findVideo({ url: 'https://www.youtube.com/watch?v=abc' }), { error: 'errYouTube' });
+});
+
+test('every text the extension asks for exists in both languages', () => {
+    const fs = require('node:fs'), dir = path.join(path.dirname(HOST), '..');
+    const read = (f) => fs.readFileSync(path.join(dir, f), 'utf8');
+    const [tr, en] = ['tr', 'en'].map(l => JSON.parse(read(`_locales/${l}/messages.json`)));
+    assert.deepStrictEqual(Object.keys(tr), Object.keys(en));
+    const used = [['shared.js', /i18n\('(\w+)'\)/g], ['background.js', /i18n\('(\w+)'\)/g], ['popup.js', /i18n\('(\w+)'\)/g],
+        ['popup.html', /data-i18n="(\w+)"/g], ['manifest.json', /__MSG_(\w+)__/g], ['native-host/host.js', /'(err[A-Z]\w+)'/g]]
+        .flatMap(([f, re]) => [...read(f).matchAll(re)].map(m => m[1]));
+    assert.deepStrictEqual([...new Set(used)].sort(), Object.keys(tr).sort());
 });
 
 test('YouTube helper prefers the HLS master over muxed and video-only files', () => {
@@ -145,7 +156,7 @@ test('without a master playlist the extension never picks the audio rendition (n
 
 test('desktop hand-off: the helper opens only echoplay://open links', async () => {
     for (const link of ['https://evil.example/', 'file:///C:/Windows/notepad.exe', 'echoplay://open?url=x" & calc', 'echoplay://open?url=x,/select,C:\\Windows', 42])
-        assert.match((await ask({ action: 'openDesktop', link })).error, /Geçersiz EchoPlay/, String(link));
+        assert.match((await ask({ action: 'openDesktop', link })).error, /^errBadLink$/, String(link));
 });
 
 test('desktop hand-off: the registered echoplay command gets the link in place of %1', () => {
@@ -167,8 +178,8 @@ test('openDesktop falls back to Windows protocol activation when the registry ha
 });
 
 test('YouTube helper answers over native messaging and runs yt-dlp only for YouTube', async () => {
-    assert.match((await ask({ url: 'https://evil.example/watch?v=abc' })).error, /YouTube/);
-    assert.match((await ask({ url: 'https://www.youtube.com/watch?v=abc' }, { ECHOPLAY_YTDLP: path.join(__dirname, 'no-such-ytdlp') })).error, /yt-dlp bulunamad/);
+    assert.match((await ask({ url: 'https://evil.example/watch?v=abc' })).error, /^onlyYouTube$/);
+    assert.match((await ask({ url: 'https://www.youtube.com/watch?v=abc' }, { ECHOPLAY_YTDLP: path.join(__dirname, 'no-such-ytdlp') })).error, /^noYtdlp$/);
 });
 
 test('buildDesktopUrl encodes stream URL, site referer, title and YouTube subtitle into echoplay://', () => {
@@ -248,4 +259,27 @@ test('overlapping HLS probes each keep their site rule until the response arrive
     assert.deepStrictEqual(results.map(r => r.url), masters);
     assert.deepStrictEqual(observed, [[masters[0], tabs[0].url], [masters[1], tabs[1].url]]);
     assert.strictEqual(referer, '');
+});
+
+test('a stream cut into .mp4 pieces does not push its own playlist out of the tab\'s list', async () => {
+    const event = { addListener() {} }, noop = async () => {}, data = {};
+    let capture;
+    const chrome = {
+        webRequest: { onHeadersReceived: { addListener(fn) { capture = fn; } } }, tabs: { onUpdated: event, onRemoved: event },
+        storage: { session: { get: async () => structuredClone(data), set: async v => Object.assign(data, structuredClone(v)) },
+            local: { get: async () => ({ pageButton: false }) } },
+        action: { setBadgeText: noop, setBadgeBackgroundColor: noop, setBadgeTextColor: noop },
+        declarativeNetRequest: { updateSessionRules: noop }, runtime: { onMessage: event, onInstalled: event },
+        commands: { onCommand: event }, contextMenus: { onClicked: event }
+    };
+    const script = require('node:fs').readFileSync(path.join(path.dirname(HOST), '../background.js'), 'utf8');
+    require('node:vm').runInNewContext(script, { chrome, importScripts() {}, URL, AbortSignal, fetch: async () => ({ ok: false }) });
+    for (const name of ['master.m3u8', ...Array.from({ length: 60 }, (_, i) => `seg-${i}.mp4`)]) {
+        capture({ tabId: 1, url: 'https://cdn.example/v/' + name, statusCode: 200 });
+        await new Promise(resolve => setImmediate(resolve));
+    }
+    const list = data.tabVideoUrls[1];
+    assert.strictEqual(list.length, 50);
+    assert.strictEqual(pickStream(list).url, 'https://cdn.example/v/master.m3u8');
+    assert.strictEqual(list.at(-1).url, 'https://cdn.example/v/seg-59.mp4');
 });

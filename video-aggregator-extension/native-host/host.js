@@ -1,5 +1,5 @@
 // Native messaging host: the extension sends a YouTube page URL, this answers with a stream the
-// player can open. YouTube's own page only has SABR streams and the embed refuses extension pages
+// player can open. Errors are codes the extension puts into words (youtube.js, _locales/), with an optional detail. YouTube's own page only has SABR streams and the embed refuses extension pages
 // (error 153), so like a download manager the work is done outside the browser, by yt-dlp.
 const { execFile, spawn } = require('node:child_process');
 
@@ -16,7 +16,7 @@ function pick(info) {
   const muxed = formats.filter(f => f.url && f.vcodec && f.vcodec !== 'none' && f.acodec && f.acodec !== 'none' && /^https?$/.test(f.protocol || 'https'))
     .sort((a, b) => (b.height || 0) - (a.height || 0));
   if (muxed[0]) return { url: muxed[0].url, type: 'mp4', title: info.title || '', sub };
-  return { error: 'Bu video için oynatılabilir akış bulunamadı.' };
+  return { error: 'noStream' };
 }
 
 // The video's own captions, Turkish first: written ones, then speech recognition in Turkish
@@ -36,12 +36,12 @@ function pickSubtitle(info) {
 function resolve(pageUrl) {
   return new Promise((done) => {
     let u;
-    try { u = new URL(pageUrl); } catch (e) { return done({ error: 'Geçersiz adres.' }); }
+    try { u = new URL(pageUrl); } catch (e) { return done({ error: 'badUrl' }); }
     // Only YouTube pages: this runs a program on the user's machine with the URL as its argument
-    if (!/^https?:$/.test(u.protocol) || !YOUTUBE.test(u.hostname)) return done({ error: 'Yalnızca YouTube adresleri desteklenir.' });
+    if (!/^https?:$/.test(u.protocol) || !YOUTUBE.test(u.hostname)) return done({ error: 'onlyYouTube' });
     execFile(YTDLP, ['-J', '--no-warnings', '--no-playlist', '--', u.href], { maxBuffer: 64 * 1024 * 1024, timeout: 60000, windowsHide: true }, (err, stdout, stderr) => {
-      if (err) return done({ error: err.code === 'ENOENT' ? 'yt-dlp bulunamadı (PATH).' : 'yt-dlp: ' + String(stderr || err.message).trim().split('\n').pop() });
-      try { done(pick(JSON.parse(stdout))); } catch (e) { done({ error: 'yt-dlp çıktısı okunamadı.' }); }
+      if (err) return done(err.code === 'ENOENT' ? { error: 'noYtdlp' } : { error: 'ytdlp', detail: String(stderr || err.message).trim().split('\n').pop() });
+      try { done(pick(JSON.parse(stdout))); } catch (e) { done({ error: 'badOutput' }); }
     });
   });
 }
@@ -69,14 +69,14 @@ function launchCommand(regOutput, link) {
 
 function openDesktop(link) {
   return new Promise((done) => {
-    if (typeof link !== 'string' || !/^echoplay:\/\/open\?/i.test(link) || /[",\s]/.test(link)) return done({ error: 'Geçersiz EchoPlay bağlantısı.' });
+    if (typeof link !== 'string' || !/^echoplay:\/\/open\?/i.test(link) || /[",\s]/.test(link)) return done({ error: 'errBadLink' });
     execFile('reg', ['query', PROTOCOL_KEY, '/ve'], { windowsHide: true }, (err, stdout) => {
       const cmd = launchCommand(err ? '' : stdout, link);
       try {
         const p = spawn(cmd.exe, cmd.args, { detached: true, stdio: 'ignore' });
-        p.on('error', e => done({ error: 'EchoPlay açılamadı: ' + e.message }));
+        p.on('error', e => done({ error: 'errLaunch', detail: e.message }));
         p.on('spawn', () => { p.unref(); done({ ok: true }); });
-      } catch (e) { done({ error: 'EchoPlay açılamadı: ' + e.message }); }
+      } catch (e) { done({ error: 'errLaunch', detail: e.message }); }
     });
   });
 }

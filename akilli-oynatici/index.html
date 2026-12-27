@@ -155,7 +155,6 @@
             top: 50%; left: 50%; font-variant-numeric: tabular-nums;
             transform: translate(-50%, -45%); pointer-events: none;
         }
-        .control-text-btn { font-size: 14px !important; font-weight: 600; }
 
         .progress-bar-container {
             flex-grow: 1; height: 4px; background: rgba(255,255,255,0.22);
@@ -230,15 +229,6 @@
         .sync-btn { justify-content: center; background: var(--accent-soft); color: var(--accent-text); font-weight: 600; font-size: 12.5px; }
         .sync-btn:hover { background: var(--accent-fill-hover); color: #fff; }
         .search-row { display: flex; gap: 6px; }
-        .text-input {
-            flex: 1; min-width: 0; padding: 7px 10px; border-radius: var(--radius-sm);
-            border: 1px solid var(--line-strong); background: var(--surface-2); color: var(--text); font-size: 12.5px;
-            user-select: text; -webkit-user-select: text; transition: border-color 0.15s;
-        }
-        .text-input::placeholder { color: var(--text-3); }
-        .text-input:focus { border-color: var(--accent); outline: none; }
-        .icon-btn { padding: 0 11px; border-radius: var(--radius-sm); border: 1px solid var(--line-strong); background: none; color: var(--text); font-size: 13px; transition: background 0.15s; }
-        .icon-btn:hover { background: var(--surface-2); }
         .ghost-btn { width: auto; flex: none; border: 1px solid var(--line-strong); font-size: 12.5px; padding: 6px 10px; color: var(--text); }
 
         #settingsMenu { width: 356px; padding: 0; }
@@ -1060,11 +1050,13 @@
 <script defer src="vendor/jassub/jassub.umd.js"></script>
 <script defer src="js/metadata.js"></script>
 <script defer src="js/subtitle-engine.js"></script>
+<script defer src="js/ass.js"></script>
 <script defer src="js/audio-sync.js"></script>
 <script defer src="js/media-stream.js"></script>
 <script defer src="js/player-main.js"></script>
 
 <script defer src="js/enhance.js"></script>
+<script defer src="js/history.js"></script>
 <script defer src="js/features.js"></script>
 </body>
 </html>

@@ -1,16 +1,6 @@
 // Bu fonksiyon sayfa bağlamında çalışır ve sonucu popup'a döner.
 (function() {
-  // 1. YouTube'da mıyız? Doğrudan YouTube sayfasındaysak embed linkine çevir.
-  const host = window.location.hostname;
-  if ((host === 'youtube.com' || host.endsWith('.youtube.com')) && window.location.pathname === '/watch') {
-    const urlParams = new URLSearchParams(window.location.search);
-    const videoId = urlParams.get('v');
-    if (videoId && /^[\w-]{11}$/.test(videoId)) {
-      return { type: 'iframe', url: 'https://www.youtube.com/embed/' + videoId };
-    }
-  }
-
-  // 2. <video> etiketleri: reklam/önizleme değil, ekrandaki en büyüğü (eşitse oynayanı) al
+  // 1. <video> etiketleri: reklam/önizleme değil, ekrandaki en büyüğü (eşitse oynayanı) al
   const area = (v) => { const r = v.getBoundingClientRect(); return r.width * r.height; };
   const videos = [...document.querySelectorAll('video')]
     .map(v => ({ v, src: v.currentSrc || v.src || (v.querySelector('source[src]') || {}).src || '' }))
@@ -25,7 +15,7 @@
     return src.startsWith('blob:') ? { type: 'iframe', url: window.location.href } : { type: 'video', url: src, referer: window.location.origin };
   }
 
-  // 3. İframeleri tara: Genellikle anime sitelerinde video oynatıcı en büyük iframe'dir.
+  // 2. İframeleri tara: Genellikle anime sitelerinde video oynatıcı en büyük iframe'dir.
   const iframes = Array.from(document.querySelectorAll('iframe'));
   let bestIframe = null;
   let maxArea = 0;
@@ -54,6 +44,6 @@
     return { type: 'iframe', url: bestIframe };
   }
 
-  // 4. Hiçbir şey bulunamadı
+  // 3. Hiçbir şey bulunamadı
   return { type: 'error', url: 'NOT_FOUND' };
 })();

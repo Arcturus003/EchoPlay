@@ -1,7 +1,7 @@
 // File name -> title / season / episode, as used for the title bar and the subtitle search.
 const test = require('node:test');
 const assert = require('node:assert');
-const { parse, aniSkip } = require('../../js/metadata.js');
+const { parse, aniSkip, nextEpisodeUrl } = require('../../js/metadata.js');
 
 const cases = {
     'anime fansub releases': [
@@ -19,6 +19,8 @@ const cases = {
         ['Jujutsu Kaisen 2. Sezon 5. Bölüm.mp4', 'Jujutsu Kaisen', 2, 5],
         ['One_Punch_Man_2.Sezon_12.Bölüm_720p.mp4', 'One Punch Man', 2, 12],
         ['Suikast Sınıfı 2. Sezon 1. Bölüm 1080p.mp4', 'Suikast Sınıfı', 2, 1],
+        ['Naruto Türkçe Altyazılı 5. Bölüm.mkv', 'Naruto', 1, 5],
+        ['Naruto izle online 5. Bölüm.mp4', 'Naruto', 1, 5],
         ['Re:Zero 1. Bölüm izle', 'Re:Zero', 1, 1],
         ['Steins;Gate 12. Bölüm', 'Steins;Gate', 1, 12],
     ],
@@ -37,6 +39,11 @@ const cases = {
         ['Show.EP05.mkv', 'Show', 1, 5],
         ['Show #05.mkv', 'Show', 1, 5],
         ['Show 05v2.mkv', 'Show', 1, 5],
+        ['Sword Art Online - 05.mkv', 'Sword Art Online', 1, 5],   // tag words that belong to the name
+        ['The Second Coming - 03.mkv', 'The Second Coming', 1, 3],
+        ['The Opus - 02.mkv', 'The Opus', 1, 2],
+        ['Frieren - 05 1080p WEB-DL Opus 2.0.mkv', 'Frieren', 1, 5],
+        ['Frieren - 05 1080p x265 Opus.mkv', 'Frieren', 1, 5],
         ['[Grp] Mob Psycho 100 - 05.mkv', 'Mob Psycho 100', 1, 5],   // the 100 is part of the name
     ],
     'films have no episode, and numbers in their title stay': [
@@ -84,6 +91,9 @@ test('chapter titles mark intro/ending/recap/preview to skip', () => {
     assert.deepStrictEqual(chapterSkips(ch, 1420).map(s => [s.type, s.start, s.end]),
         [['recap', 0, 40], ['op', 40, 130], ['ed', 1300, 1390], ['preview', 1390, 1420]]);
     assert.deepStrictEqual(chapterSkips([{ start: 0, end: 0, title: 'Chapter 1' }], 100), []);
+    for (const [title, type] of [['Açılış', 'op'], ['AÇILIŞ 1', 'op'], ['Kapanış', 'ed'], ['KAPANIŞ', 'ed'], ['Özet', 'recap']])
+        assert.deepStrictEqual(chapterSkips([{ start: 0, end: 90, title }], 100).map(s => s.type), [type], title);
+    assert.deepStrictEqual(chapterSkips([{ start: 0, end: 90, title: 'Açılışın Sırrı' }], 100), []);
 });
 
 test('remembered audio/subtitle choice picks the matching track in the next file', () => {
@@ -125,6 +135,16 @@ test('aniSkip: AniList id, then AniSkip times as skip segments; nothing on a mis
     assert.strictEqual(asked, 'Attack on Titan Season 2');   // else season 1's times cut into the story
     assert.deepStrictEqual(await aniSkip(reply(52991, found), 'Frieren', 0, 1, 1470), []);   // a special
     assert.deepStrictEqual(await aniSkip(reply(52991, found), 'Frieren', 1, 0, 1470), []);   // no episode number
+});
+
+test('next episode address: only the episode number changes, never the host or the query', () => {
+    for (const [src, ep, want] of [
+        ['https://cdn-1.example.com/Show.S01E01.mp4', 1, 'https://cdn-1.example.com/Show.S01E02.mp4'],
+        ['https://x.com/a/Show.S01E09.mp4?t=a-9', 9, 'https://x.com/a/Show.S01E10.mp4?t=a-9'],
+        ['https://x.com/show-5/index.m3u8', 5, 'https://x.com/show-6/index.m3u8'],
+        ['https://x.com/1/9-abc.mp4', 9, 'https://x.com/1/10-abc.mp4'],
+        ['http://10.0.0.1/clip.mp4', 1, 'http://10.0.0.1/clip.mp4'],
+    ]) assert.strictEqual(nextEpisodeUrl(src, ep), want);
 });
 
 test('a browser tab title gives the name before the site parts', () => {

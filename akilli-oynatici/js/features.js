@@ -1,6 +1,6 @@
 /**
  * EchoPlay player features layered on top of the main player script:
- * resume + history, next episode, OP/ED skip, screenshot, night mode, ASS/SSA
+ * next episode, OP/ED skip, screenshot, night mode, ASS/SSA
  * rendering, seek-bar thumbnails, audio delay, subtitle style, A-B loop,
  * frame stepping, sleep timer, chapters, a second subtitle and media keys. Uses the main script's globals (video,
  * currentLocalVideoPath, currentMeta, showFeedback, ...).
@@ -10,7 +10,6 @@
     const api = window.electronAPI || null;
     const desktop = !!(api && api.isElectron);
     const fb = (html) => showFeedback(html, window.innerWidth / 2);
-    const fmt = (s) => { s = Math.max(0, Math.floor(s)); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60; return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(x).padStart(2, '0'); };
     const store = {
         get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
         set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
@@ -33,9 +32,6 @@
     if (!Object.hasOwn(VideoEnhancer.LOOKS, settings.look)) settings.look = 'none';
     delete settings.subWinColor; delete settings.subWinOpacity;
     const saveSettings = () => store.set('echoplay:settings', settings);
-    const fileKey = f => api?.getPathForFile?.(f) || JSON.stringify([f.name, f.size, f.lastModified]);
-    let lastFile = null;
-    const mediaKey = () => currentLocalVideoPath || (lastFile ? fileKey(lastFile) : currentMeta?.displayTitle) || '';
 
     // ------------------------------------------------------------------ Interface language (start screen)
     // Each language in its own name: someone who can't read the current one still finds theirs
@@ -142,7 +138,7 @@
         toolsContent.innerHTML = [
             sec('tplay', 'Oynatma', [
                 // Next-episode and audio-delay need the desktop app (folder access, ffmpeg)
-                desktop || playlist.length ? row('Otomatik sonraki video', btn('autonext', settings.autoNext ? 'Açık' : 'Kapalı', settings.autoNext)) : '',
+                desktop || watch.playlist.length ? row('Otomatik sonraki video', btn('autonext', settings.autoNext ? 'Açık' : 'Kapalı', settings.autoNext)) : '',
                 desktop ? row('Opening/ending otomatik atla', btn('autoskip', settings.autoSkip ? 'Açık' : 'Kapalı', settings.autoSkip)) : '',
                 row('Atlama süresi' + hint('← →'), SKIP_SECS.map(n => btn('skip' + n, n + ' sn', settings.skipSecs === n)).join('')),
                 chapters.length ? row(`Bölüm${hint('PgUp/PgDn')}`, btn('chap-', '<i class="ph-bold ph-skip-back"></i>') + btn('chap+', '<i class="ph-bold ph-skip-forward"></i>')) : '',
@@ -410,43 +406,6 @@
     }
     // Show/hide of the controls moves the cue box: high-placed cues follow at once
     new MutationObserver(syncTopLift).observe(videoWrapper, { attributes: true, attributeFilter: ['class'] });
-    // The script line by line. Style and Dialogue rows also get their columns by name; every other line is just { line }.
-    function assRows(content) {
-        let sec = '', styleCols = null, eventCols = null;
-        return content.split(/\r?\n/).map(line => {
-            const t = line.trim(), colon = line.indexOf(':') + 1, kind = t.slice(0, t.indexOf(':') + 1).toLowerCase();
-            if (/^\[.*\]$/.test(t)) sec = t.toLowerCase();
-            const parts = line.slice(colon).split(',');
-            if (kind === 'format:') {
-                const names = parts.map(x => x.trim().toLowerCase());
-                if (sec.includes('styles')) styleCols = names; else if (sec === '[events]') eventCols = names;
-            }
-            const cols = kind === 'style:' ? styleCols : kind === 'dialogue:' ? eventCols : null;
-            if (!cols) return { line };
-            // The last column (Text) may hold commas itself
-            const v = parts.slice(0, cols.length - 1).concat(parts.slice(cols.length - 1).join(','));
-            const get = (name) => (v[cols.indexOf(name)] || '').trim();
-            return {
-                line, kind, get, has: (name) => cols.includes(name),
-                style: get(kind === 'style:' ? 'name' : 'style').replace(/^\*/, ''),
-                with(changes) {   // the same row with some columns replaced; a column the script lacks is left out
-                    const out = v.slice();
-                    for (const k of Object.keys(changes)) if (cols.includes(k)) out[cols.indexOf(k)] = String(changes[k]);
-                    return line.slice(0, colon) + out.join(',');
-                }
-            };
-        });
-    }
-    const mostUsed = (uses) => Object.keys(uses).sort((a, b) => uses[b] - uses[a])[0];
-    // Bottom margin of the most used bottom-aligned dialogue style, in script pixels
-    function assMarginV(rows) {
-        const styles = {}, uses = {};
-        for (const r of rows) {
-            if (r.kind === 'style:' && +r.get('alignment') >= 1 && +r.get('alignment') <= 3) styles[r.style] = +r.get('marginv') || 0;
-            else if (r.kind === 'dialogue:' && r.style in styles) uses[r.style] = (uses[r.style] || 0) + 1;
-        }
-        return styles[mostUsed(uses)] || 0;
-    }
     const cueStyle = document.createElement('style');
     document.head.appendChild(cueStyle);
     // Text subtitles only: ASS carries its own fonts. Fonts every Windows install has.
@@ -482,7 +441,6 @@
         ['kutu', 'Kutulu', { subFont: 'arial', subBold: false, subColor: '#ffffff', subOpacity: 100, subEdge: 'none', subBgColor: '#000000', subBgOpacity: 75 }],
         ['sari', 'Sarı', { subFont: 'verdana', subBold: true, subColor: '#ffeb3b', subOpacity: 100, subEdge: 'outline', subEdgeColor: '#000000', subBgOpacity: 0 }]];
     const subFont = () => SUB_FONTS.find(f => f[0] === settings.subFont) || SUB_FONTS[0];
-    const subFontStack = () => subFont()[2];
     const rgba = (hex, pct) => { const n = parseInt(hex.slice(1), 16); return `rgba(${n >> 16}, ${(n >> 8) & 255}, ${n & 255}, ${pct / 100})`; };
     // In em, so the edge follows the text size (mini player included)
     function subShadow(s = settings) {
@@ -503,40 +461,7 @@
             + ` font-variant: ${variant || 'normal'}; color: ${rgba(s.subColor, s.subOpacity)};`
             + ` background: ${rgba(s.subBgColor, s.subBgOpacity)}; text-shadow: ${subShadow(s)};`;
     }
-    // ASS is drawn by libass, which never sees the CSS above: its dialogue styles get the same look written into
-    // the script. Dialogue = styles of lines that are neither placed (\pos, \move) nor karaoke; signs and songs keep theirs.
-    const assColour = (hex, pct) => '&H' + [Math.round(255 * (1 - pct / 100)), parseInt(hex.slice(5, 7), 16), parseInt(hex.slice(3, 5), 16), parseInt(hex.slice(1, 3), 16)]
-        .map(n => n.toString(16).padStart(2, '0')).join('').toUpperCase();
-    function styleAss(content, rows = assRows(content)) {
-        // Orijinal keeps the release's look; the Alt/Üst position still applies
-        const keepLook = settings.subAss === 'original', top = settings.subPos === 'top';
-        if (keepLook && !top) return content;
-        const uses = {}, fontOf = {};
-        for (const r of rows) {
-            if (r.kind === 'style:') fontOf[r.style] = r.get('fontname');
-            else if (r.kind === 'dialogue:' && !/\\(pos|move)\(|\\[kK][fo]?\d/.test(r.get('text'))) uses[r.style] = (uses[r.style] || 0) + 1;
-        }
-        // The release's dialogue font is the one of its most used style: Default, Internal, Flashback, Top... share it
-        const main = mostUsed(uses);
-        const font = subFont()[2].split(',')[0].replace(/'/g, '').trim();
-        return rows.map(r => {
-            if (r.kind !== 'style:' || main === undefined || fontOf[r.style] !== fontOf[main]) return r.line;
-            // Üst: bottom-aligned dialogue (an1-3) moves to the same spot at the top (an7-9)
-            const al = +r.get('alignment'), place = top && al >= 1 && al <= 3 ? { alignment: al + 6 } : {};
-            if (keepLook) return r.with(place);
-            const fs = Math.round((+r.get('fontsize') || 20) * settings.subSize / 100);
-            const px = (x) => Math.round(fs * x * 10) / 10;
-            const colour = assColour(settings.subColor, settings.subOpacity), e = settings.subEdge, ec = settings.subEdgeColor;
-            const [outline, shadow, alpha] = { none: [0, 0, 100], outline: [0.075, 0.03, 100], shadow: [0, 0.07, 90], raised: [0, 0.05, 100],
-                depressed: [0.03, 0, 100], glow: [0.11, 0, 45] }[e] || [0, 0, 100];
-            return r.with({
-                ...place, fontname: font, fontsize: fs, bold: settings.subBold ? -1 : 0, primarycolour: colour, secondarycolour: colour,
-                ...(settings.subBgOpacity   // an opaque box: libass paints it in the outline colour, padded by the outline width
-                    ? { borderstyle: 3, outlinecolour: assColour(settings.subBgColor, settings.subBgOpacity), outline: px(0.12), shadow: 0 }
-                    : { borderstyle: 1, outline: px(outline), shadow: px(shadow), outlinecolour: assColour(ec, alpha), backcolour: assColour(ec, e === 'outline' ? 60 : alpha) })
-            });
-        }).join('\n');
-    }
+    const styleAss = (content, rows) => AssText.style(content, settings, subFont()[2].split(',')[0].replace(/'/g, '').trim(), rows);
     // Reload the script and draw it now: while paused libass would only redraw on the next seek
     // The picked font as bytes, once per renderer: libass in the worker cannot see installed fonts
     const sysFont = (id) => (settings.subAss !== 'original' && desktop && api.systemFont ? api.systemFont(id).catch(() => []) : Promise.resolve([]));
@@ -681,503 +606,17 @@
     });
     applySubStyle();
 
-    // ------------------------------------------------------------------ Resume + history
-    // Desktop keeps this in userData/watch-state.json (survives crashes); web uses localStorage
-    let state = { positions: store.get('echoplay:positions', {}), history: store.get('echoplay:history', []) };
-    let stateLoaded = !(desktop && api.loadState);
-    // The file can be locked for a moment (backup, virus scan)
-    const readState = (tries) => api.loadState().catch(e => tries > 1 ? new Promise(r => setTimeout(r, 500)).then(() => readState(tries - 1)) : Promise.reject(e));
-    const stateReady = desktop && api.loadState
-        ? readState(6)
-            .then(s => { state = { positions: s.positions || {}, history: s.history || [], subs: s.subs || {}, folders: s.folders || [] }; stateLoaded = true; restorePrefs(s.prefs); })
-            // stateLoaded stays false: saving now would replace the history that couldn't be read
-            .catch(() => fb('<i class="ph-bold ph-warning"></i> İzleme geçmişi okunamadı, bu oturumda kaydedilmeyecek'))
-        : Promise.resolve();
-    // Settings live in localStorage, which goes with the app; they ride along in the state file so a
-    // reinstall (Android keeps a copy in Documents/) gets them back
-    const PREF_KEYS = ['echoplay:settings'];
-    function restorePrefs(prefs) {
-        // Once per install, and only from a copy that has settings (a fresh install's state has none yet)
-        if (!prefs || !Object.keys(prefs).length || localStorage.getItem('echoplay:prefsRestored')) return;
-        localStorage.setItem('echoplay:prefsRestored', '1');
-        // Settings already here are this install's own and newer than the copy: only a reinstall has none
-        if (localStorage.getItem('echoplay:settings') !== null) return;
-        let changed = false;
-        for (const k of PREF_KEYS) {
-            if (typeof prefs[k] === 'string' && localStorage.getItem(k) !== prefs[k]) { localStorage.setItem(k, prefs[k]); changed = true; }
+    // Watch history, resume, start screen, folder playlist (history.js)
+    const watch = createWatchHistory({
+        api, desktop, fb, store, settings, hideEndCard, onNewMedia, refreshPlaylist,
+        // A file the user opens stops the countdown to the next one, and starts without the last one's audio delay
+        onUserFile() {
+            if (autoNextTimer || !endCard.hidden) cancelAutoNext();
+            if (delayTimer) { clearTimeout(delayTimer); delayTimer = null; }
+            audioDelay = 0; window.echoAudioDelay = 0;   // before the new file's stream is asked for: it is built with this delay
         }
-        if (changed) location.reload();   // settings are read once at start
-    }
-    let retrySave, saveFailed = false;
-    async function persistState(sync, retry = true) {
-        if (!stateLoaded) return;
-        if (desktop && api.saveState) {
-            const prefs = {};
-            for (const k of PREF_KEYS) { const v = localStorage.getItem(k); if (v !== null) prefs[k] = v; }
-            clearTimeout(retrySave);
-            try {
-                if (!await api.saveState({ ...state, prefs }, sync)) throw new Error('state-save');
-                saveFailed = false;
-            } catch (err) {
-                if (!stateLoaded) return;
-                if (!saveFailed) fb('<i class="ph-bold ph-warning"></i> İzleme geçmişi kaydedilemedi');
-                saveFailed = true;
-                if (retry && !sync) retrySave = setTimeout(() => persistState(false, false), 2000);
-            }
-        }
-        else { store.set('echoplay:positions', state.positions); store.set('echoplay:history', state.history); }
-    }
-
-    // Splash "reset everything": history, positions, subtitles, settings and caches. Reload starts clean.
-    document.getElementById('resetAllBtn').addEventListener('click', async (e) => {
-        e.stopPropagation();
-        const yes = await askConfirm({
-            title: 'Tüm veriler silinsin mi?',
-            text: 'Geçmiş, kaldığın yerler, altyazılar ve tüm ayarlar silinir. Videolarına dokunulmaz. Bu geri alınamaz.',
-            ok: 'Hepsini sil'
-        });
-        if (!yes) return;
-        await stateReady;
-        const wasLoaded = stateLoaded;
-        stateLoaded = false;   // the save on unload must not write the old state back
-        clearTimeout(retrySave);
-        let reset;
-        try {
-            if (api && api.resetAll) reset = await api.resetAll();
-            else if (desktop && api.saveState) reset = await api.saveState({}, true);
-            if (reset === false) throw new Error('reset-all');
-        } catch (err) {
-            stateLoaded = wasLoaded;
-            fb('<i class="ph-bold ph-warning"></i> Tüm veriler silinemedi');
-            return;
-        }
-        try { localStorage.clear(); } catch (err) {
-            fb('<i class="ph-bold ph-warning"></i> Tüm veriler silinemedi');
-            return;
-        }
-        if (reset === 'pending') alert(I18n.t('Yerel veriler silindi. Yedek, dosya erişimi sağlandığında silinecek.'));
-        location.reload();
     });
-
-    function resumeTime(key, duration) {
-        const t = state.positions[key];
-        return Number.isFinite(t) && t > 15 && Number.isFinite(duration) && t < duration - 30 ? t : 0;
-    }
-    window.echoHooks.initialPlayback = async (path, meta) => {
-        await stateReady;
-        const tracks = meta.audioTracks || [];
-        const index = tracks.indexOf(MediaName.pickTrack(tracks, settings.audioTrack));
-        return { start: resumeTime(path, meta.duration), index: Math.max(0, index) };
-    };
-    let resumedKey = null;
-    // The file the video element holds now. Opening another file changes the path (and title) before the
-    // old video stops playing; saving under those would give the old position to the new file.
-    let loaded = null;   // { key, path, title }
-    let lastSave = 0;
-    function savePosition(force, sync) {
-        const key = loaded && loaded.key;
-        if (!key || !isFinite(video.duration) || video.duration < 60 || resumeWaiting(key)) return;
-        if (!force && Date.now() - lastSave < 5000) return;
-        lastSave = Date.now();
-        const finished = video.currentTime > video.duration - 30;
-        // Re-insert so keys stay in last-saved order: episodes left during the ending are never deleted, so cap them
-        delete state.positions[key];
-        if (!finished) state.positions[key] = video.currentTime;
-        const posKeys = Object.keys(state.positions);
-        for (const k of posKeys.slice(0, Math.max(0, posKeys.length - 500))) delete state.positions[k];
-        // The folder remembers its last episode really watched itself: the history (100 entries) forgets it
-        const folder = loaded.path && (finished || video.currentTime >= 60) && (state.folders || []).find(f => f.dir === dirOf(loaded.path));
-        if (folder) folder.last = { key, done: finished, title: loaded.title, t: video.currentTime };
-        state.history = state.history.filter(h => h.key !== key);
-        state.history.unshift({ key, path: loaded.path, title: loaded.title, t: video.currentTime, dur: video.duration, done: finished, ts: Date.now() });
-        state.history = state.history.slice(0, 100);   // the start screen shows the newest 5; deleting one pulls the next older in
-        // The subtitle and its shift, so reopening the file doesn't undo the user's sync
-        if (parsedDialogues.length || currentSubFile) {
-            state.subs = state.subs || {};
-            delete state.subs[key];   // re-insert: keys stay in last-saved order for the cap below
-            // file: a subtitle loaded from disk, by its path (a browser upload has only a name: not kept)
-            const file = /^([a-z]:)?[\\/]/i.test(currentSubFile) ? currentSubFile : undefined;
-            state.subs[key] = { sig: subSignature(), offset: subtitleSyncOffset, scale: subtitleScale, file };
-            const keys = Object.keys(state.subs);
-            for (const k of keys.slice(0, Math.max(0, keys.length - 200))) delete state.subs[k];
-        }
-        persistState(sync);
-    }
-    video.addEventListener('timeupdate', () => savePosition(false));
-    video.addEventListener('pause', () => savePosition(true));
-    window.addEventListener('beforeunload', () => savePosition(true, true));
-
-    // A file that fails to play directly is reloaded through the ffmpeg stream right after the resume
-    // seek, starting at 0 again. Until playback reaches the resume point, seek there on such a reload
-    // and don't let the early position overwrite the saved one.
-    video.addEventListener('seeked', () => {
-        if (resumePending && Math.abs(video.currentTime - resumePending.t) < 5) resumePending = null;
-    });
-    let resumePending = null;   // { key, t, until }
-    const resumeWaiting = (key) => resumePending && resumePending.key === key && Date.now() < resumePending.until
-        && video.currentTime < resumePending.t - 5;
-
-    video.addEventListener('loadedmetadata', async () => {
-        const key = mediaKey();
-        if (key && key === resumedKey) {   // same file reloaded (fallback stream, audio switch, delay change)
-            if (resumeWaiting(key)) video.currentTime = resumePending.t;
-            return;
-        }
-        if (!key) return;
-        resumedKey = key;
-        loaded = { key, path: currentLocalVideoPath || '', title: currentMeta ? currentMeta.displayTitle : key };
-        resumePending = null;
-        hideEndCard();
-        onNewMedia();
-        refreshPlaylist();
-        await stateReady;
-        if (key !== resumedKey) return;
-        const t = resumeTime(key, video.duration);
-        if (t) {
-            resumePending = { key, t, until: Date.now() + 30000 };
-            const bar = document.getElementById('progressContainer');
-            bar.classList.add('slide');
-            setTimeout(() => bar.classList.remove('slide'), 900);
-            video.currentTime = t;
-            fb(`<i class="ph-bold ph-clock-counter-clockwise"></i> Kaldığın yerden: ${fmt(t)}`);
-        }
-        // The audio language picked in an earlier file of the series. After the resume seek: the switch
-        // reloads the video at the position it reads, and read before the seek that is the start.
-        if (!desktop || !currentLocalVideoPath || key !== resumedKey) return;
-        const audio = currentMediaTracks.audioTracks || [];
-        const at = MediaName.pickTrack(audio, settings.audioTrack), ai = audio.indexOf(at);
-        if (ai > 0 && ai !== activeAudioTrackIndex) switchAudioTrack(at, ai, true);
-    });
-
-    function renderHistory() {
-        const splash = document.getElementById('splashScreen');
-        if (!splash || !desktop) return;
-        let box = document.getElementById('historyList');
-        if (!box) {
-            box = document.createElement('div');
-            box.id = 'historyList';
-            splash.appendChild(box);
-        }
-        const hist = state.history.filter(h => h.path);
-        const folders = (state.folders || []).slice(0, 6);
-        folderItems.clear();   // folders may have changed since the last time the screen was drawn
-        box.innerHTML = '';
-        splash.classList.toggle('has-history', hist.length > 0 || folders.length > 0);
-        box.classList.toggle('two', folders.length > 0 && hist.length > 0);
-        // The 5 most recently played videos, switchable with the arrows or their names under the card
-        const recent = hist.slice(0, 5);
-        if (recent.length) box.appendChild(resumeDeck(recent, folders));
-        const shelf = (title) => {
-            const sec = document.createElement('section');
-            sec.innerHTML = `<h2 class="history-title">${title}</h2><div class="shelf"></div>`;
-            box.appendChild(sec);
-            return sec.lastChild;
-        };
-        if (folders.length) {
-            const row = shelf('Klasörler');
-            folders.forEach(f => {
-                // A button can't hold another: the card and its remove cross sit side by side in a slot
-                const slot = document.createElement('div');
-                slot.className = 'folder-slot';
-                const x = document.createElement('button');
-                x.className = 'folder-remove';
-                x.title = x.ariaLabel = `${showName(f.dir)} klasörünü kaldır`;
-                x.innerHTML = '<i class="ph-bold ph-x" aria-hidden="true"></i>';
-                x.onclick = (e) => {
-                    e.stopPropagation();
-                    askConfirm({
-                        title: `${showName(f.dir)} listeden kaldırılsın mı?`,
-                        text: 'Klasördeki dosyalar silinmez, yalnızca bu listeden çıkar.',
-                        ok: 'Kaldır'
-                    }).then((yes) => {
-                        if (!yes) return;
-                        state.folders = state.folders.filter(o => o.dir !== f.dir);
-                        persistState();
-                        renderHistory();
-                    });
-                };
-                const reset = document.createElement('button');
-                reset.className = 'folder-remove folder-reset';
-                reset.title = reset.ariaLabel = `${showName(f.dir)} izleme geçmişini sıfırla`;
-                reset.innerHTML = '<i class="ph-bold ph-arrow-counter-clockwise" aria-hidden="true"></i>';
-                reset.onclick = async (e) => {
-                    e.stopPropagation();
-                    if (!await askConfirm({
-                        title: reset.title,
-                        text: 'Bu klasördeki tüm bölümlerin ilerlemesi ve altyazı tercihleri silinir. Videolar korunur.',
-                        ok: 'Sıfırla'
-                    })) return;
-                    state.history = state.history.filter(h => !h.path || dirOf(h.path) !== f.dir);
-                    for (const map of [state.positions, state.subs || {}]) {
-                        for (const key of Object.keys(map)) if (dirOf(key) === f.dir) delete map[key];
-                    }
-                    if (loaded?.path && dirOf(loaded.path) === f.dir) loaded = null;
-                    delete f.last;
-                    delete f.shownCount;
-                    persistState();
-                    renderHistory();
-                };
-                slot.append(folderCard(f), reset, x);
-                row.appendChild(slot);
-            });
-        }
-        // No "Son videolar" shelf: the recent videos are already the continue card's dots
-    }
-    // Resolves true only for the confirm button; Vazgeç, Esc, a tap outside and Android back all cancel
-    function askConfirm({ title, text, ok }) {
-        return new Promise((resolve) => {
-            const d = document.createElement('dialog');
-            d.className = 'echo-confirm';
-            d.innerHTML = '<h3></h3><p></p><div class="confirm-row">'
-                + '<button class="btn btn-secondary btn-sm" value="">Vazgeç</button>'
-                + '<button class="btn btn-primary btn-sm" value="ok"></button></div>';
-            d.querySelector('h3').textContent = title;
-            d.querySelector('p').textContent = text;
-            d.querySelector('[value="ok"]').textContent = ok;
-            d.addEventListener('click', (e) => {
-                const b = e.target.closest('button');
-                if (b) d.close(b.value);
-                else if (e.target === d) d.close('');   // the backdrop
-            });
-            d.addEventListener('close', () => { d.remove(); resolve(d.returnValue === 'ok'); });
-            document.body.appendChild(d);
-            d.showModal();
-            d.querySelector('button').focus();
-        });
-    }
-    const dirName = (dir) => dir.split(/[\\/]/).pop();
-    // A folder as people name it: the series title, not the release name ("Rascal.Does.Not...1080p.BD")
-    const showName = (dir) => MediaName.parse(dirName(dir)).title || dirName(dir);
-    let resumeIdx = 0;
-    function resumeDeck(recent, folders) {
-        const deck = document.createElement('section');
-        deck.className = 'resume-deck';
-        deck.setAttribute('aria-roledescription', 'carousel');
-        deck.setAttribute('aria-label', 'Son izlenenler');
-        // The card slot is announced when the arrows or names switch the show
-        const slot = document.createElement('div');
-        slot.className = 'resume-slot';
-        slot.setAttribute('aria-live', 'polite');
-        deck.appendChild(slot);
-        const folderOf = (h) => folders.find(f => f.dir === dirOf(h.path));
-        const show = (i) => {
-            resumeIdx = (i + recent.length) % recent.length;
-            const h = recent[resumeIdx];
-            // Only the newest video of a show offers its next episode; an older one is shown as itself
-            const newest = recent.findIndex(r => dirOf(r.path) === dirOf(h.path)) === resumeIdx;
-            slot.replaceChildren(resumeCard(h, folderOf(h), undefined, !newest));
-            deck.querySelectorAll('.resume-dot').forEach((d, j) => d.setAttribute('aria-current', j === resumeIdx));
-        };
-        if (recent.length > 1) {
-            // One dot per video; its name is the dot's label
-            // "B11 · Rascal…": the episode first, so two episodes of one show stay apart
-            const label = (h) => {
-                const m = MediaName.parse(h.path.split(/[\\/]/).pop()), f = folderOf(h);
-                const name = f ? showName(f.dir) : m.title || h.title;
-                return m.episode ? `B${String(m.episode).padStart(2, '0')} · ${name}` : name;
-            };
-            const nav = document.createElement('div');
-            nav.className = 'resume-nav';
-            nav.innerHTML = '<button class="resume-arrow" data-d="-1" aria-label="Önceki"><i class="ph-bold ph-caret-left"></i></button>'
-                + recent.map((h, j) => `<button class="resume-dot" data-i="${j}" aria-label="${escapeHtml(label(h))}"></button>`).join('')
-                + '<button class="resume-arrow" data-d="1" aria-label="Sonraki"><i class="ph-bold ph-caret-right"></i></button>';
-            nav.onclick = (e) => {
-                e.stopPropagation();
-                const b = e.target.closest('button');
-                if (b) show(b.dataset.i !== undefined ? +b.dataset.i : resumeIdx + +b.dataset.d);
-            };
-            deck.appendChild(nav);
-            deck.addEventListener('keydown', (e) => {
-                if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
-                e.preventDefault(); e.stopPropagation();
-                show(resumeIdx + (e.key === 'ArrowRight' ? 1 : -1));
-                deck.querySelector('.resume-dot[aria-current="true"]').focus();
-            });
-        }
-        show(Math.min(resumeIdx, recent.length - 1));
-        return deck;
-    }
-    // The last video watched: its episode code large, time left, and one amber way forward
-    // The folder's episodes, listed once per start screen (the carousel re-renders cards)
-    const folderItems = new Map();
-    const listOnce = (f) => folderItems.get(f.dir) || folderItems.set(f.dir, api.listFolder(f.dir).catch(() => null)).get(f.dir);
-    function resumeCard(h, folder, items, older) {
-        const m = MediaName.parse(h.path.split(/[\\/]/).pop());
-        // Finished the last file of the folder: the season is over, there is no next episode to offer
-        const seasonEnd = !!(h.done && items && items.length && items[items.length - 1] === (h.key || h.path));
-        const next = h.done && folder && !seasonEnd && !older;   // finished: the folder goes on with the next episode
-        const ep = m.episode ? m.episode + (next ? 1 : 0) : 0;
-        const left = Math.max(1, Math.round((h.dur - h.t) / 60));
-        const card = document.createElement('div');
-        card.className = 'resume-card';
-        card.innerHTML = (ep ? `<div class="resume-code"><b>B${String(ep).padStart(2, '0')}</b><span>${m.season}. sezon</span></div>` : '<div class="resume-code"><b><i class="ph-bold ph-film-slate"></i></b></div>')
-            + `<div class="resume-info"><h2>${escapeHtml(folder ? showName(folder.dir) : m.title)}</h2>`
-            + `<p>${seasonEnd ? 'Sezon tamamlandı, hepsini izledin' : next ? 'Sıradaki bölüm seni bekliyor' : h.done ? 'İzledin' : `${fmt(h.t)} izlendi · ${left} dakika kaldı`}</p>`
-            + `<div class="splash-actions">`
-            + (seasonEnd ? '<button class="btn btn-secondary" data-a="go"><i class="ph-bold ph-arrow-counter-clockwise"></i> Son bölümü yeniden izle</button>'
-                : `<button class="btn btn-go" data-a="go"><i class="ph-fill ph-play"></i> ${next ? 'Sıradakini oynat' : h.done ? 'Yeniden izle' : 'Devam et'}</button>`)
-            + (!h.done ? '<button class="btn btn-secondary" data-a="restart">Baştan başlat</button>' : '') + '</div></div>'
-            + (!h.done ? `<div class="resume-bar"><i style="width:${(100 * h.t / h.dur).toFixed(1)}%"></i></div>` : '');
-        // Cross, top right: forget this record; the deck then fills its 5 places with the next older ones
-        const rm = document.createElement('button');
-        rm.className = 'folder-remove resume-remove';
-        rm.title = rm.ariaLabel = 'Bu izleme kaydını sil';
-        rm.innerHTML = '<i class="ph-bold ph-x" aria-hidden="true"></i>';
-        rm.onclick = (e) => {
-            e.stopPropagation();
-            delete state.positions[h.key];
-            if (state.subs) delete state.subs[h.key];
-            state.history = state.history.filter(x => x.key !== h.key);
-            if (folder?.last?.key === h.key) delete folder.last;
-            if (loaded?.key === h.key) loaded = null;
-            persistState();
-            renderHistory();
-        };
-        card.appendChild(rm);
-        // A folder's card is drawn again once its episode list is known: was that the season's last episode?
-        if (h.done && folder && !items && !older) listOnce(folder).then(list => { if (list && list.length && card.isConnected) card.replaceWith(resumeCard(h, folder, list)); });
-        card.onclick = (e) => {
-            const a = e.target.closest('[data-a]');
-            e.stopPropagation();
-            if (!a) return;
-            if (a.dataset.a === 'restart') { delete state.positions[h.key]; persistState(); }
-            if (a.dataset.a === 'go' && next && !seasonEnd) openFolder(folder);
-            else api.openPath(h.path);
-        };
-        return card;
-    }
-    // A folder card: where it was left, one tick per episode, "6/13 izlendi" or "Sezon tamamlandı"
-    function folderCard(f) {
-        const b = document.createElement('button');
-        b.className = 'history-item folder';
-        b.title = f.dir;
-        const inDir = state.history.filter(h => h.path && dirOf(h.path) === f.dir);
-        const last = f.last || inDir.find(h => h.done || h.t >= 60) || inDir[0];
-        const where = !last ? 'Henüz başlanmadı' : last.done ? `${escapeHtml(last.title)} izlendi` : `${escapeHtml(last.title)} · ${fmt(last.t)}`;
-        b.innerHTML = `<span class="name">${escapeHtml(showName(f.dir))}</span><small>${where}</small>`;
-        b.onclick = (e) => { e.stopPropagation(); openFolder(f); };
-        listOnce(f).then(items => {
-            if (!items || items.length < 2) return;
-            const n = items.length, w = watchedCount(items);
-            // Only the number that changed moves
-            const roll = f.shownCount !== undefined && f.shownCount !== w ? ' class="roll"' : '';
-            b.insertAdjacentHTML('beforeend', ticksHtml(items) + (w >= n ? '<span class="season-done">Sezon tamamlandı</span>'
-                : `<span class="count"><b${roll}>${w}</b>/${n} izlendi</span>`));
-            if (f.shownCount !== w) { f.shownCount = w; persistState(); }
-        });
-        return b;
-    }
-    // One tick per episode: watched in velvet, the next one in amber (a plain bar past 60)
-    function ticksHtml(items) {
-        const n = items.length, w = watchedCount(items);
-        return n > 60
-            ? `<div class="ticks bar" aria-hidden="true"><i style="width:${(100 * w / n).toFixed(1)}%"></i></div>`
-            : `<div class="ticks" aria-hidden="true">${items.map((_, i) => `<i class="${i < w ? 'w' : i === w ? 'c' : ''}"></i>`).join('')}</div>`;
-    }
-    stateReady.then(renderHistory);
-    window.addEventListener('echo:home', renderHistory);   // Android back button returned to the start screen
-
-    // ------------------------------------------------------------------ Folder as a playlist
-    // Desktop: the next file comes from the folder on disk (same name order as below).
-    // Web: no paths, so the chosen folder's files are kept here.
-    const { VIDEO_EXT } = MediaName;
-    let playlist = [];
-    // A file the user opens is a new start even if it is the one already playing: resume from its saved place
-    // (the same-file check in loadedmetadata is for reloads like the ffmpeg fallback or an audio switch)
-    window.echoHooks.onLoadUserVideo = (file) => {
-        if (autoNextTimer || !endCard.hidden) cancelAutoNext();
-        if (delayTimer) { clearTimeout(delayTimer); delayTimer = null; }
-        if (!playlist.includes(file)) playlist = [];
-        lastFile = file;
-        resumedKey = null;
-    };
-    const folderInput = document.getElementById('folderInput');
-    for (const id of ['openFolderBtn', 'splashFolderBtn']) {
-        const b = document.getElementById(id);
-        if (b) b.addEventListener('click', async (e) => {
-            e.stopPropagation();
-            if (!api || !api.pickFolder) { folderInput.click(); return; }
-            // Android: a real folder path ('' = cancelled, null = no file access: the web picker)
-            const dir = await api.pickFolder();
-            if (dir) openFolder({ dir });
-            else if (dir === null) folderInput.click();
-        });
-    }
-    function playFolder(all) {
-        const files = all.filter(f => VIDEO_EXT.test(f.name))
-            .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
-        if (!files.length) { fb('<i class="ph-bold ph-warning"></i> Klasörde video yok'); return; }
-        playlist = files;
-        const keys = files.map(fileKey);
-        const i = folderEpisode(keys);
-        if (desktop && /^([a-z]:)?[\\/]/i.test(keys[i])) rememberFolder(keys[i]);   // a real path (web keys are titles)
-        loadUserVideo(files[i]);
-        fb(`<i class="ph-bold ph-playlist"></i> ${escapeHtml(files[i].name)} · ${i + 1}/${files.length}`);
-    }
-    // Where to continue a folder (keys: its videos in order): the episode watched last in it (its saved
-    // position resumes on load), or the one after it if that was finished; a folder never watched starts
-    // at the first. An episode opened by mistake for a few seconds must not move the folder on: the last
-    // one really watched (a minute in, or finished) wins.
-    function lastWatched(keys) {
-        const inFolder = state.history.filter(h => keys.includes(h.key));
-        const f = keys.length && (state.folders || []).find(x => x.dir === dirOf(keys[0]));
-        const mark = f && f.last && keys.includes(f.last.key) ? f.last : null;
-        return mark || inFolder.find(h => h.done || h.t >= 60) || inFolder[0];
-    }
-    // Episodes up to the last one really watched (the one left halfway is not done yet)
-    function watchedCount(keys) {
-        const last = lastWatched(keys);
-        return last && (last.done || last.t >= 60) ? keys.indexOf(last.key) + (last.done ? 1 : 0) : 0;
-    }
-    function folderEpisode(keys) {
-        const last = lastWatched(keys);
-        let i = last ? keys.indexOf(last.key) : 0;
-        if (last && last.done && i < keys.length - 1) i++;
-        return i;
-    }
-    // Recently chosen folders (desktop), shown next to the recent videos on the start screen
-    const dirOf = (p) => p.replace(/[\\/][^\\/]*$/, '');
-    function rememberFolder(episodePath) {
-        const dir = dirOf(episodePath);
-        const old = (state.folders || []).find(f => f.dir === dir);
-        state.folders = (state.folders || []).filter(f => f.dir !== dir);
-        state.folders.unshift({ ...old, dir, ts: Date.now() });
-        state.folders = state.folders.slice(0, 6);
-        persistState();
-    }
-    async function openFolder(f) {
-        const items = await api.listFolder(f.dir).catch(() => []);
-        if (!items.length) { fb('<i class="ph-bold ph-warning"></i> Klasör bulunamadı ya da içinde video yok'); return; }
-        const i = folderEpisode(items);
-        rememberFolder(items[i]);
-        api.openPath(items[i]);
-        fb(`<i class="ph-bold ph-playlist"></i> ${escapeHtml(items[i].split(/[\\/]/).pop())} · ${i + 1}/${items.length}`);
-    }
-    folderInput.addEventListener('change', () => {
-        // Only the folder itself, not its subfolders (desktop's next file doesn't look there either)
-        const files = [...folderInput.files].filter(f => (f.webkitRelativePath || f.name).split('/').length <= 2);
-        folderInput.value = '';
-        playFolder(files);
-    });
-    // A dropped folder: player-main's drop handler ignores it (its files[0] is not a video)
-    window.addEventListener('drop', (e) => {
-        const dir = [...(e.dataTransfer?.items || [])].map(i => i.webkitGetAsEntry?.()).find(en => en?.isDirectory);
-        if (!dir) return;
-        const reader = dir.createReader(), entries = [];
-        const next = () => reader.readEntries(batch => { // readEntries gives at most ~100 per call
-            if (batch.length) { entries.push(...batch); next(); return; }
-            Promise.all(entries.filter(en => en.isFile).map(en => new Promise(res => en.file(res, () => res(null)))))
-                .then(files => playFolder(files.filter(Boolean)));
-        }, () => fb('<i class="ph-bold ph-warning"></i> Klasör okunamadı'));
-        next();
-    });
-    // Is there a list to step through for the current video?
-    window.hasAdjacent = () => !!(desktop && currentLocalVideoPath) || playlist.includes(lastFile);
-    async function adjacentItem(step) {
-        if (desktop && currentLocalVideoPath) return api.adjacentEpisode(currentLocalVideoPath, step);
-        const i = playlist.indexOf(lastFile);
-        return i >= 0 ? playlist[i + step] || null : null;
-    }
+    const { fileKey, mediaKey, persistState, savePosition, adjacentItem } = watch;
     const openItem = (item) => (typeof item === 'string' ? api.openPath(item) : loadUserVideo(item));
 
     // ------------------------------------------------------------------ Playlist panel
@@ -1187,10 +626,10 @@
     const playlistItems = document.getElementById('playlistItems');
     let listItems = [];   // File objects or desktop paths
     const itemName = (it) => (typeof it === 'string' ? it.split(/[\\/]/).pop() : it.name).replace(/\.[^.]+$/, '');
-    const isCurrent = (it) => (typeof it === 'string' ? it === currentLocalVideoPath : it === lastFile);
+    const isCurrent = (it) => (typeof it === 'string' ? it === currentLocalVideoPath : it === watch.lastFile);
     async function refreshPlaylist() {
         const path = currentLocalVideoPath;
-        const items = playlist.includes(lastFile) ? playlist
+        const items = watch.playlist.includes(watch.lastFile) ? watch.playlist
             : desktop && path ? await api.listFolder(path).catch(() => []) : [];
         if (path !== currentLocalVideoPath) return;
         listItems = items;
@@ -1205,8 +644,8 @@
             const b = document.createElement('button');
             b.className = 'playlist-item' + (i === cur ? ' current' : '');
             const key = typeof it === 'string' ? it : fileKey(it);
-            const h = key && state.history.find(x => x.key === key);
-            const pos = key && state.positions[key];
+            const h = key && watch.state.history.find(x => x.key === key);
+            const pos = key && watch.state.positions[key];
             b.innerHTML = '<span class="num"></span><span class="name"></span><span class="state"></span>';
             b.querySelector('.num').textContent = i === cur ? '▶' : String(i + 1);
             b.querySelector('.name').textContent = itemName(it);
@@ -1446,7 +885,7 @@
         thumbImg.style.display = liveOk ? 'none' : 'block';
         liveVideo.style.display = liveOk ? 'block' : 'none';
         const ch = chapterAt(t);
-        preview.lastChild.textContent = fmt(t) + (ch && ch.title ? ' · ' + ch.title : '');
+        preview.lastChild.textContent = formatTime(t) + (ch && ch.title ? ' · ' + ch.title : '');
         // Centered on the pointer, but kept inside the window at both ends of the bar
         const half = preview.offsetWidth / 2 || 89;
         const x = Math.min(window.innerWidth - half - 8, Math.max(half + 8, r.left + pos * r.width));
@@ -1504,7 +943,8 @@
             thumbsStarted = true;
             api.thumbnails(path, video.duration).then(t => { if (path === currentLocalVideoPath) thumbs = t; }).catch(() => {});
         }, 5000);
-        setLivePreview(path, startThumbs, !!(currentMediaTracks && currentMediaTracks.needsVideoTranscode));
+        // needsVideoTranscode alone is also set for VP8, which plays directly
+        setLivePreview(path, startThumbs, !!(currentMediaTracks.needsTransmux && currentMediaTracks.needsVideoTranscode));
         const pick = subtitlePick;
         if (!api.noAutoSubs) setTimeout(() => autoSubtitle(path, pick), 1500);
     }
@@ -1524,7 +964,7 @@
     // A file opened before gets back the subtitle picked for it and the shift set on it.
     async function autoSubtitle(path, pick) {
         if (path !== currentLocalVideoPath || pick !== subtitlePick || parsedDialogues.length) return;
-        const saved = state.subs && state.subs[path];
+        const saved = watch.state.subs && watch.state.subs[path];
         if (!(saved && saved.file && await window.loadSavedSubtitleFile(saved.file))) {
             if (path !== currentLocalVideoPath || pick !== subtitlePick || parsedDialogues.length) return;
             const text = (currentMediaTracks.subtitleTracks || []).filter(t => !/pgs|dvd|dvb|xsub/i.test(t.codec || ''));
@@ -1550,7 +990,7 @@
             c.getContext('2d').drawImage(video, 0, 0);
             const a = document.createElement('a');
             a.href = c.toDataURL('image/png');
-            a.download = `echoplay_${fmt(video.currentTime).replace(/:/g, '-')}.png`;
+            a.download = `echoplay_${formatTime(video.currentTime).replace(/:/g, '-')}.png`;
             a.click();
         } catch (e) { fb('<i class="ph-bold ph-warning"></i> Bu videoda ekran görüntüsü alınamıyor'); }
     }
@@ -1570,7 +1010,7 @@
     video.defaultPlaybackRate = video.playbackRate = settings.speed;
     video.addEventListener('ratechange', () => {
         // Holding Space (2x) and the speech scan (4x) are temporary, not the user's speed
-        if (isSpaceHolding || isScanningAudio || video.playbackRate === settings.speed) return;
+        if (isSpaceHolding || (isScanningAudio && isSeekingLock) || video.playbackRate === settings.speed) return;
         settings.speed = video.defaultPlaybackRate = video.playbackRate;
         saveSettings();
     });
@@ -1606,13 +1046,7 @@
             const idx = track ? track.audioIndex : 0;
             if (activeTransmux) { activeTransmux.setAudioIndex(idx); return; }
             const t = video.currentTime, paused = video.paused;
-            startTransmux(currentLocalVideoPath, currentMediaTracks, idx, t);
-            const src = video.src;
-            video.addEventListener('loadedmetadata', () => {
-                if (video.src !== src) return;
-                video.currentTime = t;
-                if (paused) video.pause();
-            }, { once: true });
+            restartAt(idx, t, paused);
         }, 400);
     }
 
@@ -1620,10 +1054,10 @@
     let abA = null, abB = null;
     const abState = () => abA === null ? 'A koy' : abB === null ? 'B koy' : 'Kapat';
     function cycleAB() {
-        if (abA === null) { abA = video.currentTime; fb(`<i class="ph-bold ph-repeat"></i> A: ${fmt(abA)}`); }
+        if (abA === null) { abA = video.currentTime; fb(`<i class="ph-bold ph-repeat"></i> A: ${formatTime(abA)}`); }
         else if (abB === null) {
             if (video.currentTime <= abA) { fb('<i class="ph-bold ph-warning"></i> B, A\'dan sonra olmalı'); return; }
-            abB = video.currentTime; video.currentTime = abA; fb(`<i class="ph-bold ph-repeat"></i> Döngü: ${fmt(abA)} – ${fmt(abB)}`);
+            abB = video.currentTime; video.currentTime = abA; fb(`<i class="ph-bold ph-repeat"></i> Döngü: ${formatTime(abA)} – ${formatTime(abB)}`);
         } else { abA = abB = null; fb('<i class="ph-bold ph-repeat"></i> Döngü kapalı'); }
     }
 
@@ -1639,14 +1073,6 @@
 
     // ------------------------------------------------------------------ ASS/SSA (libass via JASSUB)
     let assRenderer = null;
-    function parseAss(rows) {
-        const ts = (s) => { const m = s.match(/(\d+):(\d+):(\d+)[.:](\d+)/); return m ? (+m[1]) * 3600 + (+m[2]) * 60 + (+m[3]) + (+m[4]) / 100 : NaN; };
-        return rows.filter(r => r.kind === 'dialogue:').map(r => ({
-            startTime: ts(r.get('start')), endTime: ts(r.get('end')),
-            text: r.get('text').replace(/\{[^}]*\}/g, '').replace(/\\[Nn]/g, '\n').trim()
-        })).filter(c => c.text && !isNaN(c.startTime)).sort((a, b) => a.startTime - b.startTime);
-    }
-
     let assLoadGen = 0;
     function destroyAss() {
         assLoadGen++;
@@ -1669,7 +1095,7 @@
             ]);
             if (gen !== assLoadGen) return false;
             assFonts = new Set(own.length ? [settings.subFont] : []);
-            const rows = assRows(content);
+            const rows = AssText.rows(content);
             assRenderer = new JASSUB({
                 video,
                 subContent: styleAss(content, rows),
@@ -1684,17 +1110,15 @@
                 fonts: [...fonts, ...own.map(b => new Uint8Array(b))]
             });
             const resY = /^PlayResY:\s*(\d+)/mi.exec(content);
-            assBase = { content, playResY: resY ? +resY[1] : 288, marginV: assMarginV(rows) };
+            assBase = { content, playResY: resY ? +resY[1] : 288, marginV: AssText.marginV(rows) };
             syncTopLift();
-            parsedDialogues = parseAss(rows);
+            parsedDialogues = AssText.parse(rows);
             resetSubtitleShift();
             currentSubtitleMode = 'auto';
             fb(`<i class="ph-bold ph-subtitles"></i> ${escapeHtml(label)} (ASS, ${parsedDialogues.length} Diyalog)`);
             return true;
         },
-        get active() { return !!assRenderer; },
-        style: styleAss,
-        parse: parseAss
+        get active() { return !!assRenderer; }
     };
 
     // Keep ASS in step with the player's own subtitle actions via echoHooks
@@ -1706,8 +1130,8 @@
     window.echoHooks.onResetSubtitles = () => { destroyAss(); };
     // Kaldır on an uploaded subtitle: reopening the video must not bring it back
     window.forgetSavedSubtitle = () => {
-        if (!loaded || !state.subs || !state.subs[loaded.key]) return;
-        delete state.subs[loaded.key];
+        if (!watch.loaded || !watch.state.subs || !watch.state.subs[watch.loaded.key]) return;
+        delete watch.state.subs[watch.loaded.key];
         persistState();
     };
     window.echoHooks.onSubtitleMode = (mode) => { if (mode === 'off') destroyAss(); };
@@ -1776,7 +1200,7 @@
         sub2Input.value = '';
         if (!f) return;
         const text = SubtitleEngine.decodeBuffer(await f.arrayBuffer()).replace(/^﻿/, '');
-        const cues = /^\s*\[script info\]/i.test(text) || /^\[events\]/im.test(text) ? EchoAss.parse(text)
+        const cues = /^\s*\[script info\]/i.test(text) || /^\[events\]/im.test(text) ? AssText.parse(AssText.rows(text))
             : SubtitleEngine.parseVttCues(/^WEBVTT/.test(text) ? text : SubtitleEngine.srtToVtt(text));
         setSub2(cues, f.name, 'file');
     });

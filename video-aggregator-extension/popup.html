@@ -57,16 +57,16 @@
 </head>
 <body>
   <h1><img src="icon.png" alt=""> EchoPlay</h1>
-  <p>Sayfadaki videoyu bulup EchoPlay oynatıcısında açar.</p>
+  <p data-i18n="popupIntro"></p>
   <div class="btn-row">
-    <button id="findVideoBtn">Tarayıcıda Aç</button>
-    <button id="openDesktopBtn" title="Kurulu EchoPlay masaüstü uygulamasında aç">Masaüstünde Aç</button>
+    <button id="findVideoBtn" data-i18n="openBrowser"></button>
+    <button id="openDesktopBtn" data-i18n="openDesktop"></button>
   </div>
-  <div class="kbd">Doğrudan açmak için: Alt+Shift+V</div>
+  <div class="kbd" data-i18n="shortcutHint"></div>
   <div id="status" role="alert" hidden></div>
-  <div id="streamsHead" hidden>Bu sekmede yakalanan videolar</div>
+  <div id="streamsHead" data-i18n="streamsHead" hidden></div>
   <div id="streams" hidden></div>
-  <label class="toggle"><input type="checkbox" id="pageButton"> Video bulunan sayfalarda "EchoPlay'de aç" düğmesini göster</label>
+  <label class="toggle"><input type="checkbox" id="pageButton"> <span data-i18n="pageButtonLabel"></span></label>
 
   <script src="shared.js"></script>
   <script src="popup.js"></script>

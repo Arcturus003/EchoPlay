@@ -1,3 +1,7 @@
+document.documentElement.lang = chrome.i18n.getUILanguage();
+for (const el of document.querySelectorAll('[data-i18n]')) el.textContent = i18n(el.dataset.i18n);
+document.getElementById('openDesktopBtn').title = i18n('openDesktopTitle');
+
 const statusDiv = document.getElementById('status');
 const list = document.getElementById('streams');
 const activeTab = chrome.tabs.query({ active: true, currentWindow: true }).then(([t]) => t);
@@ -10,7 +14,7 @@ async function open(tab, url, type, referer) {
 // The protocol hand-off can't report back: say what happens next, and what it needs
 function sentToDesktop() {
   statusDiv.className = 'info';
-  statusDiv.textContent = "EchoPlay'e gönderildi. Açılmazsa EchoPlay'in masaüstü uygulaması kurulu olmalı.";
+  statusDiv.textContent = i18n('sentToDesktop');
   statusDiv.hidden = false;
 }
 const showError = (text) => { statusDiv.className = ''; statusDiv.textContent = text; statusDiv.hidden = false; };
@@ -23,7 +27,7 @@ async function triggerOpen(target) {
   statusDiv.hidden = true;
   try {
     const tab = await activeTab;
-    if (!tab) return showError('Aktif sekme bulunamadı.');
+    if (!tab) return showError(i18n('errNoTab'));
     const r = await chrome.runtime.sendMessage({ action: 'openFromTab', tabId: tab.id, target });
     if (r && r.error) return showError(r.error);
     if (target === 'desktop') sentToDesktop(); else window.close();
@@ -52,7 +56,7 @@ const sizeLabel = (b) => (b >= 1e9 ? (b / 1e9).toFixed(1) + ' GB' : b >= 1e6 ? M
     b.title = s.url;
     b.innerHTML = '<span class="tag"></span><span class="name"></span><span class="meta"></span>';
     // An audio rendition plays with no picture: say so, or it looks like the film
-    b.querySelector('.tag').textContent = s.type === 'hls' && isAudioOnly(s.url) ? 'SES' : s.type.toUpperCase();
+    b.querySelector('.tag').textContent = s.type === 'hls' && isAudioOnly(s.url) ? i18n('audioTag') : s.type.toUpperCase();
     const rawName = u.pathname.split('/').filter(Boolean).pop() || u.hostname;
     let safeName = rawName;
     try { safeName = decodeURIComponent(rawName); } catch {}
@@ -61,7 +65,7 @@ const sizeLabel = (b) => (b >= 1e9 ? (b / 1e9).toFixed(1) + ' GB' : b >= 1e6 ? M
     b.addEventListener('click', () => open(tab, s.url, s.type, s.referer));
     const d = document.createElement('button');
     d.className = 'stream-desk';
-    d.title = 'Masaüstü EchoPlay uygulamasında aç';
+    d.title = i18n('openDesktopTitle');
     d.setAttribute('aria-label', d.title);
     d.innerHTML = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>';
     d.addEventListener('click', async () => { const r = await openInDesktop(tab, s.url, s.type, null, s.referer); if (r.error) showError(r.error); else sentToDesktop(); });

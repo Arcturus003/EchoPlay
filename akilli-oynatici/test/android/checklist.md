@@ -8,7 +8,7 @@ Date: 2026-12-09. Result: pass / FIXED (failed, fixed and re-checked) / not test
 | AC3 5.1 + 3 embedded SRT | plays, English sub active, 0 dropped | pass |
 | HEVC 10-bit + EAC3 | plays, 0 dropped | pass |
 | AV1 + Opus | plays, 0 dropped | pass |
-| VP9 + AC3 (transcode) | plays | FIXED: mediacodec encoder needed the `h264_metadata` bsf |
+| VP9 + AC3 (video copied since 2026-12-28) | retest | was: plays, transcoded with the `h264_metadata` bsf |
 | DTS + AAC, switch to 2nd audio track | switch works | pass (codec badge keeps showing the 1st track, also on desktop) |
 | Turkish folder name, spaces, `[...]` file name | opens | pass |
 | Embedded ASS with font (JASSUB) | renders, 0 dropped | FIXED: `/tmp` missing, assetUrl CORS, relative wasm URL |

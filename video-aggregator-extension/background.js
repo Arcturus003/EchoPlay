@@ -120,7 +120,8 @@ const TabManager = {
       if (old) { if (size > (old.size || 0)) old.size = size; else return; }
       else {
         list.push({ url, type, size, referer, ts: Date.now() });
-        if (list.length > 50) list.splice(0, list.length - 50);
+        // Full: the oldest mp4 goes first. A stream cut into .mp4 pieces would push out its own playlist
+        if (list.length > 50) list.splice(Math.max(0, list.findIndex(v => v.type !== 'hls')), 1);
       }
       try { await chrome.storage.session.set({ tabVideoUrls: tabVideos }); }
       catch (err) { this.cache = null; throw err; }
@@ -225,11 +226,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     (async () => {
       try {
         const tab = await chrome.tabs.get(tabId).catch(() => null);
-        if (!tab) return sendResponse({ error: 'Aktif sekme bulunamadı.' });
+        if (!tab) return sendResponse({ error: i18n('errNoTab') });
         const r = await findVideo(tab);
         if (r.error) return sendResponse({ error: r.error });
         if (msg.target === 'desktop') {
-          if (r.type === 'iframe') return sendResponse({ error: 'Bu sayfa yalnızca tarayıcı içi gömülü oynatıcı (iframe) destekliyor.' });
+          if (r.type === 'iframe') return sendResponse({ error: i18n('errIframeOnly') });
           const d = await openInDesktop(tab, r.url, r.type, r.sub, r.referer);
           if (d.error) return sendResponse({ error: d.error });
         } else {
@@ -238,7 +239,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         sendResponse({ ok: true });
       } catch (e) {
         console.log('[EchoPlay] açılamadı:', e);
-        sendResponse({ error: 'Video açılamadı. Tekrar deneyin.' });
+        sendResponse({ error: i18n('errOpen') });
       }
     })();
     return true;
@@ -249,9 +250,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 const MEDIA_LINK = ['*://*/*.mp4*', '*://*/*.m3u8*', '*://*/*.webm*', '*://*/*.mkv*', '*://*/*.mov*'];
 chrome.runtime.onInstalled.addListener(() => {
   chrome.contextMenus.removeAll(() => {
-    chrome.contextMenus.create({ id: 'video', title: 'Bu videoyu EchoPlay ile aç', contexts: ['video'] });
-    chrome.contextMenus.create({ id: 'link', title: 'Bağlantıyı EchoPlay ile aç', contexts: ['link'], targetUrlPatterns: MEDIA_LINK });
-    chrome.contextMenus.create({ id: 'page', title: 'Sayfadaki videoyu EchoPlay ile aç', contexts: ['page', 'frame'] });
+    chrome.contextMenus.create({ id: 'video', title: i18n('menuVideo'), contexts: ['video'] });
+    chrome.contextMenus.create({ id: 'link', title: i18n('menuLink'), contexts: ['link'], targetUrlPatterns: MEDIA_LINK });
+    chrome.contextMenus.create({ id: 'page', title: i18n('menuPage'), contexts: ['page', 'frame'] });
   });
 });
 
@@ -289,6 +290,7 @@ async function showOpenButton(tabId) {
 function injectOpenButton() {
   if (window.__echoBtn) return;
   window.__echoBtn = true;
+  const i18n = (key) => chrome.i18n.getMessage(key);   // runs in the page: shared.js isn't there
   const host = document.createElement('div');
   host.style.cssText = 'position:fixed;right:18px;bottom:18px;z-index:2147483647';
   const root = host.attachShadow({ mode: 'closed' });
@@ -305,20 +307,20 @@ function injectOpenButton() {
     .x{color:#a08f7d;font-size:18px;padding:0 4px}.x:hover{color:#f4efe6}
     .label{max-width:320px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.err .label{color:#f2b544}
     .open[aria-busy="true"]{cursor:progress;color:#c9bcab}
-  </style><div class="pill"><button class="open" type="button"><span class="play"></span><span class="label" role="status">EchoPlay'de aç</span></button>
-  <button class="x" type="button" aria-label="Kapat">×</button></div>`;
+  </style><div class="pill"><button class="open" type="button"><span class="play"></span><span class="label" role="status">${i18n('pillOpen')}</span></button>
+  <button class="x" type="button" aria-label="${i18n('close')}">×</button></div>`;
   const open = root.querySelector('.open'), label = root.querySelector('.label'), pill = root.querySelector('.pill');
   // A YouTube lookup takes seconds: one request at a time, and the popup's errors shown here too
   open.onclick = async () => {
     if (open.getAttribute('aria-busy') === 'true') return;
     open.setAttribute('aria-busy', 'true');
     pill.classList.remove('err');
-    label.textContent = 'Açılıyor…';
+    label.textContent = i18n('pillOpening');
     const r = await chrome.runtime.sendMessage({ action: 'openFromTab' }).catch(e => ({ error: e.message }));
     open.removeAttribute('aria-busy');
     const error = r && r.error;
     pill.classList.toggle('err', !!error);
-    label.textContent = error || "EchoPlay'de aç";
+    label.textContent = error || i18n('pillOpen');
     label.title = error || '';
   };
   root.querySelector('.x').onclick = () => host.remove();

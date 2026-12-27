@@ -44,7 +44,7 @@ before(async () => {
     assert.ok(CHROME, 'Chrome is needed for the extension tests');
     dir = tmp('ext');
     chrome = spawn(CHROME, ['--headless=new', `--user-data-dir=${dir}`, '--enable-unsafe-extension-debugging', '--remote-debugging-port=0', '--remote-allow-origins=*',
-        '--no-first-run', '--no-default-browser-check', 'about:blank'], { stdio: 'ignore' });
+        '--no-first-run', '--lang=tr', '--no-default-browser-check', 'about:blank'], { stdio: 'ignore' });
     for (let i = 0; i < 80 && !port; i++) { await W(250); try { port = fs.readFileSync(path.join(dir, 'DevToolsActivePort'), 'utf8').split('\n')[0]; } catch (e) {} }
     const browser = await connect(await fetch(`http://127.0.0.1:${port}/json/version`).then(r => r.json()));
     const r = await browser.send('Extensions.loadUnpacked', { path: EXT });

@@ -25,6 +25,10 @@
         ['Arayüz dili', 'Language', 'Idioma', 'Sprache', 'Langue', 'Taal', 'Bahasa'],
         ['Video yükleniyor...', 'Loading video…', 'Carregando vídeo…', 'Video wird geladen …', 'Chargement de la vidéo…', 'Video laden…', 'Memuat video…'],
         ['Video Bekleniyor...', 'Waiting for a video…', 'Aguardando um vídeo…', 'Warte auf ein Video …', 'En attente d’une vidéo…', 'Wachten op een video…', 'Menunggu video…'],
+        ['Dosya indiriliyor… {} · İptal', 'Downloading file… {} · Cancel', 'Baixando arquivo… {} · Cancelar', 'Datei wird geladen … {} · Abbrechen', 'Téléchargement du fichier… {} · Annuler', 'Bestand downloaden… {} · Annuleren', 'Mengunduh file… {} · Batal'],
+        ['Oynatma hızı', 'Playback speed', 'Velocidade de reprodução', 'Wiedergabegeschwindigkeit', 'Vitesse de lecture', 'Afspeelsnelheid', 'Kecepatan pemutaran'],
+        ['Yavaşlat', 'Slower', 'Mais devagar', 'Langsamer', 'Ralentir', 'Langzamer', 'Perlambat'],
+        ['Hızlandır', 'Faster', 'Mais rápido', 'Schneller', 'Accélérer', 'Sneller', 'Percepat'],
         ['Video aç', 'Open video', 'Abrir vídeo', 'Video öffnen', 'Ouvrir une vidéo', 'Video openen', 'Buka video'],
         ['Klasörü sırayla oynat', 'Play a folder in order', 'Reproduzir uma pasta em sequência', 'Ordner der Reihe nach abspielen', 'Lire un dossier dans l’ordre', 'Map op volgorde afspelen', 'Putar folder berurutan'],
         ['Oynatma listesi', 'Playlist', 'Playlist', 'Wiedergabeliste', 'Playlist', 'Afspeellijst', 'Daftar putar'],
@@ -479,7 +483,6 @@
         document.documentElement.lang = code === 'pb' ? 'pt-BR' : code;
         walk(document.documentElement);
         syncObserver();
-        window.dispatchEvent(new CustomEvent('echoplay:lang', { detail: code }));
     }
     document.documentElement.lang = lang === 'pb' ? 'pt-BR' : lang;
     root.I18n = { LANGS, get lang() { return lang; }, setLang, t: (s) => translate(s, lang) ?? s };

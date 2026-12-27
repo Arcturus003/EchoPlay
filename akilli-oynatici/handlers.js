@@ -129,7 +129,7 @@ function createHandlers({ dataDir, picturesDir, fontDirs, mediaSource = localOnl
         'thumbnails': (filePath, duration) => mediaTools.thumbnails(filePath, dataDir, duration),
         'skip-times': (filePath, meta, duration) => mediaTools.skipTimes(filePath, meta, duration, dataDir),
         'extract-ass': async (filePath, subtitleIndex) => {
-            const r = await mediaTools.extractAss(filePath, subtitleIndex, fontCacheDir);
+            const r = await mediaTools.extractAss(filePath, subtitleIndex, fontCacheDir, dataDir);
             // Fonts go to the renderer as bytes: the subtitle worker can't fetch file:// URLs.
             // Android: paths, the page fetches them from Node's file server. Bytes would cross the bridge as
             // one JSON string, and an MKV's fonts (37 MB on Lord of Mysteries) ran the app out of memory.
@@ -203,7 +203,8 @@ function createHandlers({ dataDir, picturesDir, fontDirs, mediaSource = localOnl
             backupMerged = false;
             return finishReset({});
         },
-        'extract-embedded-subtitle': (filePath, subtitleIndex) => streamServer.extractSubtitle(filePath, subtitleIndex),
+        'extract-embedded-subtitle': (filePath, subtitleIndex) => mediaTools.cachedSubtitle(dataDir, filePath, `${subtitleIndex}.vtt`,
+            () => streamServer.extractSubtitle(filePath, subtitleIndex, mediaTools.signalForMedia(filePath))),
         // A subtitle file the user loaded for a video, read again when the video reopens. Subtitle files only.
         'read-subtitle-file': async (filePath) => {
             if (typeof filePath !== 'string' || !/\.(srt|vtt|ass|ssa)$/i.test(filePath)) return null;
@@ -215,6 +216,20 @@ function createHandlers({ dataDir, picturesDir, fontDirs, mediaSource = localOnl
         },
         'score-subtitle': (filePath, vtt, audio) => syncScore.scoreSubtitle(mediaSource(filePath), vtt, audioArg(audio))
     };
+    // Everything that reads a playlist's files, here or in ffmpeg. Only Windows has such shares in plain paths
+    if (platform === 'win32') {
+        for (const name of ['read-local-m3u8', 'probe-media', 'get-transmux-url', 'has-video-frames', 'screenshot', 'thumbnails',
+            'skip-times', 'extract-ass', 'extract-embedded-subtitle', 'score-subtitle']) {
+            const fn = handlers[name];
+            handlers[name] = (filePath, ...args) => {
+                if (typeof filePath !== 'string' || !/\.m3u8$/i.test(filePath) || /^https?:/i.test(filePath)
+                    || !mediaTools.playlistLeavesHost(filePath)) return fn(filePath, ...args);
+                console.warn('[EchoPlay] playlist refused, it names another computer:', filePath);
+                // An empty playlist: with null the page would load the file itself
+                return name === 'read-local-m3u8' ? 'data:application/vnd.apple.mpegurl,' : null;
+            };
+        }
+    }
     // Non-enumerable async save for periodic renderer saves (keeps Object.keys(handlers) identical while avoiding sync I/O)
     Object.defineProperty(handlers, 'stateSaveAsync', {
         value: async (state, flush = false) => {

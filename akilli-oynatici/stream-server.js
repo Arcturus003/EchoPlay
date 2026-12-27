@@ -34,9 +34,9 @@ const streamToken = crypto.randomBytes(16).toString('hex');
 const SUPPORTED_AUDIO_CODECS = new Set(['aac', 'mp3', 'opus', 'vorbis', 'flac']);
 const SUPPORTED_VIDEO_CODECS = new Set(['h264', 'avc1', 'vp8', 'vp9', 'av1']);
 
-// Conservative defaults. The renderer refines HEVC and AV1 support against the device's MSE profiles.
+// Conservative defaults. The renderer refines HEVC, AV1 and VP9 support against the device's MSE profiles.
 function videoNeedsTranscode(codec, platform) {
-    if (!codec || codec === 'h264' || codec === 'av1') return false;
+    if (!codec || codec === 'h264' || codec === 'av1' || codec === 'vp9') return false;
     return !(platform === 'android' && codec === 'hevc');
 }
 
@@ -107,8 +107,15 @@ function selectDesktopEncoder() {
 const isHttpSource = (p) => typeof p === 'string' && /^https?:/i.test(p);
 const isFdSource = (p) => typeof p === 'string'
     && /^http:\/\/127\.0\.0\.1:\d{1,5}\/fd\/[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}\/[^/?#\\\s]+$/.test(p);
+// ffmpeg goes by content, not by name: a "film.mp4" holding a DASH or concat list would open the files it names, also on
+// another computer, and Windows signs in there by itself. So only real media; HLS lists are checked in handlers.js.
+const MEDIA_FORMATS = 'matroska,webm,mov,mp4,m4a,3gp,3g2,mj2,avi,mpegts,mpeg,mpegvideo,m4v,h264,hevc,obu,ivf,asf,flv,ogg,rm,mxf,nut,dv,wtv,'
+    + 'wav,w64,aiff,caf,mp3,aac,flac,ac3,eac3,dts,truehd,ape,tta,wv,amr';
 function restrictedInputArgs(filePath) {
-    if (process.platform !== 'android' && !process.env.ECHOPLAY_BIN_DIR) return [];
+    if (process.platform !== 'android' && !process.env.ECHOPLAY_BIN_DIR) {
+        if (process.platform !== 'win32' || isHttpSource(filePath)) return [];
+        return ['-format_whitelist', MEDIA_FORMATS + (/\.m3u8$/i.test(filePath) ? ',hls,webvtt' : '')];
+    }
     return ['-protocol_whitelist', isFdSource(filePath) ? 'http,tcp' : 'file,pipe'];
 }
 async function fileSignature(filePath) {
@@ -232,7 +239,6 @@ async function probeTracks(filePath) {
                         const lang = s.tags?.language || 'und';
                         const title = s.tags?.title || `Ses ${audioIndex + 1} (${lang.toUpperCase()})`;
                         audioTracks.push({
-                            streamIndex: s.index,
                             audioIndex: audioIndex++,
                             codec,
                             title,
@@ -245,7 +251,6 @@ async function probeTracks(filePath) {
                         const lang = s.tags?.language || 'und';
                         const title = s.tags?.title || `Altyazı ${subtitleIndex + 1} (${lang.toUpperCase()})`;
                         subtitleTracks.push({
-                            streamIndex: s.index,
                             subtitleIndex: subtitleIndex++,
                             codec,
                             title,
@@ -311,17 +316,25 @@ async function probeTracks(filePath) {
     return job;
 }
 
-function extractSubtitle(filePath, subtitleIndex) {
-    return new Promise((resolve) => {
-        if (!filePath || subtitleIndex === undefined) return resolve(null);
+// A subtitle track is spread over the whole file, so all of it is read: 2 min plus its size at 20 MB/s (a slow USB
+// disk). The size of a picked Android stream isn't known here: as for 10 GB.
+async function readTimeout(filePath) {
+    const size = isHttpSource(filePath) ? 10e9 : (await fs.promises.stat(filePath).catch(() => ({ size: 0 }))).size;
+    return Math.round(120000 + size / 20e3);
+}
 
+// signal: another video was opened, stop reading this one
+async function extractSubtitle(filePath, subtitleIndex, signal) {
+    if (!filePath || subtitleIndex === undefined) return null;
+    const timeout = await readTimeout(filePath);   // a stalled read (network share) must not leave the player waiting forever
+    return new Promise((resolve) => {
         const proc = spawn(getBinaryPath('ffmpeg'), [
             '-v', 'quiet',
             ...restrictedInputArgs(filePath), '-i', filePath,
             '-map', `0:s:${subtitleIndex}`,
             '-f', 'webvtt',
             'pipe:1'
-        ], { timeout: 120000, windowsHide: true });   // a stalled read (network share) must not leave the player waiting forever
+        ], { timeout, signal, killSignal: 'SIGKILL', windowsHide: true });
 
         // Decode once at the end: a chunk can end in the middle of a 2-byte letter (ş, ğ, ı)
         const chunks = [];
@@ -641,6 +654,7 @@ module.exports = {
     stopServer,
     probeMedia,
     extractSubtitle,
+    readTimeout,
     getStreamUrl,
     hasVideoFrames
 };

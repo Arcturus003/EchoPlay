@@ -58,7 +58,8 @@ test('SRT to VTT and cue times', () => {
 
 test('ffmpeg input: local path as is; a browser stream with its Referer, HLS with any file extension', () => {
     const s = require('../../sync-score');
-    assert.deepStrictEqual(s.inputArgs('C:\v\a.mkv'), ['-i', 'C:\v\a.mkv']);
+    // On Windows the format whitelist comes first (stream-server.js restrictedInputArgs)
+    assert.deepStrictEqual(s.inputArgs('C:\\v\\a.mkv').slice(-2), ['-i', 'C:\\v\\a.mkv']);
     assert.deepStrictEqual(s.inputArgs({ url: 'https://cdn.example/master.txt', referer: 'https://player.example', hls: true }),
         ['-headers', 'Referer: https://player.example/\r\nOrigin: https://player.example\r\n',
          '-f', 'hls', '-extension_picky', '0', '-allowed_extensions', 'ALL', '-allowed_segment_extensions', 'ALL', '-i', 'https://cdn.example/master.txt']);

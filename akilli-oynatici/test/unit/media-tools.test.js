@@ -87,6 +87,47 @@ test('importState copies the GitHub edition state once', () => {
     assert.strictEqual(fs.readFileSync(own, 'utf8'), '{}');
 });
 
+test('skip times found while AniSkip cannot be reached are not kept: the next open asks again', async t => {
+    const dir = tmp('skip'), file = path.join(dir, 'Show S01E01.mkv');
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    fs.writeFileSync(file, 'x'); fs.writeFileSync(path.join(dir, 'Show S01E02.mkv'), 'y');
+    // Both episodes' fingerprints are there already, with the same opening
+    const intro = Array.from({ length: 400 }, (_, i) => (Math.imul(i + 1, 2654435761) >>> 0));
+    fs.mkdirSync(path.join(dir, 'fingerprints'));
+    for (const name of ['Show S01E01.mkv', 'Show S01E02.mkv']) {
+        const f = path.join(dir, name), st = fs.statSync(f);
+        const key = require('node:crypto').createHash('sha1').update(f + ':' + st.size + ':' + st.mtimeMs).digest('hex');
+        fs.writeFileSync(path.join(dir, 'fingerprints', key + '.fp'), Buffer.from(Uint32Array.from(intro).buffer));
+    }
+    let online = false;
+    const results = [{ skipType: 'ed', interval: { startTime: 1300, endTime: 1390 } }];
+    t.mock.method(globalThis, 'fetch', async (url) => {
+        if (!online) throw new Error('offline');
+        return { ok: true, json: async () => (/anilist/.test(url) ? { data: { Media: { idMal: 1 } } } : { found: true, results }) };
+    });
+    const open = () => mt.skipTimes(file, { title: 'Show', season: 1, episode: 1 }, 1440, dir);
+    assert.deepStrictEqual((await open()).map(s => s.type), ['op']);
+    online = true;
+    assert.deepStrictEqual((await open()).map(s => s.type), ['ed']);
+});
+
+test('embedded subtitle text is read from the video once; a changed file or a failed read is read again', async t => {
+    const dir = tmp('subs'), file = path.join(dir, 'a.mkv');
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    fs.writeFileSync(file, 'x');
+    let reads = 0, text = null;
+    const get = (name) => mt.cachedSubtitle(dir, file, name, async () => { reads++; return text; });
+    assert.strictEqual(await get('0.vtt'), null);
+    text = 'şğı';
+    assert.strictEqual(await get('0.vtt'), 'şğı');
+    assert.strictEqual(await get('0.vtt'), 'şğı');
+    assert.strictEqual(reads, 2);
+    await get('1.vtt');
+    fs.writeFileSync(file, 'longer');
+    await get('0.vtt');
+    assert.strictEqual(reads, 4);
+});
+
 test('importState does nothing without a legacy file or when both paths are the same', () => {
     const dir = tmp();
     const own = path.join(dir, 'new', 'watch-state.json');
@@ -110,4 +151,24 @@ test('late local HLS success and failure cannot replace the next source', async 
         assert.strictEqual(starts, 0);
         assert.strictEqual(video.src, 'file:///new.mp4');
     }
+});
+
+test('a local playlist that names another computer is refused, also through a playlist it lists', t => {
+    const dir = tmp('m3u8');
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const leaves = (body) => {
+        const f = path.join(dir, 'list.m3u8');
+        fs.writeFileSync(f, '#EXTM3U\n' + body);
+        return mt.playlistLeavesHost(f);
+    };
+    for (const ref of ['\\\\evil\\s\\a.ts', '//evil/s/a.ts', 'file://evil/s/a.ts', 'file:////evil/s/a.ts', '%5C%5Cevil%5Cs%5Ca.ts',
+        '\\\\?\\UNC\\evil\\s\\a.ts', '\\??\\UNC\\evil\\s\\a.ts', 'crypto:\\\\evil\\s\\a.ts']) assert.strictEqual(leaves('#EXTINF:5,\n' + ref + '\n'), true, ref);
+    assert.strictEqual(leaves('#EXTINF:5,\0\\\\evil\\s\\a.ts\n'), true);   // ffmpeg ends a line at a NUL
+    assert.strictEqual(leaves('#EXT-X-KEY:METHOD=AES-128,URI="\\\\evil\\s\\k"\nseg.ts\n'), true);
+    fs.writeFileSync(path.join(dir, 'child.m3u8'), '#EXTM3U\n#EXTINF:5,\n\\\\evil\\s\\a.ts\n');
+    assert.strictEqual(leaves('#EXT-X-STREAM-INF:BANDWIDTH=1\nchild.m3u8?x=1\n'), true);
+    fs.writeFileSync(path.join(dir, 'seg.ts'), Buffer.from([0x47, 0, 0, 1]));   // a real piece holds NUL bytes
+    assert.strictEqual(leaves('#EXT-X-MEDIA-SEQUENCE:0\n#EXTINF:5,\nseg.ts\n'), false);
+    for (const ref of ['seg 1.ts', 'sub/seg%201.ts?x=1', 'C:\\film\\a.ts', 'file:///C:/film/a.ts', 'https://cdn.x/a.ts'])
+        assert.strictEqual(leaves('#EXT-X-MAP:URI="init.mp4"\n#EXTINF:5,\n' + ref + '\n'), false, ref);
 });

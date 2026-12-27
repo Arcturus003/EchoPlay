@@ -6,7 +6,8 @@ const path = require('node:path');
 const os = require('node:os');
 const crypto = require('node:crypto');
 const { spawn } = require('node:child_process');
-const { getBinaryPath, restrictedInputArgs } = require('./stream-server');
+const { fileURLToPath } = require('node:url');
+const { getBinaryPath, restrictedInputArgs, readTimeout } = require('./stream-server');
 const { runPure } = require('./run-pure');
 async function getJson(url, opts = {}) {
     const res = await fetch(url, { signal: AbortSignal.timeout(8000), ...opts, headers: { 'User-Agent': 'EchoPlay', ...(opts.headers || {}) } });
@@ -264,18 +265,42 @@ async function skipTimes(filePath, meta, duration, cacheRoot) {
         if (signal && signal.aborted) failed = true;
     }
     if (signal?.aborted) return [];
-    // Don't persist misses: a sibling episode or an AniSkip entry may arrive later.
-    if (cacheFile && result.length) {
+    // Don't persist misses: a sibling episode or an AniSkip entry may arrive later. Nor what was found while AniSkip
+    // couldn't be reached: it has only the opening, and would keep the ending from ever being asked for.
+    if (cacheFile && result.length && !failed) {
         try {
             await fs.promises.mkdir(path.dirname(cacheFile), { recursive: true });
             if (!signal?.aborted) await fs.promises.writeFile(cacheFile, JSON.stringify(result));
         } catch {}
     }
-    if (!failed || result.length) {
+    if (!failed) {
         if (skipCache.size >= 100) skipCache.delete(skipCache.keys().next().value);
         skipCache.set(key, result);
     }
     return result;
+}
+
+// ---- Embedded subtitle text, kept on disk ---------------------------------------------
+// A track is spread over the whole file, so taking it out reads all of it: once per file is enough.
+// name: track and format ("0.vtt"). read() gives the text, or null when it failed (not kept).
+async function cachedSubtitle(cacheRoot, filePath, name, read) {
+    if (!cacheRoot || !filePath || isHttpUrl(filePath)) return read();
+    const signal = signalForMedia(filePath);
+    const key = await fileKeyAsync(filePath).catch(() => null);
+    if (!key) return read();
+    const file = path.join(cacheRoot, 'subtitle-cache', `${key}-${name}`);
+    const saved = await fs.promises.readFile(file, 'utf8').catch(() => '');
+    if (saved) return saved;
+    const text = await read();
+    if (text && !signal?.aborted) {
+        const part = file + '.' + crypto.randomUUID() + '.tmp';
+        try {
+            await fs.promises.mkdir(path.dirname(file), { recursive: true });
+            await fs.promises.writeFile(part, text);
+            await fs.promises.rename(part, file);
+        } catch { fs.promises.rm(part, { force: true }).catch(() => {}); }
+    }
+    return text;
 }
 
 // ---- ASS/SSA extraction with embedded fonts ----------------------------------------
@@ -294,10 +319,13 @@ async function fontDumpArgs(filePath, signal) {
 }
 
 const fontDumpJobs = new Map();
-async function extractAss(filePath, subtitleIndex, fontCacheDir = path.join(os.tmpdir(), 'echoplay-fonts')) {
+async function extractAss(filePath, subtitleIndex, fontCacheDir = path.join(os.tmpdir(), 'echoplay-fonts'), cacheRoot) {
     const signal = signalForMedia(filePath);
-    const r = await run(['-v', 'error', ...restrictedInputArgs(filePath), '-i', filePath, '-map', `0:s:${subtitleIndex}`, '-c:s', 'copy', '-f', 'ass', 'pipe:1'], { stdout: true, signal, lowPriority: true });
-    if (r.code !== 0 || !r.out.length) return null;
+    const ass = await cachedSubtitle(cacheRoot, filePath, `${subtitleIndex}.ass`, async () => {
+        const r = await run(['-v', 'error', ...restrictedInputArgs(filePath), '-i', filePath, '-map', `0:s:${subtitleIndex}`, '-c:s', 'copy', '-f', 'ass', 'pipe:1'], { stdout: true, timeoutMs: await readTimeout(filePath), signal, lowPriority: true });
+        return r.code === 0 && r.out.length ? r.out.toString('utf8') : null;
+    });
+    if (!ass) return null;
     const key = await fileKeyAsync(filePath);
     const fontDir = path.join(fontCacheDir, key);
     // ".done" marks a finished dump: a folder left by an interrupted one is dumped again
@@ -319,7 +347,7 @@ async function extractAss(filePath, subtitleIndex, fontCacheDir = path.join(os.t
     if (signal?.aborted) return null;
     const entries = await fs.promises.readdir(fontDir).catch(() => []);
     const fonts = entries.filter(f => FONT_EXT.test(f)).map(f => path.join(fontDir, f));
-    return { ass: r.out.toString('utf8'), fonts };
+    return { ass, fonts };
 }
 
 // ---- Cache housekeeping -------------------------------------------------------------
@@ -366,7 +394,7 @@ const tempStateFile = file => file + '.' + crypto.randomUUID() + '.tmp';
 function saveState(file, state) {
     const tmp = tempStateFile(file);
     try {
-        fs.writeFileSync(tmp, JSON.stringify(state));
+        fs.writeFileSync(tmp, JSON.stringify(state), { flush: true });   // on disk before the rename: a power cut must not leave an empty file
         fs.renameSync(tmp, file);
         stateWriteQueues.delete(file); // invalidate pending saves after a reset or final synchronous flush
     } catch (err) {
@@ -383,7 +411,7 @@ function saveStateAsync(file, state) {
         if (stateWriteQueues.get(file) !== queue) return;
         const tmp = tempStateFile(file);
         try {
-            await fs.promises.writeFile(tmp, payload);
+            await fs.promises.writeFile(tmp, payload, { flush: true });
             // Keep validation and atomic replacement in the same turn as a synchronous exit save.
             if (stateWriteQueues.get(file) === queue) fs.renameSync(tmp, file);
             else await fs.promises.unlink(tmp);
@@ -408,6 +436,43 @@ function importState(stateFile, legacyFile) {
         fs.copyFileSync(legacyFile, stateFile, fs.constants.COPYFILE_EXCL);
         return true;
     } catch (e) { console.warn('[EchoPlay] state import failed:', e.message); return false; }
+}
+
+// ---- Playlists that point at another computer --------------------------------------------
+// The computer a path or file: address names (\\host\share, //host/share, file://host/share), '' for a local one
+function networkHost(ref) {
+    let p = String(ref).trim();
+    try { p = decodeURIComponent(p); } catch {}
+    p = p.replace(/^file:/i, '').replace(/^\/{3}(?![\\/])/, '/');
+    const m = /^(?:[\\/]{2,}|[\\/]\?\?[\\/]+)(?:[?.][\\/]+)?(?:UNC[\\/]+)?([^\\/]*)/i.exec(p);
+    return m ? m[1].toLowerCase() : '';
+}
+
+// Windows signs in to a file share by itself: a downloaded .m3u8 naming one would send the user's password hash there.
+// True when a local playlist, or one it lists, names a computer other than the one it is on itself.
+function playlistLeavesHost(file, own = networkHost(file), nested = false) {
+    let text;
+    try {
+        if (fs.statSync(file).size > 20e6) return true;   // no real playlist is this big: don't read it, don't trust it
+        text = fs.readFileSync(file, 'utf8');
+    } catch { return false; }
+    if (text.includes('\0')) return true;   // ffmpeg ends a line at a NUL, so it would see addresses the check below doesn't
+    const refs = text.split(/[\r\n]+/).map(l => l.trim()).filter(Boolean)
+        .flatMap(l => l[0] !== '#' ? [l] : [...l.matchAll(/URI=("[^"]*"|[^,\s]*)/gi)].map(m => m[1].replace(/"/g, '')))
+        .filter(u => !/^(https?|data):/i.test(u));
+    const foreign = (u) => {
+        if (/^[a-z][a-z0-9+.-]+:/i.test(u) && !/^file:/i.test(u)) return true;   // crypto:\\host and the like
+        const host = networkHost(u);
+        return !!host && host !== own;
+    };
+    if (refs.some(foreign)) return true;
+    // Only a master lists playlists (the colon: MEDIA-SEQUENCE is in every media playlist, whose .ts pieces aren't text)
+    if (nested || !/#EXT-X-(STREAM-INF|MEDIA|I-FRAME-STREAM-INF):/.test(text)) return false;
+    return refs.some(u => {
+        let name = u.split('?')[0];
+        try { name = /^file:/i.test(name) ? fileURLToPath(name) : decodeURIComponent(name); } catch {}
+        return [u, name].some(n => playlistLeavesHost(path.resolve(path.dirname(file), n), own, true));
+    });
 }
 
 // Parse echoplay://open?url=...&type=...&title=...&referer=...&ytSub=...&ytSubLabel=...
@@ -435,4 +500,4 @@ function parseProtocolUrl(raw) {
     } catch { return null; }
 }
 
-module.exports = { parseProtocolUrl, VIDEO_EXT, pruneCacheAsync, parseWatchState, loadState, saveState, saveStateAsync, importState, adjacentEpisode, listVideos, screenshot, thumbnails, skipTimes, aniSkip, introByFingerprint, longestCommon, extractAss, setActiveMedia, FP_ITEM };
+module.exports = { parseProtocolUrl, VIDEO_EXT, pruneCacheAsync, parseWatchState, loadState, saveState, saveStateAsync, importState, adjacentEpisode, listVideos, screenshot, thumbnails, skipTimes, aniSkip, introByFingerprint, longestCommon, cachedSubtitle, extractAss, setActiveMedia, signalForMedia, playlistLeavesHost, FP_ITEM };

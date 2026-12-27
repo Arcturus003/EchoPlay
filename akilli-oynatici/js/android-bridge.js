@@ -90,7 +90,8 @@
             }
             const p = { req: { id: ++nextId, method, args }, resolve, reject, timer: null, sent: false, sentTo: undefined };
             // Include startup and retries. A thumbnail job alone may take five minutes.
-            const limit = /^(state-|reset-all-data)/.test(method) ? 15000 : method === 'probe-media' ? 50000 : 330000;
+            const limit = /^(state-|reset-all-data)/.test(method) ? 15000 : method === 'probe-media' ? 50000
+                : /^extract-/.test(method) ? 7200000 : 330000;   // reads the whole file; Node has its own limit by size (readTimeout)
             p.deadline = setTimeout(() => {
                 pending.delete(p.req.id);
                 clearTimeout(p.timer);

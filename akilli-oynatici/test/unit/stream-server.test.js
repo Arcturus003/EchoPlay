@@ -2,7 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const path = require('node:path');
-const { getBinaryPath, videoNeedsTranscode, restrictedInputArgs } = require('../../stream-server.js');
+const { getBinaryPath, videoNeedsTranscode, restrictedInputArgs, readTimeout } = require('../../stream-server.js');
 
 test('Android enables HTTP input only for the picked file bridge', () => {
     const original = process.env.ECHOPLAY_BIN_DIR;
@@ -16,6 +16,19 @@ test('Android enables HTTP input only for the picked file bridge', () => {
     } finally {
         if (original === undefined) delete process.env.ECHOPLAY_BIN_DIR;
         else process.env.ECHOPLAY_BIN_DIR = original;
+    }
+});
+
+test('a playlist named like a video cannot make ffprobe open the files it lists', { skip: process.platform !== 'win32' }, t => {
+    const fs = require('node:fs'), dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'echoplay-dash-'));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    for (const name of ['film.mp4', 'film.m3u8']) {
+        const f = path.join(dir, name);
+        fs.writeFileSync(f, '<?xml version="1.0"?><MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" mediaPresentationDuration="PT10S" profiles="urn:mpeg:dash:profile:isoff-on-demand:2011"><Period><AdaptationSet mimeType="video/mp4">'
+            + '<Representation id="1" bandwidth="1"><BaseURL>file:C:/no_such_dir/a.mp4</BaseURL><SegmentBase indexRange="0-100"/></Representation></AdaptationSet></Period></MPD>');
+        const r = require('node:child_process').spawnSync(getBinaryPath('ffprobe'), ['-v', 'info', ...restrictedInputArgs(f), f], { encoding: 'utf8' });
+        assert.match(r.stderr, /not on whitelist/);
+        assert.doesNotMatch(r.stderr, /Opening/);
     }
 });
 
@@ -37,7 +50,16 @@ test('videoNeedsTranscode: HEVC is copied on Android only', () => {
     assert.strictEqual(videoNeedsTranscode('hevc', 'win32'), true);
     assert.strictEqual(videoNeedsTranscode('h264', 'android'), false);
     assert.strictEqual(videoNeedsTranscode('av1', 'win32'), false);
-    assert.strictEqual(videoNeedsTranscode('vp9', 'win32'), true);
+    assert.strictEqual(videoNeedsTranscode('vp9', 'win32'), false);
     assert.strictEqual(videoNeedsTranscode('mpeg4', 'android'), true);
     assert.strictEqual(videoNeedsTranscode('', 'android'), false);   // audio-only file
+});
+
+test('reading a whole file gets more time the bigger it is', async t => {
+    const f = require('node:path').join(require('node:os').tmpdir(), 'echoplay-size-' + process.pid);
+    t.after(() => require('node:fs').rmSync(f, { force: true }));
+    require('node:fs').writeFileSync(f, 'x');
+    assert.strictEqual(await readTimeout(f), 120000);
+    t.mock.method(require('node:fs').promises, 'stat', async () => ({ size: 60e9 }));
+    assert.strictEqual(await readTimeout(f), 3120000);
 });
