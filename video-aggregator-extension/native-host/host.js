@@ -24,11 +24,13 @@ function pick(info) {
 // json3, not VTT: auto-caption VTT repeats every line word by word (SubtitleEngine.youtubeJson3ToVtt).
 function pickSubtitle(info) {
   const manual = info.subtitles || {}, auto = info.automatic_captions || {};
-  const other = Object.keys(manual).find(l => l !== 'live_chat');
-  const choice = [[manual.tr, 'Türkçe'], [auto['tr-orig'], 'Türkçe (otomatik)'], [auto.tr, 'Türkçe (otomatik çeviri)'], [other && manual[other], other]]
-    .find(([list]) => list && list.some(f => f.ext === 'json3'));
-  if (!choice) return null;
-  return { url: choice[0].find(f => f.ext === 'json3').url, label: choice[1] };
+  const choices = [['Türkçe', manual.tr], ['Türkçe (otomatik)', auto['tr-orig']], ['Türkçe (otomatik çeviri)', auto.tr], ...Object.entries(manual)];
+  for (const [label, list] of choices) {
+    if (label === 'live_chat') continue;
+    const track = list?.find(f => f.ext === 'json3' && f.url);
+    if (track) return { url: track.url, label };
+  }
+  return null;
 }
 
 function resolve(pageUrl) {

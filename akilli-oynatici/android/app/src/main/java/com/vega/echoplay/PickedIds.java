@@ -15,6 +15,14 @@ final class PickedIds {
         return docId != null && PAGE_MAPPED.matcher(docId).matches();
     }
 
+    /** The path js/saf-path.js gives for such an id, or null */
+    static String path(String docId) {
+        if (!pageMapsToPath(docId)) return null;
+        String volume = docId.substring(0, docId.indexOf(':')), rest = docId.substring(volume.length() + 1);
+        if ("raw".equals(volume)) return rest;
+        return ("primary".equals(volume) ? "/storage/emulated/0/" : "home".equals(volume) ? "/storage/emulated/0/Documents/" : "/storage/" + volume + "/") + rest;
+    }
+
     /** The MediaStore row id behind the Videos / Audio / Recent / Downloads roots ("video:42", "msf:123"), or null */
     static String mediaStoreId(String docId) {
         if (docId == null) return null;

@@ -5,7 +5,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const http = require('node:http');
-const { media, tmp, ffmpeg, wait, ffmpegCount } = require('../helpers');
+const { media, tmp, ffmpeg, wait } = require('../helpers');
 const ss = require('../../stream-server');
 require('../../js/subtitle-engine.js');
 
@@ -56,9 +56,21 @@ test('only the app itself may use the server (per-run token)', async () => {
     assert.strictEqual(ok.headers['content-type'], 'application/wasm');
     assert.strictEqual(ss.getAssetUrl('../../package.json'), null);
     const base = asset.split('/asset/')[0];
+    assert.strictEqual((await get(base + '//')).status, 400);   // not a valid address
     for (const p of [`/asset/..%2F..%2Fpackage.json?token=${token}`, `/asset/package.json?token=${token}`, '/asset/jassub-worker.wasm', '/']) {
         assert.notStrictEqual((await get(base + p)).status, 200, p);
     }
+});
+
+test('the background tail scan reports the picture end independently of padded audio', async () => {
+    const f = path.join(dir, 'tail.mkv');
+    ffmpeg('-f', 'lavfi', '-i', 'color=d=2:s=160x90:r=25', '-f', 'lavfi', '-i', 'anullsrc=d=15',
+        '-c:v', 'libx264', '-c:a', 'aac', f);
+    const first = await ss.probeMedia(f);
+    assert.ok(first.duration >= 15);
+    assert.strictEqual(first.videoPixelFormat, 'yuv420p');
+    const ready = await ss.probeMedia(f, true);
+    assert.ok(Math.abs(ready.videoEnd - 2) < 0.1);
 });
 
 test('stream timeline starts at 0 even when the file does not (MPEG-TS at 3601 s)', async () => {
@@ -75,16 +87,23 @@ test('re-encoded video starts exactly at the seek target', async () => {
     assert.strictEqual(at, 42.5);
 });
 
-test('seeks dropped before the stream starts leave no ffmpeg running', async () => {
-    await wait(2000);   // let the earlier tests' streams finish shutting down
-    const start = ffmpegCount();
+test('seeks dropped before the stream starts leave no ffmpeg running', async (t) => {
+    const children = [];
+    const channel = require('node:diagnostics_channel').channel('child_process');
+    const record = ({ process }) => children.push(process);
+    channel.subscribe(record);
+    t.after(() => channel.unsubscribe(record));
     for (let i = 0; i < 4; i++) {
         const req = http.get(ss.getStreamUrl(media(CLIP), 0, 60 + i * 10), () => {});
         req.on('error', () => {});
         setTimeout(() => req.destroy(), 30);
     }
     await wait(5000);
-    assert.strictEqual(ffmpegCount(), start);
+    for (const child of children) {
+        if (/^ff(mpeg|probe)(\.exe)?$/i.test(path.basename(child.spawnfile))) {
+            assert.ok(child.exitCode !== null || child.signalCode !== null, 'still running: ' + child.pid);
+        }
+    }
 });
 
 test('embedded text subtitle comes out as WebVTT the player can parse', async () => {

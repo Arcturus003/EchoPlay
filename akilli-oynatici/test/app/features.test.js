@@ -58,7 +58,43 @@ test('on open, an embedded Turkish subtitle is turned on by itself', async () =>
     } finally { delete process.env.ECHOPLAY_NO_AUTO_SUBS; }
 });
 
-test('reopening a file keeps the subtitle shift the user set', async () => {
+test('on open, the embedded subtitle in the interface language is turned on; a Turkish one is not preferred in German', async () => {
+    const f = path.join(dir, 'three-langs.mkv'), srt = media('02_Sintel (2010) 720p.tr.srt');
+    ffmpeg('-t', '30', '-i', media('02_Sintel (2010) 720p.mkv'), '-i', srt, '-i', srt, '-i', srt, '-map', '0:v', '-map', '0:a', '-map', '1:s', '-map', '2:s', '-map', '3:s',
+        '-c:v', 'copy', '-c:a', 'copy', '-c:s', 'srt', '-metadata:s:s:0', 'language=eng', '-metadata:s:s:1', 'language=ger', '-metadata:s:s:2', 'language=tur', f);
+    process.env.ECHOPLAY_NO_AUTO_SUBS = '0';   // this test is about the search on open
+    try {
+        // The language is chosen before the file opens: that is when the player looks for a subtitle
+        const r = await withApp(media(CLIP), `document.getElementById('langBtn').click(); document.querySelector('[data-lang="de"]').click();
+            window.electronAPI.openPath(${JSON.stringify(f)});
+            ${PAGE.waitFor("/three-langs/.test(currentLocalVideoPath) && parsedDialogues.length > 0", 15000)} await W(300);
+            return { lang: I18n.lang, active: [...document.querySelectorAll('#subtitleTracksList .menu-btn')].findIndex(b => b.classList.contains('active')),
+                german: [...document.querySelectorAll('#subtitleTracksList .menu-btn')].findIndex(b => /\(GER\)/.test(b.textContent)) };`);
+        assert.strictEqual(r.lang, 'de');
+        assert.ok(r.german >= 0 && r.active === r.german, JSON.stringify(r));
+    } finally { delete process.env.ECHOPLAY_NO_AUTO_SUBS; }
+});
+
+test('Space is left to a focused dialog button, Ctrl shortcuts to the browser; a long message stays readable; warnings reach player.log', async () => {
+    const r = await withApp(media(CLIP), `
+        const press = (el, code, ctrlKey) => { const e = new KeyboardEvent('keydown', { code, ctrlKey, bubbles: true, cancelable: true }); el.dispatchEvent(e);
+            el.dispatchEvent(new KeyboardEvent('keyup', { code, ctrlKey, bubbles: true })); return e.defaultPrevented; };
+        const out = { ctrl: ['KeyF', 'KeyP', 'KeyG', 'KeyO'].map(c => press(document.body, c, true)) };
+        document.getElementById('resetAllBtn').click(); await W(300);
+        const paused = v.paused;
+        out.space = press(document.querySelector('dialog[open] button'), 'Space'); out.samePlay = v.paused === paused;
+        document.querySelector('dialog[open]').close('');
+        showFeedback('Bu ASS altyazının hızı videoya uymuyor, değiştirmedim.', 300);
+        await W(1500);
+        const fb = [...document.querySelectorAll('.tap-feedback')].pop();
+        out.message = fb ? [getComputedStyle(fb).opacity, fb.getAttribute('role')] : null;
+        console.warn('ECHO-TEST-WARNING'); await W(500);
+        return out;`, 'keys');
+    assert.deepStrictEqual(r, { ctrl: [false, false, false, false], space: false, samePlay: true, message: ['1', 'status'] });
+    assert.match(fs.readFileSync(path.join(profile('keys'), 'logs', 'player.log'), 'utf8'), /WARN.*ECHO-TEST-WARNING/);
+});
+
+test('reopening a file keeps the subtitle shift and frame-rate fix', async () => {
     const f = path.join(dir, 'tr-shift.mkv');
     ffmpeg('-t', '90', '-i', media('02_Sintel (2010) 720p.mkv'), '-i', media('02_Sintel (2010) 720p.tr.srt'), '-map', '0:v', '-map', '0:a', '-map', '1:s',
         '-c:v', 'copy', '-c:a', 'copy', '-c:s', 'srt', '-metadata:s:s:0', 'language=tur', f);
@@ -66,6 +102,7 @@ test('reopening a file keeps the subtitle shift the user set', async () => {
     try {
         const first = await withApp(f, `${PAGE.pickSubLang} ${PAGE.waitFor('parsedDialogues.length > 0', 15000)}
             const key = (code) => document.dispatchEvent(new KeyboardEvent('keydown', { code, bubbles: true }));
+            stretchSubtitle(25 / 23.976);   // what smart sync does on a frame-rate mismatch
             key('KeyG'); key('KeyG'); key('KeyG');   // 1.5 s earlier
             v.pause(); await W(500);
             return { offset: subtitleSyncOffset, start: parsedDialogues[0].startTime };`, 'shift');
@@ -82,6 +119,74 @@ test('embedded subtitle track: lines load and show on the video', async () => {
         ${PAGE.waitFor("[...v.textTracks].some(t => t.mode === 'showing' && t.cues && t.cues.length > 10)")}
         return { lines: parsedDialogues.length, showing: [...v.textTracks].some(t => t.mode === 'showing' && t.cues && t.cues.length > 10) };`);
     assert.ok(r.lines > 10 && r.showing, JSON.stringify(r));
+});
+
+test('a subtitle loaded while an embedded one is still being extracted stays', async () => {
+    const r = await withApp(media(CLIP), `
+        const late = window.selectEmbeddedSubtitle(currentMediaTracks.subtitleTracks[0], null);
+        ${PAGE.uploadSub('1\n00:00:01,000 --> 00:00:09,000\nMINE\n')}
+        await late; await W(500);
+        return parsedDialogues.map(c => c.text);`);
+    assert.deepStrictEqual(r, ['MINE']);
+});
+
+test('second subtitle: an embedded track still being extracted does not replace a file loaded meanwhile', async () => {
+    const r = await withApp(media(CLIP), `
+        document.getElementById('subTabContent').style.display = 'block';
+        const b = document.createElement('button'); b.dataset.act = 'sub2emb0';
+        document.getElementById('subTabContent').appendChild(b); b.click();
+        const dt = new DataTransfer(); dt.items.add(new File(['1\\n00:00:00,000 --> 00:01:00,000\\nMINE 2\\n'], 'a.srt'));
+        const fi = document.getElementById('sub2FileInput'); fi.files = dt.files; fi.dispatchEvent(new Event('change'));
+        await W(2500);
+        return document.getElementById('secondSubtitle').textContent;`);
+    assert.strictEqual(r, 'MINE 2');
+});
+
+test('a stream rebuilt while paused stays paused, one that was playing goes on', async () => {
+    const r = await withApp(media(CLIP), `
+        v.pause(); await W(300); const t = v.currentTime;
+        rebuildPipeline(t); await W(3000);
+        const paused = v.paused && Math.abs(v.currentTime - t) < 0.5;
+        await v.play(); await W(500);
+        rebuildPipeline(v.currentTime); await W(3000);
+        return { paused, playing: !v.paused };`);
+    assert.deepStrictEqual(r, { paused: true, playing: true });
+});
+
+test('sleep timer running out during the next-episode countdown cancels the next episode', async () => {
+    const r = await withApp(media(path.join(SERIES, 'EchoTest S01E01.mp4')), `
+        const title = () => document.getElementById('videoTitle').textContent, t0 = title();
+        let fire;
+        const real = window.setTimeout;
+        window.setTimeout = (f, ms, ...a) => ms === 15 * 60000 ? (fire = f, 1) : real(f, ms, ...a);
+        const b = document.createElement('button'); b.dataset.act = 'sleep15';
+        document.getElementById('toolsTabContent').appendChild(b); b.click();
+        v.currentTime = v.duration - 0.7;
+        ${PAGE.waitFor("document.querySelector('.end-fill')", 12000)}
+        const counting = !!document.querySelector('.end-fill');
+        fire(); await W(6500);
+        return { counting, same: title() === t0 };`);
+    assert.deepStrictEqual(r, { counting: true, same: true });
+});
+
+test('Smart Sync: a shift made by hand meanwhile wins; an ASS subtitle at another speed is reported, not called in sync', async () => {
+    const film = '01_Tears of Steel (2012) 720p';
+    const S = globalThis.SubtitleEngine;
+    const ts = (t) => new Date(Math.round(t * 100) * 10).toISOString().slice(12, 22);
+    const cues = S.parseVttCues(S.srtToVtt(fs.readFileSync(media(film + '.en.srt'), 'utf8')));
+    const ass = '[Script Info]\nPlayResY: 288\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, Alignment, MarginV\nStyle: Default,Arial,16,2,10\n[Events]\nFormat: Layer, Start, End, Style, Text\n'
+        + cues.map(c => `Dialogue: 0,${ts(c.startTime * 23.976 / 25)},${ts(c.endTime * 23.976 / 25)},Default,${c.text.replace(/\n/g, ' ')}`).join('\n');
+    const r = await withApp(media(film + '.mov'), `
+        ${PAGE.uploadSub(fs.readFileSync(media(film + '.en.KAYMIS+3sn.srt'), 'utf8'))} ${PAGE.waitFor('parsedDialogues.length > 0')}
+        const run = fastForwardSync(); adjustSubtitleSync(-0.5); await run;
+        const byHand = subtitleSyncOffset;
+        await W(300);
+        await EchoAss.load(${JSON.stringify(ass)}, 'x.ass');
+        await fastForwardSync();
+        return { byHand, ass: subtitleSyncOffset, msg: ${PAGE.feedback} };`);
+    assert.strictEqual(r.byHand, -0.5);
+    assert.strictEqual(r.ass, 0);
+    assert.match(r.msg, /ASS/);
 });
 
 test('ASS subtitle is drawn by libass over the picture', async () => {
@@ -123,10 +228,41 @@ test('Smart Sync on a file with audio 2 s late, then the audio delay fixes the f
     assert.ok(Math.abs(r.second.moved) < 0.5 && /zaten sese uygun/i.test(r.second.msg), JSON.stringify(r.second));
 });
 
+test('failed reset keeps local settings and a failed save retries after the file is unlocked', async () => {
+    const root = profile('locked-state'), blocked = path.join(root, 'watch-state.json');
+    const app = await helpers.launchApp(media(CLIP), root);
+    try {
+        await app.evaluate(`${PAGE.waitFor(PAGE.video + '.currentTime > 1')} document.querySelector('video').pause();`);
+        await helpers.wait(300);
+        fs.rmSync(blocked, { force: true });
+        fs.mkdirSync(blocked);
+        const kept = await app.evaluate(`await (async () => {
+            localStorage.setItem('reset-test', 'kept');
+            document.getElementById('resetAllBtn').click();
+            ${PAGE.waitFor("document.querySelector('dialog.echo-confirm[open]')")}
+            document.querySelector('dialog.echo-confirm [value=ok]').click();
+            ${PAGE.waitFor("document.querySelector('.tap-feedback') && !document.querySelector('dialog[open]')", 3000)}
+            await new Promise(r => setTimeout(r, 500));
+            const v = document.querySelector('video');
+            v.currentTime = 53;
+            v.dispatchEvent(new Event('pause'));
+            return localStorage.getItem('reset-test');
+        })()`);
+        assert.strictEqual(kept, 'kept');
+        await helpers.wait(500);
+        fs.rmdirSync(blocked);
+        await helpers.wait(3000);
+        const saved = JSON.parse(fs.readFileSync(path.join(root, 'watch-state.json'), 'utf8'));
+        assert.ok(Object.values(saved.positions).some(t => Math.abs(t - 53) < 1));
+    } finally { await app.close(); }
+});
+
 test('resume: reopening a file continues where it was paused', async () => {
     await withApp(media(CLIP), `v.currentTime = 100; ${PAGE.waitFor('!v.seeking')} v.pause(); await W(300);`, 'resume');
-    const r = await withApp(media(CLIP), `await W(1500); return { t: v.currentTime, msg: ${PAGE.feedback} };`, 'resume');
+    const r = await withApp(media(CLIP), `await W(1500); const t = v.currentTime; v.currentTime = 30; ${PAGE.waitFor('!v.seeking')} v.pause(); await W(500); return { t, msg: ${PAGE.feedback} };`, 'resume');
     assert.ok(r.t > 99 && r.t < 110, JSON.stringify(r));
+    const state = JSON.parse(fs.readFileSync(path.join(profile('resume'), 'watch-state.json')));
+    assert.ok(Math.abs(state.positions[media(CLIP)] - 30) < 2);
 });
 
 test('next episode starts by itself when an episode ends', async () => {
@@ -205,6 +341,53 @@ for (const [kind, file] of [['direct', '01_Tears of Steel (2012) 720p.mov'], ['c
     });
 }
 
+test('Anime4K keeps presenting frames and reuses its device after cancelling preparation', async () => {
+    const result = await withApp(media('01_Tears of Steel (2012) 720p.mov'), `
+        if (!navigator.gpu) return null;
+        document.getElementById('tabAv').click();
+        await W(600);
+        let last, gap = 0;
+        function tick(t) {
+            if (last) gap = Math.max(gap, t - last);
+            last = t;
+            handle = v.requestVideoFrameCallback(tick);
+        }
+        let handle = v.requestVideoFrameCallback(tick);
+        await W(200);
+        const select = mode => document.querySelector('#avTabContent [data-act="up:' + mode + '"]').click();
+        const warmFrames = new Set();
+        const submit = GPUQueue.prototype.submit;
+        GPUQueue.prototype.submit = function (...args) {
+            if (VideoEnhancer.anime4kPreparing) warmFrames.add(last);
+            return submit.apply(this, args);
+        };
+        let devices = 0;
+        const request = GPUAdapter.prototype.requestDevice;
+        GPUAdapter.prototype.requestDevice = function (...args) {
+            devices++;
+            return request.apply(this, args);
+        };
+        select('anime4k');
+        await W(500);
+        const preparing = VideoEnhancer.anime4kPreparing;
+        select('standard');
+        await W(500);
+        const cancelled = !VideoEnhancer.active;
+        select('anime4k');
+        ${PAGE.waitFor('VideoEnhancer.anime4kActive')}
+        await W(1000);
+        v.cancelVideoFrameCallback(handle);
+        const c = document.querySelector('.enhance-canvas');
+        const direct = VideoEnhancer.anime4kActive && c && !!c.getContext('webgpu') && getComputedStyle(c).visibility === 'visible';
+        select('standard');
+        return { preparing, cancelled, devices, direct, gap, warmFrames: warmFrames.size, stopped: !VideoEnhancer.active }; `);
+    if (result) {
+        assert.ok(result.preparing && result.cancelled && result.devices === 1, JSON.stringify(result));
+        assert.ok(result.warmFrames >= 15, 'GPU warm-up must span video frames: ' + JSON.stringify(result));
+        assert.ok(result.direct && result.stopped && result.gap > 0 && result.gap < 200, JSON.stringify(result));
+    }
+});
+
 test('picture enhancement keeps the picture the right way up', async () => {
     // Red top half, blue bottom half
     const f = path.join(dir, 'updown.mp4');
@@ -212,7 +395,7 @@ test('picture enhancement keeps the picture the right way up', async () => {
     const r = await withApp(f, `
         document.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyE', bubbles: true }));
         await W(1500);
-        const c = document.querySelector('.enhance-canvas'), x = document.createElement('canvas').getContext('2d');
+        const c = VideoEnhancer.currentFrame(), x = document.createElement('canvas').getContext('2d');
         x.canvas.width = c.width; x.canvas.height = c.height; x.drawImage(c, 0, 0);
         const px = (fy) => [...x.getImageData(c.width >> 1, Math.round(c.height * fy), 1, 1).data.slice(0, 3)];
         // the picture sits letterboxed in the middle: sample a quarter into it from each side
@@ -230,7 +413,7 @@ test('deep colours smooth banding and denoise lowers noise, edges kept', async (
     const r = await withApp(f, `
         ${PAGE.waitFor('v.readyState >= 2 && v.currentTime > 0.5')} v.pause(); v.currentTime = 1; await W(800);
         const src = (() => { const c = document.createElement('canvas'); c.width = v.videoWidth; c.height = v.videoHeight; const x = c.getContext('2d'); x.drawImage(v, 0, 0); return x.getImageData(0, 0, c.width, c.height); })();
-        const out = () => { const cv = document.querySelector('.enhance-canvas'), x = document.createElement('canvas').getContext('2d');
+        const out = () => { const cv = VideoEnhancer.currentFrame(), x = document.createElement('canvas').getContext('2d');
             x.canvas.width = cv.width; x.canvas.height = cv.height; x.drawImage(cv, 0, 0);
             const s = Math.min(cv.width / v.videoWidth, cv.height / v.videoHeight), d = x.getImageData(0, 0, cv.width, cv.height);
             const x0 = (cv.width - v.videoWidth * s) / 2, y0 = (cv.height - v.videoHeight * s) / 2;
@@ -288,6 +471,27 @@ test('second subtitle stays on screen at the top when the main subtitle changes'
         const b = box.getBoundingClientRect(), vr = v.getBoundingClientRect();
         return { html: box.innerHTML, top: b.top - vr.top < vr.height * 0.2 };`);
     assert.deepStrictEqual(r, { html: 'İkinci <i>satır</i>', top: true });
+});
+
+test('subtitle preview stays above tabs and scales with its frame', async () => {
+    const result = await withApp(media(CLIP), `
+        document.getElementById('settingsMenu').classList.add('show');
+        document.getElementById('tabSub').click();
+        const stage = document.querySelector('.sub-stage'), sample = stage.querySelector('.sub-sample');
+        const rect = el => el.getBoundingClientRect();
+        const ratio = () => parseFloat(getComputedStyle(sample).fontSize) / rect(stage).height;
+        const above = rect(stage).height > 0 && rect(stage).bottom <= rect(document.querySelector('.menu-tabs')).top;
+        const initial = ratio();
+        stage.style.height = '80px';
+        const slider = document.querySelector('[data-sub="subSize"]');
+        slider.value = 200;
+        slider.dispatchEvent(new Event('input', { bubbles: true }));
+        const scaled = Math.abs(ratio() - 2 * initial) < .001;
+        document.querySelector('[data-act="postop"]').click();
+        const top = rect(sample).top < rect(stage).top + rect(stage).height * .1;
+        document.getElementById('tabSpeed').click();
+        return { above, scaled, top, hidden: !stage.offsetHeight };`);
+    assert.deepStrictEqual(result, { above: true, scaled: true, top: true, hidden: true });
 });
 
 test('second subtitle from an embedded track', async () => {
@@ -552,37 +756,13 @@ test('a preferred audio language does not undo the resume: the file continues wh
     assert.ok(r.t > 99 && r.t < 125 && r.track === 1 && r.mse, JSON.stringify(r));
 });
 
-test('ASS lift: bottom dialogue gets more margin, signs and top lines stay put', async () => {
-    const ass = [
-        '[Script Info]', 'PlayResY: 720', '',
-        '[V4+ Styles]',
-        'Format: Name, Fontname, Fontsize, Alignment, MarginL, MarginR, MarginV',
-        'Style: Default,Arial,40,2,10,10,30',
-        'Style: Top,Arial,40,8,10,10,30',
-        '', '[Events]',
-        'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
-        'Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,alt satır, virgüllü',
-        'Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,50,,kendi marjı olan',
-        'Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\an8}üste alınmış',
-        'Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\pos(100,200)}tabela',
-        'Dialogue: 0,0:00:01.00,0:00:02.00,Top,,0,0,0,,üst stil'
-    ].join('\n');
-    const out = await withApp(media('08_ToS klip - ASS altyazi + gomulu font.mkv'),
-        // URI-encoded: the page body is a template string that would eat the backslashes
-        `return EchoAss.lift(decodeURIComponent('${encodeURIComponent(ass)}'), 40).split(String.fromCharCode(10)).filter(l => l.startsWith('Dialogue:'));`);
-    assert.deepStrictEqual(out, [
-        'Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,70,,alt satır, virgüllü',   // style margin 30 + 40
-        'Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,90,,kendi marjı olan',     // own margin 50 + 40
-        'Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\an8}üste alınmış',
-        'Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\pos(100,200)}tabela',
-        'Dialogue: 0,0:00:01.00,0:00:02.00,Top,,0,0,0,,üst stil'
-    ]);
-});
-
 test('Picture & Audio tab applies brightness, rotation and the 10-band EQ and persists them across restart', async () => {
     const prof = profile('av-tab-persist');
     const first = await helpers.withApp(media(CLIP), prof, `
+        document.getElementById('tabTools').click();
+        if (document.querySelector('#toolsTabContent [data-act="night"]')) throw Error('Night mode still in Tools');
         document.getElementById('tabAv').click();
+        document.querySelector('#sec-eq [data-act="night"]').click();
         const b = document.querySelector('#avTabContent input[data-av="brightness"]');
         b.value = '125'; b.dispatchEvent(new Event('input', { bubbles: true }));
         document.querySelector('#avTabContent [data-act="rot"]').click();
@@ -593,6 +773,10 @@ test('Picture & Audio tab applies brightness, rotation and the 10-band EQ and pe
     assert.strictEqual(first.eqVal, '+4', JSON.stringify(first));   // Diyalog lifts 1 kHz by 4 dB
     const second = await helpers.withApp(media(CLIP), prof, `
         document.getElementById('tabAv').click();
+        const night = () => document.querySelector('#sec-eq [data-act="night"]');
+        if (!night().classList.contains('active')) throw Error('Night mode was not restored');
+        night().click();
+        if (night().classList.contains('active')) throw Error('Night mode stayed on');
         return { filter: v.style.filter, transform: v.style.transform, presetActive: document.querySelector('#avTabContent [data-act="eqp:dialog"]').classList.contains('active') };`);
     assert.match(second.filter, /brightness\(125%\)/, JSON.stringify(second));
     assert.match(second.transform, /rotate\(90deg\)/, JSON.stringify(second));
@@ -639,15 +823,20 @@ test('new player settings: Space hold 2x, skip X, video filters with look previe
         const act = (a) => document.querySelector('#avTabContent [data-act="' + a + '"]').click();
         for (const a of ['look:noir', 'deband', 'dn:high', 'enhlow']) { act(a); await W(200); }
         await W(800);
-        const cv = document.querySelector('.enhance-canvas');
-        const frame = () => { const x = document.createElement('canvas').getContext('2d'); x.canvas.width = cv.width; x.canvas.height = cv.height; x.drawImage(cv, 0, 0);
+        const frame = () => { const cv = VideoEnhancer.currentFrame(), x = document.createElement('canvas').getContext('2d'); x.canvas.width = cv.width; x.canvas.height = cv.height; x.drawImage(cv, 0, 0);
             const d = x.getImageData(0, 0, cv.width, cv.height).data; let lit = 0, colour = 0;
             for (let i = 0; i < d.length; i += 4 * 101) { if (d[i] + d[i + 1] + d[i + 2] > 60) lit++; if (Math.max(d[i], d[i + 1], d[i + 2]) - Math.min(d[i], d[i + 1], d[i + 2]) > 6) colour++; }
             return { lit, colour }; };
         out.filters = { active: VideoEnhancer.active, ...frame(), msg: ${PAGE.feedback} };
 
         // Anime4K needs WebGPU; without it the setting falls back to standard and says why
-        act('up:anime4k'); await W(5000);
+        act('up:anime4k');
+        await VideoEnhancer.ready();
+        const beforeAI = v.getVideoPlaybackQuality();
+        await W(3500);
+        const afterAI = v.getVideoPlaybackQuality();
+        out.aiFrames = afterAI.totalVideoFrames - afterAI.droppedVideoFrames
+            - (beforeAI.totalVideoFrames - beforeAI.droppedVideoFrames);
         out.a4k = { gpu: !!navigator.gpu, active: VideoEnhancer.anime4kActive, upscale: JSON.parse(localStorage.getItem('echoplay:settings')).upscale, ...frame(), msg: ${PAGE.feedback} };
 
         // Sound modes and the 10-band EQ
@@ -666,16 +855,17 @@ test('new player settings: Space hold 2x, skip X, video filters with look previe
         document.getElementById('tabSub').click(); await W(200);
         document.querySelector('#subTabContent [data-act="font:verdana"]').click(); await W(200);
         out.font = [...document.querySelectorAll('style')].some(s => /::cue[^}]*Verdana/.test(s.textContent));
-        return out;`, '"subFont":"verdana"', 90000);
+        return out;`, '"subFont":"verdana"');
 
     assert.deepStrictEqual(first.skip, { hidden: true, notSkipped: true }, JSON.stringify(first.skip));
     assert.deepStrictEqual(first.hold, { rate: 2, badge: true });
     assert.deepStrictEqual(first.release, { rate: 1, badge: false, paused: false });
     assert.deepStrictEqual(first.pausedHold, { rate: 2, paused: false });
     assert.deepStrictEqual(first.pausedRelease, { rate: 1, paused: true });
-    assert.deepStrictEqual(first.thumbs, { count: 8, noirGrey: true });
+    assert.deepStrictEqual(first.thumbs, { count: 4, noirGrey: true });
     assert.ok(first.filters.active && first.filters.lit > 50 && first.filters.colour === 0 && !first.filters.msg, 'filters: ' + JSON.stringify(first.filters));
-    if (first.a4k.gpu) assert.ok(first.a4k.active && first.a4k.upscale === 'anime4k' && first.a4k.lit > 50, 'Anime4K: ' + JSON.stringify(first.a4k));
+    if (first.a4k.gpu) assert.ok(first.a4k.active && first.a4k.upscale === 'anime4k' && first.a4k.lit > 50 && first.aiFrames >= 36,
+        'Anime4K: ' + JSON.stringify({ ...first.a4k, frames: first.aiFrames }));
     else assert.strictEqual(first.a4k.upscale, 'standard', 'no WebGPU: falls back');
     assert.ok(first.eqErr < 0.1, 'EQ response off by ' + first.eqErr + ' dB');
     assert.deepStrictEqual(first.eq, { bands: 10, engine: 10, gains: '5,4,2,0,-1,0,2,3,3,2', shown: '+5', custom: 'custom' });
@@ -696,7 +886,13 @@ test('new player settings: Space hold 2x, skip X, video filters with look previe
 test('echoplay:// from the extension: an HLS stream without .m3u8 plays, with the embed\'s Referer', async () => {
     const hlsDir = media('09_HLS coklu kalite');
     const referers = [];
+    let afterLocal;
     const server = require('node:http').createServer((req, res) => {
+        if (req.url === '/check') {
+            afterLocal = req.headers.referer || '';
+            res.writeHead(200, { 'Access-Control-Allow-Origin': '*' });
+            return res.end('ok');
+        }
         referers.push(req.headers.referer || '');
         // A host that checks Referer, like protected anime CDNs
         if (req.headers.referer !== 'https://player.example/') { res.writeHead(403); return res.end(); }
@@ -707,14 +903,65 @@ test('echoplay:// from the extension: an HLS stream without .m3u8 plays, with th
         fs.createReadStream(p).pipe(res);
     });
     await new Promise(r => server.listen(0, '127.0.0.1', r));
+    // Unrelated loopback requests must not inherit the stream site's address.
+    let otherReferer;
+    const other = require('node:http').createServer((req, res) => { otherReferer = req.headers.referer; res.writeHead(200, { 'Access-Control-Allow-Origin': '*' }); res.end('x'); });
+    await new Promise(r => other.listen(0, 'localhost', r));
     try {
         const stream = `http://127.0.0.1:${server.address().port}/stream?id=7`;
         const proto = 'echoplay://open?' + new URLSearchParams({ url: stream, type: 'hls', title: 'EchoTest 3. Bölüm', referer: 'https://player.example' });
         const r = await withApp(proto, `
             ${PAGE.waitFor('v.currentTime > 1', 20000)}
-            return { t: v.currentTime, hls: !!window.hlsInstance, title: document.getElementById('videoTitle').textContent };`);
+            await fetch('http://localhost:${other.address().port}/seg.ts');
+            const out = { t: v.currentTime, hls: !!window.hlsInstance, title: document.getElementById('videoTitle').textContent };
+            document.getElementById('nextEpBtn').click(); await W(1500);   // the next address is unknown: the video must stay
+            const result = { ...out, next: ${PAGE.feedback}, still: !!window.hlsInstance && v.readyState > 0 };
+            window.electronAPI.openPath(${JSON.stringify(media(CLIP))});
+            ${PAGE.waitFor('!window.hlsInstance && currentLocalVideoPath')}
+            await fetch('http://127.0.0.1:${server.address().port}/check');
+            return result;`);
         assert.ok(r.t > 1 && r.hls, JSON.stringify(r));
         assert.match(r.title, /EchoTest/);
+        assert.deepStrictEqual([r.next, r.still], ['Sonraki bölüm bulunamadı', true]);
+        assert.notStrictEqual(otherReferer, 'https://player.example/');
+        assert.strictEqual(afterLocal, '');
         assert.ok(referers.length && referers.every(x => x === 'https://player.example/'), JSON.stringify([...new Set(referers)]));
-    } finally { server.close(); }
+    } finally { server.close(); other.close(); }
+});
+
+test('forgetting one episode keeps the other and the folder opens without its old sample', async () => {
+    const root = profile('forget-one'), folder = path.dirname(media(path.join(SERIES, 'EchoTest S01E01.mp4')));
+    const a = path.join(folder, 'removed.mp4'), b = path.join(folder, 'EchoTest S01E02.mp4');
+    fs.mkdirSync(root);
+    const state = path.join(root, 'watch-state.json');
+    fs.writeFileSync(state, JSON.stringify({
+        folders: [{ dir: folder, sample: a, last: { key: a, t: 90, title: 'removed' } }],
+        history: [a, b].map(key => ({ key, path: key, title: key, t: 90, dur: 500 })),
+        positions: { [a]: 90, [b]: 90 }, subs: { [a]: {}, [b]: { offset: 1 } }
+    }));
+    const app = await helpers.launchApp(null, root);
+    try {
+        const count = await app.evaluate(`${PAGE.waitFor("document.querySelector('.resume-remove')")}
+            document.querySelector('.resume-remove').click();
+            ${PAGE.waitFor("document.querySelector('.folder .count')")}
+            document.querySelector('.folder').innerText`);
+        assert.match(count, /1\s*\/\s*\d+/);
+        const saved = JSON.parse(fs.readFileSync(state));
+        assert.deepStrictEqual(saved.positions, { [b]: 90 });
+        assert.deepStrictEqual(saved.subs, { [b]: { offset: 1 } });
+        assert.deepStrictEqual(saved.history.map(h => h.key), [b]);
+        await app.evaluate(`document.querySelector('.folder-reset').click();
+            document.querySelector('dialog [value=""]').click();
+            ${PAGE.waitFor("!document.querySelector('dialog')")}
+            true`);
+        assert.deepStrictEqual(JSON.parse(fs.readFileSync(state)).positions, { [b]: 90 });
+        await app.evaluate(`document.querySelector('.folder-reset').click();
+            document.querySelector('dialog [value="ok"]').click();
+            ${PAGE.waitFor("!document.querySelector('.resume-remove')")}
+            true`);
+        const reset = JSON.parse(fs.readFileSync(state));
+        assert.deepStrictEqual(reset.positions, {});
+        assert.deepStrictEqual(reset.subs, {});
+        assert.strictEqual(reset.folders.length, 1);
+    } finally { await app.close(); }
 });

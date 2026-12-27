@@ -1,6 +1,6 @@
 // The browser extension, loaded into a throwaway Chrome profile over DevTools (Chrome ignores
 // --load-extension since 137): frame-blocking headers are removed only for the player page, and
-// each (site, video host) pair gets its own Referer rule.
+// each player tab sends the Referer of the site its video came from.
 const { test, before, after } = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
@@ -43,7 +43,7 @@ let bg, extId;
 before(async () => {
     assert.ok(CHROME, 'Chrome is needed for the extension tests');
     dir = tmp('ext');
-    chrome = spawn(CHROME, [`--user-data-dir=${dir}`, '--enable-unsafe-extension-debugging', '--remote-debugging-port=0', '--remote-allow-origins=*',
+    chrome = spawn(CHROME, ['--headless=new', `--user-data-dir=${dir}`, '--enable-unsafe-extension-debugging', '--remote-debugging-port=0', '--remote-allow-origins=*',
         '--no-first-run', '--no-default-browser-check', 'about:blank'], { stdio: 'ignore' });
     for (let i = 0; i < 80 && !port; i++) { await W(250); try { port = fs.readFileSync(path.join(dir, 'DevToolsActivePort'), 'utf8').split('\n')[0]; } catch (e) {} }
     const browser = await connect(await fetch(`http://127.0.0.1:${port}/json/version`).then(r => r.json()));
@@ -83,21 +83,51 @@ test('frame-blocking headers are removed only for frames the player opens', asyn
     assert.ok(inPlayer.includes('DENY PAGE'), 'the player could not frame it: ' + JSON.stringify(inPlayer));
 });
 
-test('each video host gets its own Referer rule, shared CDNs update cleanly, kept after tab closes', async () => {
-    // Two video hosts (different root domains) used by one page, plus a second site reusing cdn-one.test
-    await bg.ev(`TabManager.setRefererRule('https://site.example', 'cdn-one.test'); TabManager.setRefererRule('https://site.example', 'cdn-two.test');
-        TabManager.setRefererRule('https://other.example', 'cdn-one.test'); await TabManager.queue`);
-    const rules = await bg.ev(`(await chrome.declarativeNetRequest.getDynamicRules()).map(r => [r.id, r.condition.requestDomains[0], r.action.requestHeaders[0].value])`);
-    assert.strictEqual(rules.length, 2, JSON.stringify(rules));
-    assert.strictEqual(new Set(rules.map(r => r[0])).size, 2, JSON.stringify(rules));
-    assert.strictEqual(rules.find(r => r[1] === 'cdn-one.test')[2], 'https://other.example/', JSON.stringify(rules));
-    // The player tab keeps streaming after the site's tab is gone: its rules must stay
-    await bg.ev(`TabManager.clearTab(1); await TabManager.queue`);
-    assert.strictEqual(await bg.ev(`(await chrome.declarativeNetRequest.getDynamicRules()).length`), 2);
-    // ...and a browser start begins with none (their numbering does not survive it)
-    await bg.ev(`await clearRefererRules()`);
-    assert.strictEqual(await bg.ev(`(await chrome.declarativeNetRequest.getDynamicRules()).length`), 0);
+test('a player tab sends its own site\'s Referer, also to a second host; the rule goes with the tab', async () => {
+    const seen = [], cors = { 'Access-Control-Allow-Origin': '*' };
+    const segments = (await listen((q, res) => { seen.push([q.url, q.headers.referer]); res.writeHead(200, cors); res.end(); })).replace('127.0.0.1', 'localhost');
+    const list = await listen((q, res) => {
+        seen.push([q.url, q.headers.referer]);
+        res.writeHead(200, { ...cors, 'Content-Type': 'application/vnd.apple.mpegurl' });
+        res.end(`#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\n${segments}/0.ts\n#EXT-X-ENDLIST\n`);
+    });
+    // Two sites sharing the same video host, both open at once
+    const open = (n) => bg.ev(`(await openPlayer({ url: 'https://page.example/', title: 'T', index: 0 }, '${list}/${n}.m3u8', 'hls', null, 'https://site${n}.example')).id`);
+    const one = await open(1), two = await open(2);
+    const of = (what) => [...new Set(seen.filter(s => s[0] === what).map(s => s[1]))].sort();
+    for (let i = 0; i < 60 && !(of('/1.m3u8').length && of('/2.m3u8').length); i++) await W(500);   // a busy machine takes its time
+    // The segments' host, asked by each page itself: in this test window hls.js does not always get as far as a segment
+    for (const n of [1, 2]) {
+        const page = await connect((await targets()).find(t => t.type === 'page' && t.url.includes(`F${n}.m3u8`)));
+        await page.ev(`(await fetch('${segments}/${n}.ts')).status`);
+        page.close();
+    }
+    assert.deepStrictEqual(of('/1.m3u8'), ['https://site1.example/'], JSON.stringify(seen));
+    assert.deepStrictEqual(of('/2.m3u8'), ['https://site2.example/'], JSON.stringify(seen));
+    assert.deepStrictEqual([of('/1.ts'), of('/2.ts')], [['https://site1.example/'], ['https://site2.example/']], JSON.stringify(seen));
+    await bg.ev(`await chrome.tabs.remove([${one}, ${two}])`);
+    await W(500);
+    const left = await bg.ev(`(await chrome.declarativeNetRequest.getSessionRules()).flatMap(r => r.condition.tabIds || [])`);
+    assert.ok(!left.includes(one) && !left.includes(two), JSON.stringify(left));
 });
+
+async function clickOpenButton(page) {
+    await page.send('Page.bringToFront');
+    const box = await page.ev(`await (async () => {
+        const find = () => [...document.querySelectorAll('div')].find(e => e.style.zIndex === '2147483647');
+        for (let i = 0; !find() && i < 50; i++) await new Promise(r => setTimeout(r, 100));
+        const host = find();
+        if (!host) return null;
+        await new Promise(r => setTimeout(r, 450)); // the button animates inside a closed shadow root
+        const r = host.getBoundingClientRect(), x = r.left + 30, y = r.top + r.height / 2;
+        return { x, y, hit: document.elementFromPoint(x, y) === host };
+    })()`);
+    assert.ok(box?.hit, 'open button not reachable: ' + JSON.stringify(box));
+    for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) {
+        const reply = await page.send('Input.dispatchMouseEvent', { type, x: box.x, y: box.y, button: 'left', clickCount: 1 });
+        assert.ifError(reply.error);
+    }
+}
 
 test('a page that loads a stream gets an "EchoPlay\'de aç" button that opens the player', async () => {
     const site = await listen((q, res) => {
@@ -107,10 +137,7 @@ test('a page that loads a stream gets an "EchoPlay\'de aç" button that opens th
     const tabId = await bg.ev(`(await chrome.tabs.create({ url: ${JSON.stringify(site + '/')} })).id`);
     await W(2500);
     const page = await connect((await targets()).find(t => t.type === 'page' && t.url.startsWith(site)));
-    const box = await page.ev(`(() => { const h = [...document.documentElement.querySelectorAll('div')].find(e => e.style.zIndex === '2147483647');
-        if (!h) return null; const r = h.getBoundingClientRect(); return { x: r.left + 30, y: r.top + r.height / 2 }; })()`);
-    assert.ok(box, 'button injected');
-    for (const type of ['mousePressed', 'mouseReleased']) await page.send('Input.dispatchMouseEvent', { type, ...box, button: 'left', clickCount: 1 });
+    await clickOpenButton(page);
     page.close();
     await W(2000);
     const player = (await targets()).find(t => t.type === 'page' && t.url.startsWith(`chrome-extension://${extId}/player.html`) && t.url.includes('v.m3u8'));
@@ -124,9 +151,7 @@ test('the page button shows why it could not open a video', async () => {
     await W(1500);
     await bg.ev(`await chrome.scripting.executeScript({ target: { tabId: ${tabId} }, func: injectOpenButton }); true`);
     const page = await connect((await targets()).find(t => t.type === 'page' && t.url.startsWith(site)));
-    const box = await page.ev(`(() => { const r = [...document.documentElement.querySelectorAll('div')].find(e => e.style.zIndex === '2147483647').getBoundingClientRect();
-        return { x: r.left + 30, y: r.top + r.height / 2 }; })()`);
-    for (const type of ['mousePressed', 'mouseReleased']) await page.send('Input.dispatchMouseEvent', { type, ...box, button: 'left', clickCount: 1 });
+    await clickOpenButton(page);
     await W(1500);
     // The shadow root is closed: read the label through the accessibility tree
     const { result } = await page.send('Accessibility.getFullAXTree', {});

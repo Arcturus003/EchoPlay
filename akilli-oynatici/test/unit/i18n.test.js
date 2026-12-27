@@ -11,8 +11,7 @@ test('i18n: phrases, patterns, hints and fragments', () => {
     assert.strictEqual(t('%87', 'fr'), '87 %');
     assert.strictEqual(t('B05', 'en'), 'E05');
     assert.strictEqual(t('Bas', 'en'), 'Bass');   // a word, not the B05 episode pattern
-    assert.strictEqual(t('OpenSubtitles TR (120 diyalog) · +1.2s senkronlandı', 'en'),
-        'OpenSubtitles TR (120 lines) · shifted +1.2s');
+    assert.strictEqual(t('OpenSubtitles TR (120 diyalog)', 'en'), 'OpenSubtitles TR (120 lines)');
     assert.strictEqual(t('Yüklendi: Alt', 'en'), 'Loaded: Alt');
     assert.strictEqual(translate('Bilinmeyen bir cümle', 'en'), null);
 });

@@ -18,6 +18,16 @@ public class PickedIdsTest {
     }
 
     @Test
+    public void pathIsTheOneThePageUses() {
+        assertEquals("/storage/emulated/0/Movies/a.mkv", PickedIds.path("primary:Movies/a.mkv"));
+        assertEquals("/storage/emulated/0/Documents/a.mkv", PickedIds.path("home:a.mkv"));
+        assertEquals("/storage/emulated/0/Download/a.mkv", PickedIds.path("raw:/storage/emulated/0/Download/a.mkv"));
+        assertEquals("/storage/1A2B-3C4D/Movies/a.mkv", PickedIds.path("1A2B-3C4D:Movies/a.mkv"));
+        assertNull(PickedIds.path("video:42"));
+        assertNull(PickedIds.path(null));
+    }
+
+    @Test
     public void mediaStoreAndCloudIdsAreNot() {
         assertFalse(PickedIds.pageMapsToPath("video:42"));
         assertFalse(PickedIds.pageMapsToPath("msf:123"));

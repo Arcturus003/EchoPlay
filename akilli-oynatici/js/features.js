@@ -30,9 +30,12 @@
     // Before the Altyazı tab: background was none/half/solid, and Trebuchet was an option next to the default
     if (settings.subBg !== undefined) { settings.subBgOpacity = { half: 50, solid: 90 }[settings.subBg] || 0; delete settings.subBg; }
     if (settings.subFont === 'trebuchet') settings.subFont = 'default';
+    if (!Object.hasOwn(VideoEnhancer.LOOKS, settings.look)) settings.look = 'none';
     delete settings.subWinColor; delete settings.subWinOpacity;
     const saveSettings = () => store.set('echoplay:settings', settings);
-    const mediaKey = () => currentLocalVideoPath || (currentMeta && currentMeta.displayTitle) || '';
+    const fileKey = f => api?.getPathForFile?.(f) || JSON.stringify([f.name, f.size, f.lastModified]);
+    let lastFile = null;
+    const mediaKey = () => currentLocalVideoPath || (lastFile ? fileKey(lastFile) : currentMeta?.displayTitle) || '';
 
     // ------------------------------------------------------------------ Interface language (start screen)
     // Each language in its own name: someone who can't read the current one still finds theirs
@@ -149,7 +152,6 @@
             sec('tpic', 'Görüntü ve ses', [
                 row('Ekran görüntüsü' + hint('S'), btn('shot', '<i class="ph-bold ph-camera"></i>')),
                 row('Görüntü' + hint('Z'), ZOOM.map(([v, n]) => btn('zoom' + v, n, settings.zoom === v)).join('')),
-                row('Gece modu (ses dengeleme)', btn('night', nightOn ? 'Açık' : 'Kapalı', nightOn)),
                 desktop ? row(`Ses gecikmesi${hint('J/K')}: ${audioDelay.toFixed(1)}s`, btn('delay-', '−') + btn('delay0', '0') + btn('delay+', '+')) : ''
             ])
         ].join('');
@@ -161,9 +163,7 @@
         e.stopPropagation();
         const a = b.dataset.act;
         if (a === 'shot') takeScreenshot();
-        else if (a === 'night') toggleNight();
         else if (a === 'autonext') { settings.autoNext = !settings.autoNext; saveSettings(); }
-        else if (a.startsWith('enh')) setEnhance(a.slice(3));
         else if (a.startsWith('zoom')) setZoom(a.slice(4));
         else if (a === 'autoskip') { settings.autoSkip = !settings.autoSkip; saveSettings(); }
         else if (a === 'delay-') setAudioDelay(audioDelay - 0.1);
@@ -199,10 +199,11 @@
             sharp: { off: 0, low: 0.4, high: 0.8 }[settings.enhance] || 0,
             denoise: { off: 0, low: 1, high: 2 }[settings.denoise] || 0,
             deband: !!settings.deband,
-            look: VideoEnhancer.LOOKS[settings.look] ? settings.look : 'none',
+            look: settings.look,
             anime4k: settings.upscale === 'anime4k' && !(api && api.platform === 'android')   // a saved choice from before stays off on the phone
         }, () => fb('<i class="ph-bold ph-warning"></i> Görüntü filtreleri bu videoda kullanılamıyor'), (e) => {
             settings.upscale = 'standard'; saveSettings();
+            applyPictureStyle();   // the fallback runs on a new canvas
             fb(e && e.message === 'slow' ? '<i class="ph-bold ph-warning"></i> Anime4K bu cihazda çok yavaş, kapatıldı'
                 : `<i class="ph-bold ph-warning"></i> Anime4K çalışmadı${/WebGPU/.test(e && e.message) ? ': ekran kartı WebGPU desteklemiyor' : ''}`);
             if (avContent.style.display !== 'none') renderAvTab();
@@ -214,6 +215,21 @@
     setZoom(settings.zoom);
     // Every new video: one that refused the filters (cross-origin) stopped them, the next one gets them back
     video.addEventListener('loadeddata', () => applyFilters());
+    // On cold local opens, let the first filtered frame finish before starting the audio clock.
+    window.echoHooks.deferLocalPlay = () => {
+        if (!desktop || settings.upscale !== 'anime4k') return false;
+        const src = video.src;
+        video.addEventListener('loadeddata', async () => {
+            if (video.src !== src || !video.paused) return;
+            let cancelled = false;
+            const cancel = () => { cancelled = true; };
+            video.addEventListener('play', cancel, { once: true });
+            await Promise.race([VideoEnhancer.ready(), new Promise(resolve => setTimeout(resolve, 4000))]);
+            video.removeEventListener('play', cancel);
+            if (!cancelled && video.src === src && video.paused) video.play().catch(() => {});
+        }, { once: true });
+        return true;
+    };
     const cycle = (list, cur) => list[(list.findIndex(x => x[0] === cur) + 1) % list.length][0];
 
     // ------------------------------------------------------------------ Picture adjustments & 10-band Audio EQ
@@ -287,6 +303,7 @@
                 `<button type="button" class="look-tile${settings.look === k ? ' active' : ''}" data-act="look:${k}" aria-pressed="${settings.look === k}"><span class="look-thumb" data-look="${k}"></span><span class="look-name">${l.name}</span></button>`).join('')}</div>`
             ], '<button type="button" class="av-reset" data-av-act="resetFx">Sıfırla</button>'),
             sec('eq', 'Ses modları', [
+            row('Gece modu (ses dengeleme)', btn('night', nightOn ? 'Açık' : 'Kapalı', nightOn)),
             `<div class="seg seg-wrap">${Object.entries(EQ_PRESETS).map(([k, [name]]) => btn('eqp:' + k, name, settings.eqPreset === k)).join('')}</div>`,
             `<div class="eq-grid">${EQ_BANDS.map((lbl, i) => `<label class="eq-band"><span class="av-val" data-av-val="eq${i}">${eqVal(settings.eq[i] || 0)}</span>`
                 + `<input type="range" data-av="eq${i}" min="-12" max="12" step="1" value="${settings.eq[i] || 0}" aria-label="${lbl} Hz"><span class="eq-hz">${lbl}</span></label>`).join('')}</div>`
@@ -332,16 +349,23 @@
         e.stopPropagation();
         const avAct = actBtn.dataset.avAct;
         const act = actBtn.dataset.act;
-        if (avAct === 'resetPic') {
+        if (act === 'night') {
+            toggleNight(); renderAvTab();
+        } else if (avAct === 'resetPic') {
             settings.brightness = 100; settings.contrast = 100; settings.saturate = 100;
             settings.rotate = 0; settings.flipH = false;
             applyPictureStyle(); saveSettings(); renderAvTab();
         } else if (avAct === 'resetFx') {
             Object.assign(settings, { upscale: 'standard', enhance: 'off', denoise: 'off', deband: false, look: 'none' });
             saveSettings(); applyFilters(); renderAvTab();
-        } else if (act && /^(up|dn|look):|^enh|^deband$/.test(act)) {
-            if (act.startsWith('up:')) settings.upscale = act.slice(3);
-            else if (act.startsWith('dn:')) settings.denoise = act.slice(3);
+        } else if (act?.startsWith('up:')) {
+            settings.upscale = act.slice(3);
+            saveSettings();
+            for (const button of avContent.querySelectorAll('[data-act^="up:"]'))
+                button.classList.toggle('active', button === actBtn);
+            applyFilters();
+        } else if (act && /^(dn|look):|^enh|^deband$/.test(act)) {
+            if (act.startsWith('dn:')) settings.denoise = act.slice(3);
             else if (act.startsWith('look:')) settings.look = act.slice(5);
             else if (act.startsWith('enh')) settings.enhance = act.slice(3);
             else settings.deband = !settings.deband;
@@ -373,7 +397,7 @@
     // The cue box sits --sub-lift px higher while the controls show (0 when they hide); high-placed cues get it back
     // as a % of the video. ASS draws on the picture itself: its canvas moves up (--ass-lift, index.html) only by what
     // the release's own bottom margin and the black bar under the picture don't already clear. Signs move with it.
-    var assBase = null;   // { content, playResY, marginV: the main dialogue style's bottom margin, applied }
+    var assBase = null;   // { content, playResY, marginV: the main dialogue style's bottom margin }
     function syncTopLift() {
         const h = video.clientHeight, w = video.clientWidth;
         if (!h) return;
@@ -386,52 +410,42 @@
     }
     // Show/hide of the controls moves the cue box: high-placed cues follow at once
     new MutationObserver(syncTopLift).observe(videoWrapper, { attributes: true, attributeFilter: ['class'] });
-    // Bottom margin of the most used bottom-aligned dialogue style, in script pixels
-    function assMarginV(content) {
-        const styles = {}, uses = {};
-        let sec = '', sFmt = null, eFmt = null;
-        for (const t of content.split(/\r?\n/).map(l => l.trim())) {
-            if (/^\[.*\]$/.test(t)) { sec = t.toLowerCase(); continue; }
-            const v = t.slice(t.indexOf(':') + 1).split(',').map(x => x.trim());
-            if (/^format:/i.test(t)) { if (sec.includes('styles')) sFmt = v.map(x => x.toLowerCase()); else if (sec === '[events]') eFmt = v.map(x => x.toLowerCase()); }
-            else if (/^style:/i.test(t) && sFmt) {
-                const al = +v[sFmt.indexOf('alignment')];
-                if (al >= 1 && al <= 3) styles[v[sFmt.indexOf('name')]] = +v[sFmt.indexOf('marginv')] || 0;
-            } else if (/^dialogue:/i.test(t) && eFmt) {
-                const st = (v[eFmt.indexOf('style')] || '').replace(/^\*/, '');
-                if (st in styles) uses[st] = (uses[st] || 0) + 1;
+    // The script line by line. Style and Dialogue rows also get their columns by name; every other line is just { line }.
+    function assRows(content) {
+        let sec = '', styleCols = null, eventCols = null;
+        return content.split(/\r?\n/).map(line => {
+            const t = line.trim(), colon = line.indexOf(':') + 1, kind = t.slice(0, t.indexOf(':') + 1).toLowerCase();
+            if (/^\[.*\]$/.test(t)) sec = t.toLowerCase();
+            const parts = line.slice(colon).split(',');
+            if (kind === 'format:') {
+                const names = parts.map(x => x.trim().toLowerCase());
+                if (sec.includes('styles')) styleCols = names; else if (sec === '[events]') eventCols = names;
             }
-        }
-        const main = Object.keys(uses).sort((a, b) => uses[b] - uses[a])[0];
-        return main === undefined ? 0 : styles[main];
+            const cols = kind === 'style:' ? styleCols : kind === 'dialogue:' ? eventCols : null;
+            if (!cols) return { line };
+            // The last column (Text) may hold commas itself
+            const v = parts.slice(0, cols.length - 1).concat(parts.slice(cols.length - 1).join(','));
+            const get = (name) => (v[cols.indexOf(name)] || '').trim();
+            return {
+                line, kind, get, has: (name) => cols.includes(name),
+                style: get(kind === 'style:' ? 'name' : 'style').replace(/^\*/, ''),
+                with(changes) {   // the same row with some columns replaced; a column the script lacks is left out
+                    const out = v.slice();
+                    for (const k of Object.keys(changes)) if (cols.includes(k)) out[cols.indexOf(k)] = String(changes[k]);
+                    return line.slice(0, colon) + out.join(',');
+                }
+            };
+        });
     }
-    // Dialogue drawn at the bottom by its style, with no override that places it elsewhere, gets `extra` more
-    // bottom margin (script pixels). Exported for tests through EchoAss.lift.
-    function liftAss(content, extra) {
-        if (!extra) return content;
-        const lines = content.split(/\r?\n/);
-        const styles = {};
-        let sec = '', sFmt = null, eFmt = null;
-        const cols = (line) => line.slice(line.indexOf(':') + 1).split(',').map(x => x.trim().toLowerCase());
-        return lines.map(line => {
-            const t = line.trim();
-            if (/^\[.*\]$/.test(t)) { sec = t.toLowerCase(); return line; }
-            if (/^format:/i.test(t)) { if (sec.includes('styles')) sFmt = cols(t); else if (sec === '[events]') eFmt = cols(t); return line; }
-            if (/^style:/i.test(t) && sFmt) {
-                const v = t.slice(6).split(',').map(x => x.trim());
-                styles[v[sFmt.indexOf('name')]] = { align: +v[sFmt.indexOf('alignment')], mv: +v[sFmt.indexOf('marginv')] || 0 };
-                return line;
-            }
-            if (!/^dialogue:/i.test(t) || !eFmt) return line;
-            const head = line.slice(0, line.indexOf(':') + 1), body = line.slice(head.length);
-            const parts = body.split(','), n = eFmt.length;
-            const fields = parts.slice(0, n - 1), text = parts.slice(n - 1).join(',');
-            const st = styles[fields[eFmt.indexOf('style')].trim()] || styles[fields[eFmt.indexOf('style')].trim().replace(/^\*/, '')];
-            const mi = eFmt.indexOf('marginv');
-            if (!st || st.align < 1 || st.align > 3 || mi < 0 || /\\(an[4-9]|a(5|6|7|9|10|11)\b|pos\(|move\()/.test(text)) return line;
-            fields[mi] = String((+fields[mi] || st.mv) + extra);
-            return head + fields.join(',') + ',' + text;
-        }).join('\n');
+    const mostUsed = (uses) => Object.keys(uses).sort((a, b) => uses[b] - uses[a])[0];
+    // Bottom margin of the most used bottom-aligned dialogue style, in script pixels
+    function assMarginV(rows) {
+        const styles = {}, uses = {};
+        for (const r of rows) {
+            if (r.kind === 'style:' && +r.get('alignment') >= 1 && +r.get('alignment') <= 3) styles[r.style] = +r.get('marginv') || 0;
+            else if (r.kind === 'dialogue:' && r.style in styles) uses[r.style] = (uses[r.style] || 0) + 1;
+        }
+        return styles[mostUsed(uses)] || 0;
     }
     const cueStyle = document.createElement('style');
     document.head.appendChild(cueStyle);
@@ -493,58 +507,34 @@
     // the script. Dialogue = styles of lines that are neither placed (\pos, \move) nor karaoke; signs and songs keep theirs.
     const assColour = (hex, pct) => '&H' + [Math.round(255 * (1 - pct / 100)), parseInt(hex.slice(5, 7), 16), parseInt(hex.slice(3, 5), 16), parseInt(hex.slice(1, 3), 16)]
         .map(n => n.toString(16).padStart(2, '0')).join('').toUpperCase();
-    function styleAss(content) {
+    function styleAss(content, rows = assRows(content)) {
         // Orijinal keeps the release's look; the Alt/Üst position still applies
         const keepLook = settings.subAss === 'original', top = settings.subPos === 'top';
         if (keepLook && !top) return content;
-        const lines = content.split(/\r?\n/);
-        let sec = '', sFmt = null, eFmt = null;
-        const cols = (line) => line.slice(line.indexOf(':') + 1).split(',').map(x => x.trim().toLowerCase());
         const uses = {}, fontOf = {};
-        for (const line of lines) {
-            const t = line.trim();
-            if (/^\[.*\]$/.test(t)) { sec = t.toLowerCase(); continue; }
-            if (/^format:/i.test(t) && sec.includes('styles')) sFmt = cols(t);
-            if (/^format:/i.test(t) && sec === '[events]') eFmt = cols(t);
-            if (/^style:/i.test(t) && sFmt) { const v = t.slice(t.indexOf(':') + 1).split(',').map(x => x.trim()); fontOf[v[sFmt.indexOf('name')]] = v[sFmt.indexOf('fontname')]; }
-            if (!eFmt || !/^dialogue:/i.test(t)) continue;
-            const parts = t.slice(t.indexOf(':') + 1).split(','), text = parts.slice(eFmt.length - 1).join(',');
-            if (/\\(pos|move)\(|\\[kK][fo]?\d/.test(text)) continue;
-            const st = (parts[eFmt.indexOf('style')] || '').trim().replace(/^\*/, '');
-            uses[st] = (uses[st] || 0) + 1;
+        for (const r of rows) {
+            if (r.kind === 'style:') fontOf[r.style] = r.get('fontname');
+            else if (r.kind === 'dialogue:' && !/\\(pos|move)\(|\\[kK][fo]?\d/.test(r.get('text'))) uses[r.style] = (uses[r.style] || 0) + 1;
         }
         // The release's dialogue font is the one of its most used style: Default, Internal, Flashback, Top... share it
-        const main = Object.keys(uses).sort((a, b) => uses[b] - uses[a])[0];
-        const dialogue = (name) => main !== undefined && fontOf[name] === fontOf[main];
+        const main = mostUsed(uses);
         const font = subFont()[2].split(',')[0].replace(/'/g, '').trim();
-        sec = ''; sFmt = null;
-        return lines.map(line => {
-            const t = line.trim();
-            if (/^\[.*\]$/.test(t)) { sec = t.toLowerCase(); return line; }
-            if (/^format:/i.test(t) && sec.includes('styles')) { sFmt = cols(t); return line; }
-            if (!/^style:/i.test(t) || !sFmt) return line;
-            const v = t.slice(t.indexOf(':') + 1).split(',').map(x => x.trim());
-            if (!dialogue(v[sFmt.indexOf('name')])) return line;
-            const set = (k, val) => { const i = sFmt.indexOf(k); if (i >= 0) v[i] = String(val); };
+        return rows.map(r => {
+            if (r.kind !== 'style:' || main === undefined || fontOf[r.style] !== fontOf[main]) return r.line;
             // Üst: bottom-aligned dialogue (an1-3) moves to the same spot at the top (an7-9)
-            const al = +v[sFmt.indexOf('alignment')];
-            if (top && al >= 1 && al <= 3) set('alignment', al + 6);
-            if (keepLook) return line.slice(0, line.indexOf(':') + 1) + ' ' + v.join(',');
-            const fs = Math.round((+v[sFmt.indexOf('fontsize')] || 20) * settings.subSize / 100);
-            const r = (x) => Math.round(fs * x * 10) / 10;
-            set('fontname', font); set('fontsize', fs); set('bold', settings.subBold ? -1 : 0);
-            set('primarycolour', assColour(settings.subColor, settings.subOpacity));
-            set('secondarycolour', assColour(settings.subColor, settings.subOpacity));
-            const e = settings.subEdge, ec = settings.subEdgeColor;
-            if (settings.subBgOpacity) {   // an opaque box: libass paints it in the outline colour, padded by the outline width
-                set('borderstyle', 3); set('outlinecolour', assColour(settings.subBgColor, settings.subBgOpacity)); set('outline', r(0.12)); set('shadow', 0);
-            } else {
-                const [outline, shadow, alpha] = { none: [0, 0, 100], outline: [0.075, 0.03, 100], shadow: [0, 0.07, 90], raised: [0, 0.05, 100],
-                    depressed: [0.03, 0, 100], glow: [0.11, 0, 45] }[e] || [0, 0, 100];
-                set('borderstyle', 1); set('outline', r(outline)); set('shadow', r(shadow));
-                set('outlinecolour', assColour(ec, alpha)); set('backcolour', assColour(ec, e === 'outline' ? 60 : alpha));
-            }
-            return line.slice(0, line.indexOf(':') + 1) + ' ' + v.join(',');
+            const al = +r.get('alignment'), place = top && al >= 1 && al <= 3 ? { alignment: al + 6 } : {};
+            if (keepLook) return r.with(place);
+            const fs = Math.round((+r.get('fontsize') || 20) * settings.subSize / 100);
+            const px = (x) => Math.round(fs * x * 10) / 10;
+            const colour = assColour(settings.subColor, settings.subOpacity), e = settings.subEdge, ec = settings.subEdgeColor;
+            const [outline, shadow, alpha] = { none: [0, 0, 100], outline: [0.075, 0.03, 100], shadow: [0, 0.07, 90], raised: [0, 0.05, 100],
+                depressed: [0.03, 0, 100], glow: [0.11, 0, 45] }[e] || [0, 0, 100];
+            return r.with({
+                ...place, fontname: font, fontsize: fs, bold: settings.subBold ? -1 : 0, primarycolour: colour, secondarycolour: colour,
+                ...(settings.subBgOpacity   // an opaque box: libass paints it in the outline colour, padded by the outline width
+                    ? { borderstyle: 3, outlinecolour: assColour(settings.subBgColor, settings.subBgOpacity), outline: px(0.12), shadow: 0 }
+                    : { borderstyle: 1, outline: px(outline), shadow: px(shadow), outlinecolour: assColour(ec, alpha), backcolour: assColour(ec, e === 'outline' ? 60 : alpha) })
+            });
         }).join('\n');
     }
     // Reload the script and draw it now: while paused libass would only redraw on the next seek
@@ -560,13 +550,14 @@
             for (const b of bytes) assRenderer.addFont(new Uint8Array(b));
         }
         if (!assRenderer || !assBase) return;
-        assRenderer.setTrack(liftAss(styleAss(assBase.content), assBase.applied));
+        assRenderer.setTrack(styleAss(assBase.content));
         assRenderer.resize();   // forces a draw while paused
     }
     var assStyleTimer = 0;   // var: applySubStyle can run before this line is reached
     function applySubStyle() {
         const look = subLook(22);
         cueStyle.textContent = `::cue { ${look} } .enhance-cues span { ${look} }`;
+        styleSub2();
         if (subContent.style.display !== 'none') updateSubPreview();
         clearTimeout(assStyleTimer);   // a slider fires this many times; reload the track once it stops
         assStyleTimer = setTimeout(reloadAss, 120);
@@ -611,12 +602,11 @@
     const swatches = (key, list) => `<div class="sw-row" role="group">${list.map(([c, n]) =>
         `<button class="swatch${settings[key] === c ? ' active' : ''}" data-act="${key}:${c}" style="--sw:${c}" aria-label="${n}" aria-pressed="${settings[key] === c}" title="${n}"></button>`).join('')}</div>`;
     const slider = (label, key, min, max, step) => `<div class="av-slider-row"><span>${label}</span><input type="range" min="${min}" max="${max}" step="${step}" value="${settings[key]}" data-sub="${key}" aria-label="${label}"><span class="av-val">%${settings[key]}</span></div>`;
-    const SAMPLE = 'Kaldığın yerden devam ediyoruz.<br>Hazır mısın?';
+    const sample = document.querySelector('.sub-sample');
     function renderSubTab() {
         const scroll = subContent.scrollTop;
         const preset = (p) => Object.entries(p).every(([k, v]) => settings[k] === v);
         subContent.innerHTML = [
-            `<div class="sub-stage" aria-hidden="true"><canvas></canvas><span class="sub-sample">${SAMPLE}</span></div>`,
             row('Altyazı' + hint('V'), btn('subshow', 'Görünür', !settings.subHidden) + btn('subhide', 'Gizli', settings.subHidden)),
             row('Konum' + hint('U'), btn('posbottom', 'Alt', settings.subPos !== 'top') + btn('postop', 'Üst', settings.subPos === 'top')),
             sec('subpre', 'Hazır stiller', `<div class="sub-presets">${SUB_PRESETS.map(([id, name, p]) => `<button class="sub-preset${preset(p) ? ' active' : ''}" data-act="preset:${id}" aria-pressed="${preset(p)}">`
@@ -646,7 +636,8 @@
         ].join('');
         subContent.scrollTop = scroll;
         // The sample sits on the film's own current frame; with nothing loaded the stage stays flat grey
-        const v = document.getElementById('myPlayer'), cv = subContent.querySelector('.sub-stage canvas');
+        const v = document.getElementById('myPlayer'), cv = document.querySelector('.sub-stage canvas');
+        cv.width = 0;
         if (v && cv && v.readyState >= 2 && v.videoWidth) {
             cv.width = 360; cv.height = Math.round(360 * v.videoHeight / v.videoWidth);
             try { cv.getContext('2d').drawImage(v, 0, 0, cv.width, cv.height); } catch { cv.width = 0; }
@@ -655,8 +646,8 @@
     }
     // The sample is drawn exactly like the real cue, at the menu's scale
     function updateSubPreview() {
-        const s = subContent.querySelector('.sub-sample');
-        if (s) s.style.cssText = subLook(15);
+        sample.style.cssText = subLook(22);
+        sample.style.fontSize = `${5 * settings.subSize / 100}cqh`;
     }
     subContent.addEventListener('input', (e) => {
         const r = e.target.closest('[data-sub]');
@@ -694,10 +685,13 @@
     // Desktop keeps this in userData/watch-state.json (survives crashes); web uses localStorage
     let state = { positions: store.get('echoplay:positions', {}), history: store.get('echoplay:history', []) };
     let stateLoaded = !(desktop && api.loadState);
+    // The file can be locked for a moment (backup, virus scan)
+    const readState = (tries) => api.loadState().catch(e => tries > 1 ? new Promise(r => setTimeout(r, 500)).then(() => readState(tries - 1)) : Promise.reject(e));
     const stateReady = desktop && api.loadState
-        ? api.loadState()
+        ? readState(6)
             .then(s => { state = { positions: s.positions || {}, history: s.history || [], subs: s.subs || {}, folders: s.folders || [] }; stateLoaded = true; restorePrefs(s.prefs); })
-            .catch(() => { stateLoaded = true; })
+            // stateLoaded stays false: saving now would replace the history that couldn't be read
+            .catch(() => fb('<i class="ph-bold ph-warning"></i> İzleme geçmişi okunamadı, bu oturumda kaydedilmeyecek'))
         : Promise.resolve();
     // Settings live in localStorage, which goes with the app; they ride along in the state file so a
     // reinstall (Android keeps a copy in Documents/) gets them back
@@ -714,12 +708,22 @@
         }
         if (changed) location.reload();   // settings are read once at start
     }
-    function persistState(sync) {
+    let retrySave, saveFailed = false;
+    async function persistState(sync, retry = true) {
         if (!stateLoaded) return;
         if (desktop && api.saveState) {
             const prefs = {};
             for (const k of PREF_KEYS) { const v = localStorage.getItem(k); if (v !== null) prefs[k] = v; }
-            api.saveState({ ...state, prefs }, sync);
+            clearTimeout(retrySave);
+            try {
+                if (!await api.saveState({ ...state, prefs }, sync)) throw new Error('state-save');
+                saveFailed = false;
+            } catch (err) {
+                if (!stateLoaded) return;
+                if (!saveFailed) fb('<i class="ph-bold ph-warning"></i> İzleme geçmişi kaydedilemedi');
+                saveFailed = true;
+                if (retry && !sync) retrySave = setTimeout(() => persistState(false, false), 2000);
+            }
         }
         else { store.set('echoplay:positions', state.positions); store.set('echoplay:history', state.history); }
     }
@@ -733,12 +737,38 @@
             ok: 'Hepsini sil'
         });
         if (!yes) return;
+        await stateReady;
+        const wasLoaded = stateLoaded;
         stateLoaded = false;   // the save on unload must not write the old state back
-        try { if (api && api.resetAll) await api.resetAll(); else if (desktop && api.saveState) api.saveState({}, true); } catch (err) {}
-        try { localStorage.clear(); } catch (err) {}
+        clearTimeout(retrySave);
+        let reset;
+        try {
+            if (api && api.resetAll) reset = await api.resetAll();
+            else if (desktop && api.saveState) reset = await api.saveState({}, true);
+            if (reset === false) throw new Error('reset-all');
+        } catch (err) {
+            stateLoaded = wasLoaded;
+            fb('<i class="ph-bold ph-warning"></i> Tüm veriler silinemedi');
+            return;
+        }
+        try { localStorage.clear(); } catch (err) {
+            fb('<i class="ph-bold ph-warning"></i> Tüm veriler silinemedi');
+            return;
+        }
+        if (reset === 'pending') alert(I18n.t('Yerel veriler silindi. Yedek, dosya erişimi sağlandığında silinecek.'));
         location.reload();
     });
 
+    function resumeTime(key, duration) {
+        const t = state.positions[key];
+        return Number.isFinite(t) && t > 15 && Number.isFinite(duration) && t < duration - 30 ? t : 0;
+    }
+    window.echoHooks.initialPlayback = async (path, meta) => {
+        await stateReady;
+        const tracks = meta.audioTracks || [];
+        const index = tracks.indexOf(MediaName.pickTrack(tracks, settings.audioTrack));
+        return { start: resumeTime(path, meta.duration), index: Math.max(0, index) };
+    };
     let resumedKey = null;
     // The file the video element holds now. Opening another file changes the path (and title) before the
     // old video stops playing; saving under those would give the old position to the new file.
@@ -755,7 +785,7 @@
         if (!finished) state.positions[key] = video.currentTime;
         const posKeys = Object.keys(state.positions);
         for (const k of posKeys.slice(0, Math.max(0, posKeys.length - 500))) delete state.positions[k];
-        // The folder remembers its last episode really watched itself: the 15-entry history forgets it
+        // The folder remembers its last episode really watched itself: the history (100 entries) forgets it
         const folder = loaded.path && (finished || video.currentTime >= 60) && (state.folders || []).find(f => f.dir === dirOf(loaded.path));
         if (folder) folder.last = { key, done: finished, title: loaded.title, t: video.currentTime };
         state.history = state.history.filter(h => h.key !== key);
@@ -767,7 +797,7 @@
             delete state.subs[key];   // re-insert: keys stay in last-saved order for the cap below
             // file: a subtitle loaded from disk, by its path (a browser upload has only a name: not kept)
             const file = /^([a-z]:)?[\\/]/i.test(currentSubFile) ? currentSubFile : undefined;
-            state.subs[key] = { sig: subSignature(), offset: subtitleSyncOffset, file };
+            state.subs[key] = { sig: subSignature(), offset: subtitleSyncOffset, scale: subtitleScale, file };
             const keys = Object.keys(state.subs);
             for (const k of keys.slice(0, Math.max(0, keys.length - 200))) delete state.subs[k];
         }
@@ -780,6 +810,9 @@
     // A file that fails to play directly is reloaded through the ffmpeg stream right after the resume
     // seek, starting at 0 again. Until playback reaches the resume point, seek there on such a reload
     // and don't let the early position overwrite the saved one.
+    video.addEventListener('seeked', () => {
+        if (resumePending && Math.abs(video.currentTime - resumePending.t) < 5) resumePending = null;
+    });
     let resumePending = null;   // { key, t, until }
     const resumeWaiting = (key) => resumePending && resumePending.key === key && Date.now() < resumePending.until
         && video.currentTime < resumePending.t - 5;
@@ -798,8 +831,9 @@
         onNewMedia();
         refreshPlaylist();
         await stateReady;
-        const t = state.positions[key];
-        if (t > 15 && isFinite(video.duration) && t < video.duration - 30) {
+        if (key !== resumedKey) return;
+        const t = resumeTime(key, video.duration);
+        if (t) {
             resumePending = { key, t, until: Date.now() + 30000 };
             const bar = document.getElementById('progressContainer');
             bar.classList.add('slide');
@@ -862,7 +896,28 @@
                         renderHistory();
                     });
                 };
-                slot.append(folderCard(f), x);
+                const reset = document.createElement('button');
+                reset.className = 'folder-remove folder-reset';
+                reset.title = reset.ariaLabel = `${showName(f.dir)} izleme geçmişini sıfırla`;
+                reset.innerHTML = '<i class="ph-bold ph-arrow-counter-clockwise" aria-hidden="true"></i>';
+                reset.onclick = async (e) => {
+                    e.stopPropagation();
+                    if (!await askConfirm({
+                        title: reset.title,
+                        text: 'Bu klasördeki tüm bölümlerin ilerlemesi ve altyazı tercihleri silinir. Videolar korunur.',
+                        ok: 'Sıfırla'
+                    })) return;
+                    state.history = state.history.filter(h => !h.path || dirOf(h.path) !== f.dir);
+                    for (const map of [state.positions, state.subs || {}]) {
+                        for (const key of Object.keys(map)) if (dirOf(key) === f.dir) delete map[key];
+                    }
+                    if (loaded?.path && dirOf(loaded.path) === f.dir) loaded = null;
+                    delete f.last;
+                    delete f.shownCount;
+                    persistState();
+                    renderHistory();
+                };
+                slot.append(folderCard(f), reset, x);
                 row.appendChild(slot);
             });
         }
@@ -945,7 +1000,7 @@
     // The last video watched: its episode code large, time left, and one amber way forward
     // The folder's episodes, listed once per start screen (the carousel re-renders cards)
     const folderItems = new Map();
-    const listOnce = (f) => folderItems.get(f.dir) || folderItems.set(f.dir, api.listFolder(f.sample).catch(() => null)).get(f.dir);
+    const listOnce = (f) => folderItems.get(f.dir) || folderItems.set(f.dir, api.listFolder(f.dir).catch(() => null)).get(f.dir);
     function resumeCard(h, folder, items, older) {
         const m = MediaName.parse(h.path.split(/[\\/]/).pop());
         // Finished the last file of the folder: the season is over, there is no next episode to offer
@@ -955,7 +1010,7 @@
         const left = Math.max(1, Math.round((h.dur - h.t) / 60));
         const card = document.createElement('div');
         card.className = 'resume-card';
-        card.innerHTML = (ep ? `<div class="resume-code"><b>B${String(ep).padStart(2, '0')}</b><span>${m.season || 1}. sezon</span></div>` : '<div class="resume-code"><b><i class="ph-bold ph-film-slate"></i></b></div>')
+        card.innerHTML = (ep ? `<div class="resume-code"><b>B${String(ep).padStart(2, '0')}</b><span>${m.season}. sezon</span></div>` : '<div class="resume-code"><b><i class="ph-bold ph-film-slate"></i></b></div>')
             + `<div class="resume-info"><h2>${escapeHtml(folder ? showName(folder.dir) : m.title)}</h2>`
             + `<p>${seasonEnd ? 'Sezon tamamlandı, hepsini izledin' : next ? 'Sıradaki bölüm seni bekliyor' : h.done ? 'İzledin' : `${fmt(h.t)} izlendi · ${left} dakika kaldı`}</p>`
             + `<div class="splash-actions">`
@@ -970,15 +1025,11 @@
         rm.innerHTML = '<i class="ph-bold ph-x" aria-hidden="true"></i>';
         rm.onclick = (e) => {
             e.stopPropagation();
-            // A video of a followed folder: the folder starts over too (its watched ticks, last episode, the other
-            // episodes' places), else the folder card would still say "6/13 izlendi" after the record is gone
-            const dir = dirOf(h.path), folder = (state.folders || []).find(f => f.dir === dir);
-            const mine = (k) => folder ? typeof k === 'string' && dirOf(k) === dir : k === h.key;
-            for (const x of state.history.filter(x => folder ? x.path && dirOf(x.path) === dir : x.key === h.key)) delete state.positions[x.key];
-            for (const k of Object.keys(state.positions)) if (mine(k)) delete state.positions[k];
-            for (const k of Object.keys(state.subs || {})) if (mine(k)) delete state.subs[k];
-            state.history = state.history.filter(x => folder ? !(x.path && dirOf(x.path) === dir) : x.key !== h.key);
-            if (folder) { delete folder.last; delete folder.shownCount; }
+            delete state.positions[h.key];
+            if (state.subs) delete state.subs[h.key];
+            state.history = state.history.filter(x => x.key !== h.key);
+            if (folder?.last?.key === h.key) delete folder.last;
+            if (loaded?.key === h.key) loaded = null;
             persistState();
             renderHistory();
         };
@@ -1031,11 +1082,15 @@
     // Web: no paths, so the chosen folder's files are kept here.
     const { VIDEO_EXT } = MediaName;
     let playlist = [];
-    let lastFile = null;
     // A file the user opens is a new start even if it is the one already playing: resume from its saved place
     // (the same-file check in loadedmetadata is for reloads like the ffmpeg fallback or an audio switch)
-    window.echoHooks.onLoadUserVideo = (file) => { lastFile = file; resumedKey = null; };
-    if (desktop && api.onOpenExternalFile) api.onOpenExternalFile(() => { resumedKey = null; });
+    window.echoHooks.onLoadUserVideo = (file) => {
+        if (autoNextTimer || !endCard.hidden) cancelAutoNext();
+        if (delayTimer) { clearTimeout(delayTimer); delayTimer = null; }
+        if (!playlist.includes(file)) playlist = [];
+        lastFile = file;
+        resumedKey = null;
+    };
     const folderInput = document.getElementById('folderInput');
     for (const id of ['openFolderBtn', 'splashFolderBtn']) {
         const b = document.getElementById(id);
@@ -1044,7 +1099,7 @@
             if (!api || !api.pickFolder) { folderInput.click(); return; }
             // Android: a real folder path ('' = cancelled, null = no file access: the web picker)
             const dir = await api.pickFolder();
-            if (dir) openFolder({ dir, sample: dir });
+            if (dir) openFolder({ dir });
             else if (dir === null) folderInput.click();
         });
     }
@@ -1053,8 +1108,7 @@
             .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
         if (!files.length) { fb('<i class="ph-bold ph-warning"></i> Klasörde video yok'); return; }
         playlist = files;
-        const keyOf = (f) => (desktop && api.getPathForFile ? api.getPathForFile(f) : '') || detectVideoMetadata(f.name).displayTitle;
-        const keys = files.map(keyOf);
+        const keys = files.map(fileKey);
         const i = folderEpisode(keys);
         if (desktop && /^([a-z]:)?[\\/]/i.test(keys[i])) rememberFolder(keys[i]);   // a real path (web keys are titles)
         loadUserVideo(files[i]);
@@ -1087,15 +1141,12 @@
         const dir = dirOf(episodePath);
         const old = (state.folders || []).find(f => f.dir === dir);
         state.folders = (state.folders || []).filter(f => f.dir !== dir);
-        state.folders.unshift({ ...old, dir, sample: episodePath, ts: Date.now() });
+        state.folders.unshift({ ...old, dir, ts: Date.now() });
         state.folders = state.folders.slice(0, 6);
         persistState();
     }
     async function openFolder(f) {
-        // Any file still in the folder lets the main process list it
-        const tries = [f.sample, ...state.history.filter(h => h.path && dirOf(h.path) === f.dir).map(h => h.path)];
-        let items = [];
-        for (const p of tries) { items = await api.listFolder(p).catch(() => []); if (items.length) break; }
+        const items = await api.listFolder(f.dir).catch(() => []);
         if (!items.length) { fb('<i class="ph-bold ph-warning"></i> Klasör bulunamadı ya da içinde video yok'); return; }
         const i = folderEpisode(items);
         rememberFolder(items[i]);
@@ -1138,8 +1189,11 @@
     const itemName = (it) => (typeof it === 'string' ? it.split(/[\\/]/).pop() : it.name).replace(/\.[^.]+$/, '');
     const isCurrent = (it) => (typeof it === 'string' ? it === currentLocalVideoPath : it === lastFile);
     async function refreshPlaylist() {
-        listItems = playlist.includes(lastFile) ? playlist
-            : desktop && currentLocalVideoPath ? await api.listFolder(currentLocalVideoPath).catch(() => []) : [];
+        const path = currentLocalVideoPath;
+        const items = playlist.includes(lastFile) ? playlist
+            : desktop && path ? await api.listFolder(path).catch(() => []) : [];
+        if (path !== currentLocalVideoPath) return;
+        listItems = items;
         playlistContainer.hidden = listItems.length < 2;
         renderPlaylist();
     }
@@ -1150,7 +1204,7 @@
         listItems.forEach((it, i) => {
             const b = document.createElement('button');
             b.className = 'playlist-item' + (i === cur ? ' current' : '');
-            const key = typeof it === 'string' ? it : '';
+            const key = typeof it === 'string' ? it : fileKey(it);
             const h = key && state.history.find(x => x.key === key);
             const pos = key && state.positions[key];
             b.innerHTML = '<span class="num"></span><span class="name"></span><span class="state"></span>';
@@ -1200,7 +1254,9 @@
         savePosition(true);
         if (sleepMode === 'end') { setSleep('0'); fb('<i class="ph-bold ph-moon"></i> Uyku zamanlayıcı: bölüm bitti'); return; }
         if (!hasAdjacent()) return;
+        const source = videoSrc;
         const next = await adjacentItem(1);
+        if (source !== videoSrc || document.getElementById('splashScreen').style.display !== 'none') return;
         if (!next) {
             // The last episode of the folder
             const n = listItems.length;
@@ -1224,7 +1280,7 @@
         endCard.hidden = false;
         autoNextTimer = setTimeout(() => { autoNextTimer = null; hideEndCard(); openItem(next); }, 5000);
     });
-    video.addEventListener('play', () => { if (autoNextTimer || !endCard.hidden) cancelAutoNext(); });
+    for (const [el, ev] of [[video, 'play'], [window, 'echo:home']]) el.addEventListener(ev, () => { if (autoNextTimer || !endCard.hidden) cancelAutoNext(); });
 
     // ------------------------------------------------------------------ OP/ED skip
     let skipSegments = [];
@@ -1300,10 +1356,11 @@
     });
     video.addEventListener('timeupdate', () => {
         const t = video.currentTime;
+        const scanning = isScanningAudio && isSeekingLock;   // a speech scan is moving the playhead, not the user
         activeSegment = skipSegments.find(s => t >= s.start && t < s.end - 1) || null;
         if (sameSeg(activeSegment, dismissedSeg)) activeSegment = null;
         if (document.getElementById('splashScreen').style.display !== 'none') activeSegment = null;   // back on the start screen
-        if (activeSegment && settings.autoSkip && !wasSkipped(activeSegment) && !video.paused) {
+        if (activeSegment && !scanning && settings.autoSkip && !wasSkipped(activeSegment) && !video.paused) {
             autoSkipped.push({ file: mediaKey(), start: activeSegment.start, end: activeSegment.end });
             video.currentTime = activeSegment.end;
             fb(`<i class="ph-bold ph-skip-forward"></i> ${{ op: 'Opening', ed: 'Ending', recap: 'Özet', preview: 'Fragman' }[activeSegment.type] || 'Bölüm'} atlandı`);
@@ -1317,50 +1374,74 @@
             skipLabelEl.innerHTML = `${SKIP_LABEL[activeSegment.type] || 'Atla'} <span style="opacity:.6;font-size:12px;">(${activeSegment.source})</span>`;
         }
         // A-B loop
-        if (abA !== null && abB !== null && t >= abB) video.currentTime = abA;
+        if (!scanning && abA !== null && abB !== null && t >= abB) video.currentTime = abA;
     });
     window.addEventListener('blur', () => { if (rightHolding) { rightHolding = false; drainSkipRing(); } });
 
     // ------------------------------------------------------------------ Thumbnails on the seek bar
-    let thumbs = null;
+    let thumbs = null, lastThumbSrc = '';
     const preview = document.createElement('div');
     preview.style.cssText = 'display:none;position:absolute;bottom:22px;transform:translateX(-50%);background:#000;border:1px solid #444;border-radius:6px;overflow:hidden;pointer-events:none;z-index:60;';
-    preview.innerHTML = '<img style="display:block;width:176px;"><video muted preload="auto" style="display:none;width:176px;"></video><div style="text-align:center;font-size:12px;color:#fff;padding:2px 0;"></div>';
+    preview.innerHTML = '<img style="display:block;width:176px;"><video muted playsinline disablepictureinpicture preload="metadata" style="display:none;width:176px;"></video><div style="text-align:center;font-size:12px;color:#fff;padding:2px 0;"></div>';
     progressContainer.style.position = progressContainer.style.position || 'relative';
     progressContainer.appendChild(preview);
     const [thumbImg, liveVideo] = preview.children;
-    // A hidden copy of the file seeks to the hovered time: the exact frame, ready as soon as the file opens.
-    // Files Chromium can't play directly (HEVC, the ffmpeg stream) fall back to keyframe thumbnails, which
-    // read the whole file first (half a minute for a long episode) and can be a few seconds off.
-    let liveOk = false, liveWant = null, livePath = null, onLiveFail = null;
+    // A hidden copy of the file seeks to the hovered time: the exact frame, without scanning the whole file.
+    // Armed after the main player has opened (or on first seek-bar hover) with preload="metadata" so it never
+    // fights cold video startup; codecs Chromium must transcode skip straight to keyframe thumbnails.
+    let liveOk = false, liveWant = null, livePath = null, liveArmed = false, liveArmTimer = 0, onLiveFail = null, lastLiveSeekAt = 0;
     const liveFailed = () => {
         if (!livePath) return;   // the src was cleared on purpose
-        liveOk = false; livePath = null;
+        liveOk = false; livePath = null; liveArmed = false;
+        clearTimeout(liveArmTimer); liveArmTimer = 0;
         if (onLiveFail) onLiveFail();
     };
+    function armLiveVideo() {
+        clearTimeout(liveArmTimer); liveArmTimer = 0;
+        if (!livePath || liveArmed) return;
+        liveArmed = true;
+        liveVideo.src = api.toFileUrl(livePath);
+    }
     // No picture (an undecodable video track next to a playable audio one) counts as a failure too
-    liveVideo.addEventListener('loadeddata', () => { if (liveVideo.videoWidth > 0) liveOk = true; else liveFailed(); });
+    liveVideo.addEventListener('loadeddata', () => {
+        if (liveVideo.videoWidth > 0) {
+            liveOk = true;
+            if (liveWant !== null && !liveVideo.seeking) liveVideo.currentTime = liveWant;
+        } else {
+            liveFailed();
+        }
+    });
     liveVideo.addEventListener('error', liveFailed);
     liveVideo.addEventListener('seeked', () => { if (liveWant !== null && Math.abs(liveVideo.currentTime - liveWant) > 0.5) liveVideo.currentTime = liveWant; });
-    function setLivePreview(path, onFail) {
-        liveOk = false; liveWant = null; livePath = path || null; onLiveFail = onFail || null;
-        if (path) liveVideo.src = api.toFileUrl(path);
-        else if (liveVideo.hasAttribute('src')) { liveVideo.removeAttribute('src'); liveVideo.load(); }   // frees its decoder
+    function setLivePreview(path, onFail, knownUndecodable = false) {
+        clearTimeout(liveArmTimer); liveArmTimer = 0;
+        liveOk = false; liveWant = null; livePath = null; liveArmed = false; onLiveFail = null; lastThumbSrc = '';
+        if (liveVideo.hasAttribute('src')) { liveVideo.removeAttribute('src'); liveVideo.load(); }   // frees its decoder
+        if (!path) return;
+        if (knownUndecodable) { if (onFail) onFail(); return; }
+        livePath = path; onLiveFail = onFail || null;
+        liveArmTimer = setTimeout(armLiveVideo, 1500);
     }
-    // Mouse hover on desktop; a finger held on the bar on the phone
+    // Mouse hover / hybrid scrub on desktop; a finger held on the bar on the phone
     function showPreview(clientX) {
+        if (livePath && !liveArmed) armLiveVideo();
         if ((!thumbs && !liveOk) || !isFinite(video.duration)) return;
         const r = progressContainer.getBoundingClientRect();
         const pos = Math.min(1, Math.max(0, (clientX - r.left) / r.width));
         const t = pos * video.duration;
         if (liveOk) {
             liveWant = t;
-            if (!liveVideo.seeking) liveVideo.currentTime = t;   // a seek in progress picks the newest time when done
+            const now = performance.now();
+            if (!liveVideo.seeking && now - lastLiveSeekAt >= 32) {
+                lastLiveSeekAt = now;
+                liveVideo.currentTime = t;   // a seek in progress picks the newest time when done
+            }
         } else {
             let lo = 0, hi = thumbs.times.length - 1;
             while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (thumbs.times[mid] <= t) lo = mid; else hi = mid - 1; }
             if (lo + 1 < thumbs.times.length && thumbs.times[lo + 1] - t < t - thumbs.times[lo]) lo++;   // the nearest keyframe
-            thumbImg.src = api.toFileUrl(thumbs.dir + '/' + (lo + 1) + '.jpg');   // '/' works on Windows too; Android needs it
+            const nextSrc = api.toFileUrl(thumbs.dir + '/' + (lo + 1) + '.jpg');   // '/' works on Windows too; Android needs it
+            if (lastThumbSrc !== nextSrc) thumbImg.src = lastThumbSrc = nextSrc;
         }
         thumbImg.style.display = liveOk ? 'none' : 'block';
         liveVideo.style.display = liveOk ? 'block' : 'none';
@@ -1373,23 +1454,25 @@
         preview.style.display = 'block';
     }
     const hidePreview = () => { preview.style.display = 'none'; };
+    window.echoShowPreview = showPreview;
+    window.echoHidePreview = hidePreview;
     progressContainer.addEventListener('mousemove', (e) => showPreview(e.clientX));
-    progressContainer.addEventListener('mouseleave', hidePreview);
+    progressContainer.addEventListener('mouseleave', () => { if (!isDraggingProgress) hidePreview(); });
     progressContainer.addEventListener('touchstart', (e) => showPreview(e.touches[0].clientX), { passive: true });
-    document.addEventListener('touchmove', (e) => { if (preview.style.display === 'block') showPreview(e.touches[0].clientX); }, { passive: true });
-    document.addEventListener('touchend', hidePreview);
+    progressContainer.addEventListener('touchmove', (e) => showPreview(e.touches[0].clientX), { passive: true });
+    progressContainer.addEventListener('touchend', hidePreview);
 
     // A stream from the extension or the web build: AniSkip by the page title's series and episode
     const fetchJson = (url, opts) => fetch(url, opts).then(r => (r.ok ? r.json() : Promise.reject(new Error('HTTP ' + r.status))));
     function webSkipTimes() {
         const src = video.currentSrc, m = currentMeta;
         if (!m || !(m.episode > 0) || skipSegments.length) return;
-        MediaName.aniSkip(fetchJson, m.title, m.episode, video.duration).then(s => {
+        MediaName.aniSkip(fetchJson, m.title, m.season, m.episode, video.duration).then(s => {
             if (video.currentSrc === src && !skipSegments.length) skipSegments = s;
         }).catch(() => {});
     }
     function onNewMedia() {
-        skipSegments = []; thumbs = null; abA = abB = null;
+        skipSegments = []; thumbs = null; lastThumbSrc = ''; abA = abB = null;
         audioDelay = 0; window.echoAudioDelay = 0;
         if (delayTimer) { clearTimeout(delayTimer); delayTimer = null; }
         setLivePreview(null);
@@ -1402,23 +1485,28 @@
         updateMediaSession();
         if (!desktop || !currentLocalVideoPath) { webSkipTimes(); return; }
         const path = currentLocalVideoPath;
-        const meta = { title: currentMeta.title, season: currentMeta.season, episode: currentMeta.episode };
         const fromChapters = skipSegments;
-        api.skipTimes(path, meta, video.duration).then(s => {
-            if (path !== currentLocalVideoPath) return;
-            const free = (s || []).filter(g => !fromChapters.some(c => g.start < c.end && c.start < g.end));
-            skipSegments = fromChapters.concat(free);
-        }).catch(() => {});
+        const hasChapterOp = fromChapters.some(c => c.type === 'op');
+        const hasChapterEd = fromChapters.some(c => c.type === 'ed');
+        if (!(hasChapterOp && hasChapterEd)) {
+            const meta = { title: currentMeta.title, season: currentMeta.season, episode: currentMeta.episode, hasOp: hasChapterOp };
+            api.skipTimes(path, meta, video.duration).then(s => {
+                if (path !== currentLocalVideoPath) return;
+                const free = (s || []).filter(g => !fromChapters.some(c => g.start < c.end && c.start < g.end));
+                skipSegments = fromChapters.concat(free);
+            }).catch(() => {});
+        }
         // Seek bar preview from the file itself; only if Chromium can't play it, keyframe thumbnails. They read
         // the whole file: started after the stream and the subtitle check have had their turn.
         let thumbsStarted = false;
         const startThumbs = () => setTimeout(() => {
             if (thumbsStarted || path !== currentLocalVideoPath) return;
             thumbsStarted = true;
-            api.thumbnails(path).then(t => { if (path === currentLocalVideoPath) thumbs = t; }).catch(() => {});
+            api.thumbnails(path, video.duration).then(t => { if (path === currentLocalVideoPath) thumbs = t; }).catch(() => {});
         }, 5000);
-        setLivePreview(path, startThumbs);
-        if (!api.noAutoSubs) setTimeout(() => autoSubtitle(path), 1500);
+        setLivePreview(path, startThumbs, !!(currentMediaTracks && currentMediaTracks.needsVideoTranscode));
+        const pick = subtitlePick;
+        if (!api.noAutoSubs) setTimeout(() => autoSubtitle(path, pick), 1500);
     }
 
     // Embedded audio/subtitle tracks the user picks by hand are remembered by language and name
@@ -1428,23 +1516,23 @@
     };
     window.preferredAudioTrack = (tracks) => MediaName.pickTrack(tracks, settings.audioTrack);
 
-    const TURKISH_CODES = ['tr', 'tur'];
+    // How files name the interface languages
+    const LANG_CODES = { tr: ['tr', 'tur'], en: ['en', 'eng'], pb: ['pt', 'por', 'pt-br'], de: ['de', 'ger', 'deu'], fr: ['fr', 'fre', 'fra'], nl: ['nl', 'dut', 'nld'], id: ['id', 'ind'] };
 
-    // On open: the remembered embedded track, else a Turkish one, else English. Nothing if the
+    // On open: the remembered embedded track, else one in the interface language, else English. Nothing if the
     // user already loaded a subtitle or opened another file meanwhile.
     // A file opened before gets back the subtitle picked for it and the shift set on it.
-    async function autoSubtitle(path) {
-        if (path !== currentLocalVideoPath || parsedDialogues.length) return;
+    async function autoSubtitle(path, pick) {
+        if (path !== currentLocalVideoPath || pick !== subtitlePick || parsedDialogues.length) return;
         const saved = state.subs && state.subs[path];
         if (!(saved && saved.file && await window.loadSavedSubtitleFile(saved.file))) {
-            if (path !== currentLocalVideoPath || parsedDialogues.length) return;
+            if (path !== currentLocalVideoPath || pick !== subtitlePick || parsedDialogues.length) return;
             const text = (currentMediaTracks.subtitleTracks || []).filter(t => !/pgs|dvd|dvb|xsub/i.test(t.codec || ''));
-            // The embedded track picked in an earlier file of the series, else a Turkish one
-            const tr = MediaName.pickTrack(text, settings.subtitleTrack) || text.find(t => TURKISH_CODES.includes((t.language || '').toLowerCase()))
-                // else the file's own English track, dialogue before signs/songs
-                || text.filter(t => /^(eng|en)$/i.test(t.language || ''))
-                    .sort((a, b) => /sign|song|forced/i.test(a.title || '') - /sign|song|forced/i.test(b.title || ''))[0];
-            if (tr) await window.selectEmbeddedSubtitle(tr, null);
+            const signs = (t) => /sign|song|forced/i.test(t.title || '');   // these come after the dialogue
+            const inLang = (l) => text.filter(t => LANG_CODES[l].includes((t.language || '').toLowerCase())).sort((a, b) => signs(a) - signs(b))[0];
+            // First the embedded track picked in an earlier file of the series
+            const sub = MediaName.pickTrack(text, settings.subtitleTrack) || inLang(I18n.lang) || inLang('en');
+            if (sub) await window.selectEmbeddedSubtitle(sub, null);
         }
         if (saved && path === currentLocalVideoPath) applySavedShift(saved);
     }
@@ -1452,7 +1540,7 @@
     // ------------------------------------------------------------------ Screenshot
     async function takeScreenshot() {
         if (desktop && currentLocalVideoPath) {
-            const out = await api.screenshot(currentLocalVideoPath, video.currentTime);
+            const out = await api.screenshot(currentLocalVideoPath, video.currentTime).catch(() => null);
             fb(out ? `<i class="ph-bold ph-camera"></i> Kaydedildi: ${escapeHtml(out.split(/[\\/]/).pop())}` : '<i class="ph-bold ph-warning"></i> Ekran görüntüsü alınamadı');
             return;
         }
@@ -1502,21 +1590,29 @@
     // ------------------------------------------------------------------ Audio delay (desktop, via transmux)
     let audioDelay = 0;
     window.echoAudioDelay = 0;
-    let delayTimer = null;
+    var delayTimer = null;
     function setAudioDelay(v) {
         if (!desktop || !currentLocalVideoPath) { fb('<i class="ph-bold ph-warning"></i> Ses gecikmesi yalnızca yerel dosyalarda'); return; }
         audioDelay = Math.round(Math.max(-5, Math.min(5, v)) * 10) / 10;
         window.echoAudioDelay = audioDelay;
         fb(`<i class="ph-bold ph-speaker-high"></i> Ses gecikmesi: ${audioDelay > 0 ? '+' : ''}${audioDelay.toFixed(1)}s`);
         // Debounce: restarting ffmpeg on every key press is wasteful
+        const path = currentLocalVideoPath;
         clearTimeout(delayTimer);
         delayTimer = setTimeout(() => {
+            delayTimer = null;
+            if (path !== currentLocalVideoPath) return;
             const track = (currentMediaTracks.audioTracks || [])[activeAudioTrackIndex];
             const idx = track ? track.audioIndex : 0;
             if (activeTransmux) { activeTransmux.setAudioIndex(idx); return; }
             const t = video.currentTime, paused = video.paused;
-            startTransmux(currentLocalVideoPath, currentMediaTracks, idx);
-            video.addEventListener('loadedmetadata', () => { video.currentTime = t; if (paused) video.pause(); }, { once: true });
+            startTransmux(currentLocalVideoPath, currentMediaTracks, idx, t);
+            const src = video.src;
+            video.addEventListener('loadedmetadata', () => {
+                if (video.src !== src) return;
+                video.currentTime = t;
+                if (paused) video.pause();
+            }, { once: true });
         }, 400);
     }
 
@@ -1537,30 +1633,18 @@
         clearTimeout(sleepTimer); sleepTimer = null; sleepMode = m;
         if (m === '0') { fb('<i class="ph-bold ph-moon"></i> Uyku zamanlayıcı kapalı'); return; }
         if (m === 'end') { fb('<i class="ph-bold ph-moon"></i> Bölüm bitince duracak'); return; }
-        sleepTimer = setTimeout(() => { video.pause(); sleepMode = '0'; fb('<i class="ph-bold ph-moon"></i> Uyku zamanlayıcı: durduruldu'); }, Number(m) * 60000);
+        sleepTimer = setTimeout(() => { video.pause(); if (autoNextTimer) cancelAutoNext(); sleepMode = '0'; fb('<i class="ph-bold ph-moon"></i> Uyku zamanlayıcı: durduruldu'); }, Number(m) * 60000);
         fb(`<i class="ph-bold ph-moon"></i> ${m} dakika sonra duracak`);
     }
 
     // ------------------------------------------------------------------ ASS/SSA (libass via JASSUB)
     let assRenderer = null;
-    function parseAss(text) {
-        const cues = [];
-        let fmtCols = null, inEvents = false;
-        for (const line of text.split(/\r?\n/)) {
-            if (/^\[events\]/i.test(line)) { inEvents = true; continue; }
-            if (/^\[/.test(line)) { inEvents = false; continue; }
-            if (!inEvents) continue;
-            if (/^format:/i.test(line)) { fmtCols = line.slice(7).split(',').map(s => s.trim().toLowerCase()); continue; }
-            if (!/^dialogue:/i.test(line) || !fmtCols) continue;
-            const parts = line.slice(9).split(',');
-            const textIdx = fmtCols.indexOf('text');
-            const get = (n) => (parts[fmtCols.indexOf(n)] || '').trim();
-            const ts = (s) => { const m = s.match(/(\d+):(\d+):(\d+)[.:](\d+)/); return m ? (+m[1]) * 3600 + (+m[2]) * 60 + (+m[3]) + (+m[4]) / 100 : NaN; };
-            const body = parts.slice(textIdx).join(',').replace(/\{[^}]*\}/g, '').replace(/\\[Nn]/g, '\n').trim();
-            const startTime = ts(get('start')), endTime = ts(get('end'));
-            if (body && !isNaN(startTime)) cues.push({ startTime, endTime, text: body });
-        }
-        return cues.sort((a, b) => a.startTime - b.startTime);
+    function parseAss(rows) {
+        const ts = (s) => { const m = s.match(/(\d+):(\d+):(\d+)[.:](\d+)/); return m ? (+m[1]) * 3600 + (+m[2]) * 60 + (+m[3]) + (+m[4]) / 100 : NaN; };
+        return rows.filter(r => r.kind === 'dialogue:').map(r => ({
+            startTime: ts(r.get('start')), endTime: ts(r.get('end')),
+            text: r.get('text').replace(/\{[^}]*\}/g, '').replace(/\\[Nn]/g, '\n').trim()
+        })).filter(c => c.text && !isNaN(c.startTime)).sort((a, b) => a.startTime - b.startTime);
     }
 
     let assLoadGen = 0;
@@ -1583,27 +1667,32 @@
                 asset('default.woff2'),
                 sysFont(settings.subFont)
             ]);
-            if (gen !== assLoadGen) return;
+            if (gen !== assLoadGen) return false;
             assFonts = new Set(own.length ? [settings.subFont] : []);
+            const rows = assRows(content);
             assRenderer = new JASSUB({
                 video,
-                subContent: styleAss(content),
+                subContent: styleAss(content, rows),
                 workerUrl: 'vendor/jassub/jassub-worker.js',
                 wasmUrl,
                 modernWasmUrl,
+                offscreenRender: true,
+                asyncRender: true,
+                prescaleHeightLimit: 1080,
+                maxRenderHeight: 1080,
                 availableFonts: { 'liberation sans': fontUrl },
                 fonts: [...fonts, ...own.map(b => new Uint8Array(b))]
             });
             const resY = /^PlayResY:\s*(\d+)/mi.exec(content);
-            assBase = { content, playResY: resY ? +resY[1] : 288, marginV: assMarginV(content), applied: 0 };
+            assBase = { content, playResY: resY ? +resY[1] : 288, marginV: assMarginV(rows) };
             syncTopLift();
-            parsedDialogues = parseAss(content);
-            subtitleSyncOffset = 0;
+            parsedDialogues = parseAss(rows);
+            resetSubtitleShift();
             currentSubtitleMode = 'auto';
             fb(`<i class="ph-bold ph-subtitles"></i> ${escapeHtml(label)} (ASS, ${parsedDialogues.length} Diyalog)`);
+            return true;
         },
         get active() { return !!assRenderer; },
-        lift: liftAss,
         style: styleAss,
         parse: parseAss
     };
@@ -1625,9 +1714,9 @@
     window.echoHooks.onSelectEmbeddedSubtitle = async (sub, btnElement) => {
         if (desktop && currentLocalVideoPath && /^(ass|ssa)$/i.test(sub.codec || '')) {
             fb(`<i class="ph-bold ph-download-simple"></i> Altyazı ayıklanıyor: ${escapeHtml(sub.title)}`);
-            const path = currentLocalVideoPath;
-            const r = await api.extractAss(path, sub.subtitleIndex).catch(() => null);
-            if (path !== currentLocalVideoPath) return true;   // another video was opened meanwhile
+            const pick = subtitlePick;
+            const r = await api.extractAss(currentLocalVideoPath, sub.subtitleIndex).catch(() => null);
+            if (pick !== subtitlePick) return true;   // another subtitle or video was chosen meanwhile
             if (!r) { fb('<i class="ph-bold ph-warning"></i> Gömülü altyazı okunamadı'); return true; }
             // Android sends font paths (fetched by the subtitle worker), desktop the bytes
             await EchoAss.load(r.ass, sub.title, r.fonts.map(f => (typeof f === 'string' ? api.toFileUrl(f) : new Uint8Array(f))));
@@ -1663,11 +1752,18 @@
 
     // ------------------------------------------------------------------ Second subtitle (shown at the top)
     // Drawn as its own overlay: the player hides every text track whenever the main subtitle changes
-    let sub2 = [], sub2Html = '';
+    let sub2 = [], sub2Ends = [];
+    var sub2Html = '';
+    let sub2Pick = 0;      // like subtitlePick: a slow extraction for an older choice is dropped
     let sub2From = null;   // what the second subtitle came from: 'file', an embedded track's index, or null
-    const sub2Box = document.createElement('div');
+    var SUB2_BASE = 'position:absolute;top:5%;left:50%;transform:translateX(-50%);max-width:90%;text-align:center;pointer-events:none;z-index:20;color:#e6e6e6;text-shadow:0 0 3px #000,0 0 3px #000;line-height:1.3;white-space:pre-line;';
+    var sub2Box = document.createElement('div');
     sub2Box.id = 'secondSubtitle';
-    sub2Box.style.cssText = 'position:absolute;top:5%;left:50%;transform:translateX(-50%);max-width:90%;text-align:center;pointer-events:none;z-index:20;color:#e6e6e6;text-shadow:0 0 3px #000,0 0 3px #000;line-height:1.3;white-space:pre-line;';
+    function styleSub2() {
+        if (!sub2Box) return;
+        sub2Box.style.cssText = SUB2_BASE + subLook(18) + (sub2Html ? '' : ' background: transparent;');
+    }
+    styleSub2();
     videoWrapper.appendChild(sub2Box);
     const sub2Input = document.createElement('input');
     sub2Input.id = 'sub2FileInput';
@@ -1690,27 +1786,44 @@
     async function loadSub2Embedded(idx) {
         const s = sub2Embedded().find(x => x.subtitleIndex === idx);
         if (!s) return;
-        const path = currentLocalVideoPath;
+        const path = currentLocalVideoPath, pick = ++sub2Pick;
         fb(`<i class="ph-bold ph-download-simple"></i> Altyazı ayıklanıyor: ${escapeHtml(s.title)}`);
         const vtt = await api.extractEmbeddedSubtitle(path, idx).catch(() => null);
-        if (path !== currentLocalVideoPath) return;
+        if (path !== currentLocalVideoPath || pick !== sub2Pick) return;
         if (!vtt) { fb('<i class="ph-bold ph-warning"></i> Gömülü altyazı okunamadı'); return; }
         setSub2(SubtitleEngine.parseVttCues(vtt), s.title, idx);
     }
     function setSub2(cues, label, from) {
-        sub2 = cues;
+        sub2Pick++;
+        sub2 = cues.slice().sort((a, b) => a.startTime - b.startTime);
+        // Prefix maxima preserve overlapping cues with different end times.
+        let end = -Infinity;
+        sub2Ends = sub2.map(c => end = Math.max(end, c.endTime));
         sub2From = cues.length ? from : null;
         drawSub2();
         if (label) fb(cues.length ? `<i class="ph-bold ph-subtitles"></i> İkinci altyazı: ${escapeHtml(label)} (${cues.length} Diyalog)` : '<i class="ph-bold ph-warning"></i> Altyazı okunamadı');
         if (subContent.style.display === 'block') renderSubTab();
     }
     function drawSub2() {
+        if (!sub2.length && !sub2Html) return;
         const t = video.currentTime;
-        const html = sub2.filter(c => t >= c.startTime && t < c.endTime)
+        let lo = 0, hi = sub2.length;
+        while (lo < hi) {
+            const mid = (lo + hi) >>> 1;
+            if (sub2Ends[mid] <= t) lo = mid + 1;
+            else hi = mid;
+        }
+        const active = [];
+        for (let i = lo; i < sub2.length && sub2[i].startTime <= t; i++) {
+            if (t < sub2[i].endTime) active.push(sub2[i]);
+        }
+        const html = active
             .map(c => escapeHtml(c.text).replace(/&lt;(\/?[ibu])&gt;/g, '<$1>')).join('\n');
         // Compare with what was written, not innerHTML: the browser gives ' and " back unescaped
-        if (sub2Html !== html) sub2Box.innerHTML = sub2Html = html;
-        sub2Box.style.cssText += subLook(18) + (html ? '' : ' background: transparent;');
+        if (sub2Html !== html) {
+            sub2Box.innerHTML = sub2Html = html;
+            sub2Box.style.background = html ? rgba(settings.subBgColor, settings.subBgOpacity) : 'transparent';
+        }
     }
     video.addEventListener('timeupdate', drawSub2);
     video.addEventListener('seeked', drawSub2);

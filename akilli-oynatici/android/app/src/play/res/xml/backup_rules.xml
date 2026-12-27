@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 11. The history file only: thumbnails and subtitle caches would pass the 25 MB limit and stop the backup -->
+<full-backup-content>
+    <include domain="file" path="watch-state.json" />
+</full-backup-content>

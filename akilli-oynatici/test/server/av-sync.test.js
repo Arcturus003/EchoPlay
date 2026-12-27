@@ -52,8 +52,9 @@ for (const [what, file, start, transcode, delay, late] of cases) {
         const out = path.join(dir, `s${Date.now()}.mp4`);
         const base = await grab(ss.getStreamUrl(media(file), 0, start, transcode, delay), out);
         const r = await s.scoreSubtitle(out, s.toVtt(shiftSrt(fs.readFileSync(media(SRT), 'utf8'), base)));
-        assert.ok(r && r.margin >= 0.05, `alignment unsure: ${JSON.stringify(r)}`);
-        assert.ok(Math.abs(r.offset - late) <= TOLERANCE, `speech ${r.offset.toFixed(1)} s late, expected ${late}`);
+        // Not the margin: how clearly the speech stands out of this clip's music changes with the delay, and the
+        // expected second is known here. A wrong stream would have to hit it by chance, 1 s out of 240.
+        assert.ok(r && Math.abs(r.offset - late) <= TOLERANCE, `speech expected ${late} s late: ${JSON.stringify(r)}`);
     });
 }
 

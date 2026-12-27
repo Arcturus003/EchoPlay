@@ -33,6 +33,57 @@ for (const [file, mse] of files) {
     });
 }
 
+test('local HLS plays when its segments use absolute file paths', async () => {
+    const original = media('09_HLS coklu kalite/360p.m3u8');
+    const playlist = path.join(dir, 'absolute.m3u8');
+    const lines = fs.readFileSync(original, 'utf8').split(/\r?\n/);
+    fs.writeFileSync(playlist, lines.map(line => !line || line.startsWith('#') ? line : path.resolve(path.dirname(original), line)).join('\n'));
+    const state = await withApp(playlist, `return ${STATE}`);
+    assert.ok(state.t > 1 && state.mse && !state.err, JSON.stringify(state));
+});
+
+test('direct playback: repeated opens keep one decoder fallback and a late error keeps the position', async () => {
+    const s = await withApp(media(files[0][0]), `
+        const listeners = new Set(), add = v.addEventListener, remove = v.removeEventListener;
+        v.addEventListener = function(type, fn, opts) {
+            if (type === 'error') listeners.add(fn);
+            add.call(this, type, fn, opts);
+        };
+        v.removeEventListener = function(type, fn, opts) {
+            if (type === 'error') listeners.delete(fn);
+            remove.call(this, type, fn, opts);
+        };
+        for (let i = 0; i < 2; i++) await openLocalFile(videoSrc, currentLocalVideoPath);
+        ${helpers.PAGE.waitFor('v.readyState >= 2')}
+        v.currentTime = 120;
+        ${helpers.PAGE.waitFor('!v.seeking && v.currentTime >= 120')}
+        const added = listeners.size;
+        Object.defineProperty(v, 'error', { configurable: true, value: { code: 3, message: 'audio decode' } });
+        v.dispatchEvent(new Event('error'));
+        delete v.error;
+        ${helpers.PAGE.waitFor("v.src.startsWith('blob:') && v.currentTime > 121")}
+        return { ...${STATE}, added };`);
+    assert.ok(s.mse && !s.err && s.t > 121 && s.t < 140 && s.added <= 1, JSON.stringify(s));
+});
+
+test('an external open leaves the dropped folder playlist', async () => {
+    const f = media(files[0][0]);
+    const s = await withApp(f, `
+        const dt = new DataTransfer(), input = document.getElementById('folderInput');
+        for (const name of ['E01.mp4', 'E02.mp4']) dt.items.add(new File([], name));
+        input.files = dt.files;
+        input.dispatchEvent(new Event('change'));
+        const folder = document.getElementById('playlistItems');
+        v.dispatchEvent(new Event('loadedmetadata'));
+        const before = folder.innerText || folder.textContent;
+        window.electronAPI.openPath(${JSON.stringify(f)});
+        ${helpers.PAGE.waitFor("folder.textContent.includes('Tears of Steel')")}
+        return { before, after: folder.textContent };`);
+    assert.match(s.before, /E01/);
+    assert.match(s.after, /Tears of Steel/);
+    assert.doesNotMatch(s.after, /E01\.mp4/);
+});
+
 test('HLS: quality menu lists every level', async () => {
     const q = await withApp(media('09_HLS coklu kalite/master.m3u8'), `return [...document.querySelectorAll('#qualityList .menu-btn')].map(b => b.textContent)`);
     assert.deepStrictEqual(q.slice(1), ['720p', '480p', '360p']);
@@ -48,10 +99,10 @@ test('converted stream: seek far forward and back again keeps playing', async ()
 
 test('second audio track: switching keeps the position and playback', async () => {
     const s = await withApp(media('07_ToS klip - iki ses DTS + AAC.mkv'), `
-        v.currentTime = 40; await W(1500);
+        v.currentTime = 40; ${helpers.PAGE.waitFor('!v.seeking && v.currentTime >= 40 && v.readyState >= 3')}
         const shown = !document.getElementById('audioTracksList').closest('.panel-col').hidden;
         await switchAudioTrack(currentMediaTracks.audioTracks[1], 1);
-        await W(4000);
+        ${helpers.PAGE.waitFor('!v.seeking && v.currentTime > 41 && v.readyState >= 3 || v.error')}
         return { shown, t: v.currentTime, err: v.error && v.error.message };`);
     assert.ok(s.shown && s.t > 41 && s.t < 50 && !s.err, JSON.stringify(s));
 });

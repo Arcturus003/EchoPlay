@@ -22,6 +22,60 @@
 
     let vadBuffer = null;
     let isVadMonitoring = false;
+    let isMuted = false;
+    let isScanningSpeech = false;
+
+    function safeDisconnect(node) {
+        if (!node) return;
+        try { node.disconnect(); } catch (e) {}
+    }
+
+    // Short-circuit inactive Web Audio DSP blocks: when EQ is flat, Night Mode is off, Boost is 1x and
+    // VAD/speech scan isn't running, audioSourceNode routes straight to destination with 0 DSP overhead.
+    function rewireGraph() {
+        if (!isAudioEngineInitialized || !audioCtx || !audioSourceNode) return;
+        safeDisconnect(audioSourceNode);
+        for (const f of eqFilters) safeDisconnect(f);
+        safeDisconnect(nightCompressor);
+        safeDisconnect(speakerGainNode);
+        safeDisconnect(limiter);
+        safeDisconnect(vocalFilter);
+
+        const eqActive = eqGains.some(g => g !== 0);
+        const gainVal = isMuted ? 0 : (nightMode ? 2.2 : 1) * boost;
+        const needGain = isMuted || Math.abs(gainVal - 1) > 0.001;
+        const needLimiter = !isMuted && (nightMode || boost > 1 || eqGains.some(g => g > 0));
+        const needAnalysis = isVadMonitoring || isScanningSpeech;
+
+        let head = audioSourceNode;
+        if (eqActive) {
+            for (const f of eqFilters) {
+                if (Math.abs(f.gain.value) > 0.005) {
+                    head.connect(f);
+                    head = f;
+                }
+            }
+        }
+        if (nightMode) {
+            head.connect(nightCompressor);
+            head = nightCompressor;
+        }
+        if (needGain) {
+            speakerGainNode.gain.value = gainVal;
+            head.connect(speakerGainNode);
+            head = speakerGainNode;
+        }
+        if (needLimiter) {
+            head.connect(limiter);
+            head = limiter;
+        }
+        head.connect(audioCtx.destination);
+
+        if (needAnalysis) {
+            audioSourceNode.connect(vocalFilter);
+            vocalFilter.connect(audioAnalyser);
+        }
+    }
 
     function init(videoElement) {
         if (isAudioEngineInitialized && audioCtx && audioCtx.state === 'running') return true;
@@ -71,7 +125,6 @@
                     return f;
                 });
 
-                // Bağlantılar
                 // Limiter after the gain: a boosted or night-mode signal stays below clipping
                 limiter = audioCtx.createDynamicsCompressor();
                 limiter.threshold.value = -1;
@@ -80,16 +133,9 @@
                 limiter.attack.value = 0.002;
                 limiter.release.value = 0.1;
 
-                let node = audioSourceNode;
-                for (const f of eqFilters) { node.connect(f); node = f; }
-                node.connect(speakerGainNode);
-                speakerGainNode.connect(limiter);
-                limiter.connect(audioCtx.destination);
-
-                audioSourceNode.connect(vocalFilter);
-                vocalFilter.connect(audioAnalyser);
-
                 isAudioEngineInitialized = true;
+                if (eqGains.some(g => g !== 0)) applyEqGains();
+                else rewireGraph();
             }
 
             if (audioCtx && audioCtx.state === 'suspended') {
@@ -118,7 +164,7 @@
     function monitorVAD(videoElement, indicatorElement, isDialogSkipMode) {
         vadRafId = 0;
         if (!isVadMonitoring || !isDialogSkipMode || !audioAnalyser || videoElement.paused) {
-            isVadMonitoring = false;
+            if (isVadMonitoring) { isVadMonitoring = false; rewireGraph(); }
             if (indicatorElement) indicatorElement.style.display = (isVadMonitoring && isDialogSkipMode) ? 'block' : 'none';
             return;
         }
@@ -137,6 +183,7 @@
     function startVAD(videoElement, indicatorElement, isDialogSkipMode) {
         if (isDialogSkipMode && audioAnalyser && !videoElement.paused && !isVadMonitoring) {
             isVadMonitoring = true;
+            rewireGraph();
             vadRafId = requestAnimationFrame(() => monitorVAD(videoElement, indicatorElement, isDialogSkipMode));
         } else if (!isDialogSkipMode && indicatorElement) {
             stopVAD(indicatorElement);
@@ -144,17 +191,21 @@
     }
 
     function stopVAD(indicatorElement) {
+        const was = isVadMonitoring;
         isVadMonitoring = false;
         if (vadRafId) { cancelAnimationFrame(vadRafId); vadRafId = 0; }
+        if (was) rewireGraph();
         if (indicatorElement) indicatorElement.style.display = 'none';
     }
 
     // Probes the audio every 1.5 s (played muted at 4x) until a speech-like burst is found.
     // Returns { time } for speech, { time, edge: true } at the start/end of the video, or { time: null }.
     // Leaves the playhead where the scan stopped; the caller decides where to go.
-    async function findSpeech(videoElement, startTime, step, maxSeconds) {
+    // changed(): true once the element holds another video; the scan then stops without seeking it.
+    async function findSpeech(videoElement, startTime, step, maxSeconds, changed = () => false) {
         if (!init(videoElement)) return { time: null };
         const wasRate = videoElement.playbackRate;
+        isScanningSpeech = true;
         setMuted(true);
         videoElement.playbackRate = 4;
         try {
@@ -162,6 +213,7 @@
             let probe = startTime;
             const maxIter = Math.min(100, Math.floor(maxSeconds / Math.abs(step)));
             for (let i = 0; i < maxIter; i++) {
+                if (changed()) return { time: null };
                 probe += step;
                 if (probe <= 0) return { time: 0, edge: true };
                 if (probe >= videoElement.duration) return { time: videoElement.duration, edge: true };
@@ -192,29 +244,34 @@
             return { time: null };
         } finally {
             videoElement.playbackRate = wasRate;
+            isScanningSpeech = false;
             setMuted(false);   // keeps the night-mode gain, unlike a plain gain = 1
         }
     }
 
-    async function findFirstDialogue(videoElement, startTime, maxSeconds = 180) {
+    async function findFirstDialogue(videoElement, startTime, maxSeconds = 180, changed = () => false) {
         const originalTime = videoElement.currentTime;
         const wasPlaying = !videoElement.paused;
         let found = { time: null };
         try {
-            found = await findSpeech(videoElement, startTime, 1.5, maxSeconds);
+            found = await findSpeech(videoElement, startTime, 1.5, maxSeconds, changed);
         } catch (err) {
             console.error("[SpeechSyncEngine] Diyalog arama hatası:", err);
         } finally {
-            videoElement.currentTime = originalTime;
-            if (wasPlaying) await videoElement.play().catch(() => {});
-            else videoElement.pause();
+            if (!changed()) {
+                videoElement.currentTime = originalTime;
+                if (wasPlaying) await videoElement.play().catch(() => {});
+                else videoElement.pause();
+            }
         }
         return found.edge ? null : found.time;
     }
 
     // Muted wins over night-mode makeup gain
     function setMuted(muted) {
-        if (speakerGainNode) speakerGainNode.gain.value = muted ? 0 : (nightMode ? 2.2 : 1) * boost;
+        isMuted = !!muted;
+        if (speakerGainNode) speakerGainNode.gain.value = isMuted ? 0 : (nightMode ? 2.2 : 1) * boost;
+        rewireGraph();
     }
 
     // 1..2: louder than the element's own 100%. Needs the Web Audio chain (false when it can't start)
@@ -226,18 +283,9 @@
     }
 
     function setNightMode(videoElement, on) {
+        if (!on && !isAudioEngineInitialized) { nightMode = false; return true; }
         if (!init(videoElement)) return false;
-        nightMode = on;
-        const eqOut = eqFilters.length ? eqFilters[eqFilters.length - 1] : audioSourceNode;
-        try { eqOut.disconnect(speakerGainNode); } catch (e) {}
-        try { eqOut.disconnect(nightCompressor); } catch (e) {}
-        try { nightCompressor.disconnect(); } catch (e) {}
-        if (on) {
-            eqOut.connect(nightCompressor);
-            nightCompressor.connect(speakerGainNode);
-        } else {
-            eqOut.connect(speakerGainNode);
-        }
+        nightMode = !!on;
         setMuted(false);
         return true;
     }
@@ -261,7 +309,10 @@
     function applyEqGains() {
         const set = eqGains.slice();
         for (let i = 0; i < eqFilters.length; i++) eqFilters[i].gain.value = set[i];
-        if (!eqGains.some(g => g !== 0)) return;
+        if (!eqGains.some(g => g !== 0)) {
+            rewireGraph();
+            return;
+        }
         for (let step = 0; step < 12; step++) {
             const got = eqResponse(EQ_FREQS);
             let worst = 0;
@@ -273,6 +324,7 @@
             }
             if (worst < 0.05) break;
         }
+        rewireGraph();
     }
 
     // Combined EQ gain in dB at each frequency, from the live filters (null before the engine starts)

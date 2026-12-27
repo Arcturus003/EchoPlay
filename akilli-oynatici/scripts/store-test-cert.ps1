@@ -18,6 +18,6 @@ if (-not (Test-Path $pfx)) {
 }
 Write-Output "pfx: $pfx"
 # The default signtool (winCodeSign 2.6.0) fails on SHA256 appx signing ("A required function is not present")
-Write-Output "Signed test build (Bash): CSC_LINK=<pfx> CSC_KEY_PASSWORD=<password> npx electron-builder --win appx --publish never --config.toolsets.winCodeSign=1.1.0"
+Write-Output "Signed test build (Bash): CSC_LINK=<pfx> CSC_KEY_PASSWORD=<password> npm run build:store -- --config.toolsets.winCodeSign=1.1.0"
 Write-Output "Trust it once, in an administrator PowerShell:"
 Write-Output "Import-Certificate -FilePath '$cer' -CertStoreLocation Cert:\LocalMachine\TrustedPeople"

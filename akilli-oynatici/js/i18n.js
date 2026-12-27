@@ -13,6 +13,9 @@
         ['Bir video ya da klasör seç, başlayalım', 'Pick a video or folder to get started', 'Escolha um vídeo ou uma pasta para começar', 'Wähle ein Video oder einen Ordner, um loszulegen', 'Choisissez une vidéo ou un dossier pour commencer', 'Kies een video of map om te beginnen', 'Pilih video atau folder untuk mulai'],
         ['Video, klasör ya da altyazı (.srt, .vtt) dosyasını bu pencereye sürükleyip bırakabilirsin', 'You can drag a video, folder or subtitle file (.srt, .vtt) into this window', 'Você pode arrastar um vídeo, uma pasta ou uma legenda (.srt, .vtt) para esta janela', 'Du kannst ein Video, einen Ordner oder eine Untertiteldatei (.srt, .vtt) in dieses Fenster ziehen', 'Vous pouvez glisser une vidéo, un dossier ou un fichier de sous-titres (.srt, .vtt) dans cette fenêtre', 'Je kunt een video, map of ondertitelbestand (.srt, .vtt) naar dit venster slepen', 'Kamu bisa menyeret video, folder, atau file subtitle (.srt, .vtt) ke jendela ini'],
         ['Dosya seç', 'Choose file', 'Escolher arquivo', 'Datei wählen', 'Choisir un fichier', 'Bestand kiezen', 'Pilih file'],
+        ['İzleme geçmişi kaydedilemedi', 'Could not save watch history', 'Não foi possível salvar o histórico', 'Verlauf konnte nicht gespeichert werden', 'Impossible d’enregistrer l’historique', 'Kijkgeschiedenis opslaan mislukt', 'Riwayat tontonan gagal disimpan'],
+        ['Tüm veriler silinemedi', 'Could not delete all data', 'Não foi possível excluir todos os dados', 'Nicht alle Daten konnten gelöscht werden', 'Impossible de supprimer toutes les données', 'Niet alle gegevens konden worden verwijderd', 'Tidak semua data dapat dihapus'],
+        ['Yerel veriler silindi. Yedek, dosya erişimi sağlandığında silinecek.', 'Local data deleted. The backup will be deleted when file access is available.', 'Dados locais excluídos. O backup será excluído quando os arquivos estiverem acessíveis.', 'Lokale Daten gelöscht. Die Sicherung wird gelöscht, sobald der Dateizugriff möglich ist.', 'Données locales supprimées. La sauvegarde sera supprimée dès que les fichiers seront accessibles.', 'Lokale gegevens verwijderd. De back-up wordt verwijderd zodra bestandstoegang beschikbaar is.', 'Data lokal dihapus. Cadangan akan dihapus setelah akses file tersedia.'],
         ['Tüm veriler silinsin mi?', 'Delete all data?', 'Excluir todos os dados?', 'Alle Daten löschen?', 'Supprimer toutes les données ?', 'Alle gegevens verwijderen?', 'Hapus semua data?'],
         ['Geçmiş, kaldığın yerler, altyazılar ve tüm ayarlar silinir. Videolarına dokunulmaz. Bu geri alınamaz.', 'Your history, saved positions, subtitles and all settings are deleted. Your videos are not touched. This can’t be undone.', 'Histórico, posições salvas, legendas e todas as configurações serão excluídos. Seus vídeos não são afetados. Isso não pode ser desfeito.', 'Verlauf, gemerkte Positionen, Untertitel und alle Einstellungen werden gelöscht. Deine Videos bleiben unberührt. Das lässt sich nicht rückgängig machen.', 'L’historique, les positions enregistrées, les sous-titres et tous les réglages seront supprimés. Tes vidéos ne sont pas touchées. Cette action est irréversible.', 'Geschiedenis, bewaarde posities, ondertitels en alle instellingen worden verwijderd. Je video’s blijven ongemoeid. Dit kan niet ongedaan worden gemaakt.', 'Riwayat, posisi tersimpan, subtitle, dan semua pengaturan dihapus. Videomu tidak disentuh. Ini tidak dapat dibatalkan.'],
         ['Hepsini sil', 'Delete everything', 'Excluir tudo', 'Alles löschen', 'Tout supprimer', 'Alles verwijderen', 'Hapus semuanya'],
@@ -66,7 +69,6 @@
         ['Tam ekran', 'Full screen', 'Tela cheia', 'Vollbild', 'Plein écran', 'Volledig scherm', 'Layar penuh'],
         ['Hız', 'Speed', 'Velocidade', 'Tempo', 'Vitesse', 'Snelheid', 'Kecepatan'],
         ['Kalite', 'Quality', 'Qualidade', 'Qualität', 'Qualité', 'Kwaliteit', 'Kualitas'],
-        ['1x (Normal)', '1x (Normal)', '1x (Normal)', '1x (Normal)', '1x (Normale)', '1x (Normaal)', '1x (Normal)'],
         ['Otomatik', 'Auto', 'Automático', 'Automatisch', 'Auto', 'Automatisch', 'Otomatis'],
         ['Otomatik · {}', 'Auto · {}', 'Automático · {}', 'Automatisch · {}', 'Auto · {}', 'Automatisch · {}', 'Otomatis · {}'],
         ['Araçlar', 'Tools', 'Ferramentas', 'Werkzeuge', 'Outils', 'Extra', 'Alat'],
@@ -138,9 +140,6 @@
         ['Renkler', 'Colors', 'Cores', 'Farben', 'Couleurs', 'Kleuren', 'Warna'],
         ['Doğal', 'Natural', 'Natural', 'Natürlich', 'Naturel', 'Natuurlijk', 'Alami'],
         ['Canlı', 'Vivid', 'Vívido', 'Lebendig', 'Éclatant', 'Levendig', 'Cerah'],
-        ['Sıcak', 'Warm', 'Quente', 'Warm', 'Chaud', 'Warm', 'Hangat'],
-        ['Soğuk', 'Cool', 'Frio', 'Kühl', 'Froid', 'Koel', 'Sejuk'],
-        ['Pastel', 'Pastel', 'Pastel', 'Pastell', 'Pastel', 'Pastel', 'Pastel'],
         ['Ses modları', 'Sound modes', 'Modos de som', 'Klangmodi', 'Modes audio', 'Geluidsmodi', 'Mode suara'],
         ['Müzik', 'Music', 'Música', 'Musik', 'Musique', 'Muziek', 'Musik'],
         ['Aksiyon & Vurgu', 'Action & impact', 'Ação e impacto', 'Action & Wucht', 'Action et impact', 'Actie & impact', 'Aksi & hentakan'],
@@ -197,7 +196,6 @@
         ['Dosyadan', 'From a file', 'De um arquivo', 'Aus Datei', 'Depuis un fichier', 'Uit bestand', 'Dari file'],
         ['Dosya', 'File', 'Arquivo', 'Datei', 'Fichier', 'Bestand', 'File'],
         ['Gömülüden', 'Embedded', 'Embutida', 'Eingebettet', 'Intégrés', 'Ingebed', 'Bawaan'],
-        ['Altyazı dilini seç', 'Choose a subtitle language', 'Escolha o idioma da legenda', 'Wähle eine Untertitelsprache', 'Choisissez la langue des sous-titres', 'Kies een ondertiteltaal', 'Pilih bahasa subtitle'],
                 ['Altyazı ayıklanıyor: {}', 'Extracting subtitles: {}', 'Extraindo legenda: {}', 'Untertitel werden extrahiert: {}', 'Extraction des sous-titres : {}', 'Ondertiteling uitpakken: {}', 'Mengekstrak subtitle: {}'],
         ['Gömülü altyazı okunamadı', 'Couldn’t read the embedded subtitles', 'Não foi possível ler a legenda embutida', 'Eingebettete Untertitel konnten nicht gelesen werden', 'Impossible de lire les sous-titres intégrés', 'Ingebedde ondertiteling kon niet worden gelezen', 'Subtitle bawaan tidak bisa dibaca'],
         ['Altyazı okunamadı', 'Couldn’t read the subtitles', 'Não foi possível ler a legenda', 'Untertitel konnten nicht gelesen werden', 'Impossible de lire les sous-titres', 'Ondertiteling kon niet worden gelezen', 'Subtitle tidak bisa dibaca'],
@@ -206,6 +204,8 @@
         ['Bu izleme kaydını sil', 'Delete this watch record', 'Excluir este registro de exibição', 'Diesen Verlaufseintrag löschen', 'Supprimer cet historique de lecture', 'Dit kijkrecord verwijderen', 'Hapus riwayat tontonan ini'],
         ['Son izlenenler', 'Recently watched', 'Vistos recentemente', 'Zuletzt angesehen', 'Regardés récemment', 'Onlangs bekeken', 'Terakhir ditonton'],
         ['Klasörler', 'Folders', 'Pastas', 'Ordner', 'Dossiers', 'Mappen', 'Folder'],
+        ['{} izleme geçmişini sıfırla', 'Reset watch history for {}', 'Redefinir histórico de {}', 'Wiedergabeverlauf für {} zurücksetzen', 'Réinitialiser l’historique de {}', 'Kijkgeschiedenis van {} wissen', 'Atur ulang riwayat tontonan {}'],
+        ['Bu klasördeki tüm bölümlerin ilerlemesi ve altyazı tercihleri silinir. Videolar korunur.', 'This clears progress and subtitle preferences for every episode in this folder. Videos are kept.', 'O progresso e as preferências de legenda de todos os episódios desta pasta serão apagados. Os vídeos serão mantidos.', 'Fortschritt und Untertiteleinstellungen aller Folgen in diesem Ordner werden gelöscht. Die Videos bleiben erhalten.', 'La progression et les préférences de sous-titres de tous les épisodes de ce dossier seront effacées. Les vidéos seront conservées.', 'De voortgang en ondertitelvoorkeuren van alle afleveringen in deze map worden gewist. De video’s blijven behouden.', 'Progres dan preferensi takarir semua episode dalam folder ini akan dihapus. Video tetap tersimpan.'],
         ['{} klasörünü kaldır', 'Remove the {} folder', 'Remover a pasta {}', 'Ordner {} entfernen', 'Retirer le dossier {}', 'Map {} verwijderen', 'Hapus folder {}'],
         ['{} listeden kaldırılsın mı?', 'Remove {} from the list?', 'Remover {} da lista?', '{} aus der Liste entfernen?', 'Retirer {} de la liste ?', '{} uit de lijst verwijderen?', 'Hapus {} dari daftar?'],
         ['Klasördeki dosyalar silinmez, yalnızca bu listeden çıkar.', 'The files in the folder aren’t deleted; the folder only leaves this list.', 'Os arquivos da pasta não são apagados; ela só sai desta lista.', 'Die Dateien im Ordner werden nicht gelöscht, er verschwindet nur aus dieser Liste.', 'Les fichiers du dossier ne sont pas supprimés ; il disparaît seulement de cette liste.', 'De bestanden in de map worden niet verwijderd; de map verdwijnt alleen uit deze lijst.', 'File di dalam folder tidak dihapus, folder hanya keluar dari daftar ini.'],
@@ -254,7 +254,6 @@
         ['Ses motoru başlatılamadı', 'Couldn’t start the audio engine', 'Não foi possível iniciar o mecanismo de áudio', 'Audio-Engine konnte nicht gestartet werden', 'Impossible de démarrer le moteur audio', 'Audio-engine kon niet starten', 'Mesin audio gagal dimulai'],
 
         // Subtitle search and sync messages
-        ['Kayıtlı altyazı', 'Saved subtitles', 'Legenda salva', 'Gespeicherte Untertitel', 'Sous-titres enregistrés', 'Opgeslagen ondertiteling', 'Subtitle tersimpan'],
         ['Senkronlu Altyazı', 'Synced subtitles', 'Legenda sincronizada', 'Synchronisierte Untertitel', 'Sous-titres synchronisés', 'Gesynchroniseerde ondertiteling', 'Subtitle tersinkron'],
         ['Özel Altyazı', 'Your subtitles', 'Sua legenda', 'Eigene Untertitel', 'Vos sous-titres', 'Eigen ondertiteling', 'Subtitle milikmu'],
         ['Gömülü Altyazı', 'Embedded subtitles', 'Legenda embutida', 'Eingebettete Untertitel', 'Sous-titres intégrés', 'Ingebedde ondertiteling', 'Subtitle bawaan'],
@@ -282,6 +281,8 @@
         ['Emin değilim, değiştirmedim (G/H ile elle ayarlayın)', 'Not sure, so nothing was changed (adjust by hand with G/H)', 'Sem certeza, então nada foi alterado (ajuste manualmente com G/H)', 'Nicht sicher, daher nichts geändert (mit G/H von Hand anpassen)', 'Pas sûr, rien n’a été modifié (ajustez à la main avec G/H)', 'Niet zeker, dus niets veranderd (pas handmatig aan met G/H)', 'Kurang yakin, jadi tidak diubah (atur manual dengan G/H)'],
         ['FPS farkı düzeltildi (x{}, {}s)', 'Frame rate difference fixed (x{}, {}s)', 'Diferença de FPS corrigida (x{}, {}s)', 'Bildratenunterschied korrigiert (x{}, {} s)', 'Écart de fréquence d’images corrigé (x{}, {} s)', 'Verschil in framerate gecorrigeerd (x{}, {}s)', 'Perbedaan frame rate diperbaiki (x{}, {}s)'],
         ['Sese kilitlendi ({}s)', 'Locked to the audio ({}s)', 'Sincronizada com o áudio ({}s)', 'An den Ton angepasst ({} s)', 'Calé sur le son ({} s)', 'Vastgezet op de audio ({}s)', 'Diselaraskan dengan audio ({}s)'],
+        ['Bu ASS altyazının hızı videoya uymuyor, değiştirmedim. Başka bir altyazı deneyin.', 'This ASS subtitle runs at a different speed than the video, so nothing was changed. Try another subtitle.', 'Esta legenda ASS tem uma velocidade diferente da do vídeo, então nada foi alterado. Tente outra legenda.', 'Dieser ASS-Untertitel läuft in einem anderen Tempo als das Video, daher nichts geändert. Versuche einen anderen Untertitel.', 'Ces sous-titres ASS n’ont pas la même vitesse que la vidéo, rien n’a été modifié. Essayez d’autres sous-titres.', 'Deze ASS-ondertiteling loopt op een andere snelheid dan de video, dus niets veranderd. Probeer een andere ondertiteling.', 'Kecepatan subtitle ASS ini tidak cocok dengan video, jadi tidak diubah. Coba subtitle lain.'],
+        ['İzleme geçmişi okunamadı, bu oturumda kaydedilmeyecek', 'Your watch history couldn’t be read, so nothing will be saved this session', 'Não foi possível ler o histórico, então nada será salvo nesta sessão', 'Der Verlauf konnte nicht gelesen werden, daher wird in dieser Sitzung nichts gespeichert', 'Impossible de lire l’historique, rien ne sera enregistré pendant cette session', 'De kijkgeschiedenis kon niet worden gelezen, dus deze sessie wordt niets opgeslagen', 'Riwayat tontonan tidak bisa dibaca, jadi sesi ini tidak akan disimpan'],
         ['Zaten sese uygun', 'Already in sync', 'Já está sincronizada', 'Bereits synchron', 'Déjà synchronisés', 'Al synchroon', 'Sudah sinkron'],
         ['Diyalog bulunamadı', 'No dialogue found', 'Nenhuma fala encontrada', 'Kein Dialog gefunden', 'Aucune réplique trouvée', 'Geen dialoog gevonden', 'Dialog tidak ditemukan'],
         ['Konuşmasız yerler atlanıyor', 'Skipping parts without dialogue', 'Pulando trechos sem diálogo', 'Stellen ohne Dialog werden übersprungen', 'Les passages sans dialogue sont passés', 'Stukken zonder dialoog worden overgeslagen', 'Melewati bagian tanpa dialog'],
@@ -304,7 +305,10 @@
         ['Bu videoda %100 üstü kullanılamıyor', 'Volume above 100% isn’t available for this video', 'Volume acima de 100% não está disponível neste vídeo', 'Lautstärke über 100 % ist für dieses Video nicht verfügbar', 'Le volume au-delà de 100 % n’est pas disponible pour cette vidéo', 'Volume boven 100% is niet beschikbaar voor deze video', 'Volume di atas 100% tidak tersedia untuk video ini'],
         ['%{#}', '{}%', '{}%', '{} %', '{} %', '{}%', '{}%'],
         ['Telefonda bu dosya için yeterli boş yer yok', 'Not enough free space on the phone for this file', 'Não há espaço livre suficiente no celular para este arquivo', 'Nicht genug freier Speicher auf dem Handy für diese Datei', 'Pas assez d’espace libre sur le téléphone pour ce fichier', 'Niet genoeg vrije ruimte op de telefoon voor dit bestand', 'Ruang kosong di ponsel tidak cukup untuk file ini'],
+        ['Dosya açılamadı', 'Couldn’t open the file', 'Não foi possível abrir o arquivo', 'Datei konnte nicht geöffnet werden', 'Impossible d’ouvrir le fichier', 'Bestand kon niet worden geopend', 'File tidak bisa dibuka'],
         ['Dosya indiriliyor…', 'Getting the file…', 'Obtendo o arquivo…', 'Datei wird geholt …', 'Récupération du fichier…', 'Bestand ophalen…', 'Mengambil file…'],
+        ['Dosya indiriliyor… %{#}', 'Getting the file… {}%', 'Obtendo o arquivo… {}%', 'Datei wird geholt … {} %', 'Récupération du fichier… {} %', 'Bestand ophalen… {}%', 'Mengambil file… {}%'],
+        ['Dosya indiriliyor… {#} MB', 'Getting the file… {} MB', 'Obtendo o arquivo… {} MB', 'Datei wird geholt … {} MB', 'Récupération du fichier… {} Mo', 'Bestand ophalen… {} MB', 'Mengambil file… {} MB'],
         ['{} açılamıyor. Video, klasör ya da altyazı bırak', 'Can’t open {}. Drop a video, folder or subtitle file', 'Não é possível abrir {}. Solte um vídeo, uma pasta ou uma legenda', '{} kann nicht geöffnet werden. Zieh ein Video, einen Ordner oder Untertitel hierher', 'Impossible d’ouvrir {}. Déposez une vidéo, un dossier ou des sous-titres', '{} kan niet worden geopend. Sleep een video, map of ondertitel hierheen', '{} tidak bisa dibuka. Tarik video, folder, atau subtitle ke sini'],
         ['Bu dosyanın sesi tarayıcıda çalınamıyor', 'This file’s audio can’t play in the browser', 'O áudio deste arquivo não pode ser reproduzido no navegador', 'Der Ton dieser Datei lässt sich im Browser nicht abspielen', 'Le son de ce fichier ne peut pas être lu dans le navigateur', 'De audio van dit bestand kan niet in de browser worden afgespeeld', 'Audio file ini tidak bisa diputar di browser'],
         ['(AC3/DTS ses: masaüstü uygulamasında açın)', '(AC3/DTS audio: open it in the desktop app)', '(Áudio AC3/DTS: abra no aplicativo para computador)', '(AC3/DTS-Ton: in der Desktop-App öffnen)', '(Son AC3/DTS : ouvrez-le dans l’application de bureau)', '(AC3/DTS-audio: open het in de desktop-app)', '(Audio AC3/DTS: buka di aplikasi desktop)'],
@@ -315,6 +319,7 @@
         ['Video canlı dönüştürülüyor...', 'Converting the video on the fly…', 'Convertendo o vídeo em tempo real…', 'Video wird live umgewandelt …', 'Conversion de la vidéo à la volée…', 'Video wordt live omgezet…', 'Mengonversi video secara langsung…'],
         ['Video canlı çözümleniyor...', 'Decoding the video on the fly…', 'Decodificando o vídeo em tempo real…', 'Video wird live dekodiert …', 'Décodage de la vidéo à la volée…', 'Video wordt live gedecodeerd…', 'Mendekode video secara langsung…'],
         ['M3U8 ağ hatası (Erişim reddedildi)', 'M3U8 network error (access denied)', 'Erro de rede M3U8 (acesso negado)', 'M3U8-Netzwerkfehler (Zugriff verweigert)', 'Erreur réseau M3U8 (accès refusé)', 'M3U8-netwerkfout (toegang geweigerd)', 'Galat jaringan M3U8 (akses ditolak)'],
+        ['Bağlantı koptu, yeniden deneniyor', 'Connection lost, trying again', 'Conexão perdida, tentando de novo', 'Verbindung unterbrochen, neuer Versuch', 'Connexion perdue, nouvel essai', 'Verbinding verbroken, opnieuw proberen', 'Koneksi terputus, mencoba lagi'],
         ['HLS Hatası', 'HLS error', 'Erro de HLS', 'HLS-Fehler', 'Erreur HLS', 'HLS-fout', 'Galat HLS'],
 
         // Desktop updates (main.js)
@@ -337,7 +342,6 @@
         // Fragments inside longer messages (search results list, result toasts)
         ['~({#} diyalog)', '({} lines)', '({} falas)', '({} Zeilen)', '({} répliques)', '({} regels)', '({} baris)'],
         ['~(ASS, {#} Diyalog)', '(ASS, {} lines)', '(ASS, {} falas)', '(ASS, {} Zeilen)', '(ASS, {} répliques)', '(ASS, {} regels)', '(ASS, {} baris)'],
-        ['~· {#}s senkronlandı', '· shifted {}s', '· ajustada {}s', '· um {} s verschoben', '· décalés de {} s', '· {}s verschoven', '· digeser {}s'],
     ];
 
     const CODES = LANGS.map(l => l[0]);
@@ -397,9 +401,9 @@
     } catch (e) { lang = detect(); }
 
     const LETTER = /[A-Za-zÀ-ɏ]/;
-    // Text that is a name, not interface: file and episode titles (the top bar's title is translated: it shows
+    // Text that is a name or live playback/subtitle/clock data, not interface (the top bar's title is translated: it shows
     // "Video yükleniyor..." before a file is open)
-    const SKIP = 'script, style, textarea, .history-item .name, .resume-info h2, #playlistItems .name, [data-no-i18n]';
+    const SKIP = 'script, style, svg, canvas, textarea, .enhance-cues, #secondSubtitle, .JASSUB, #timeDisplay, #playlistCount, #volumeText, #speedValue, .eq-hz, .history-item .name, .resume-info h2, #playlistItems .name, [data-no-i18n]';
     const ATTRS = ['title', 'aria-label', 'placeholder'];
     const texts = new WeakMap(), attrs = new WeakMap();   // node -> { orig: Turkish, shown: what the page has }
 
@@ -408,48 +412,73 @@
         const t = LETTER.test(m[2]) ? translate(m[2], lang) : null;
         return t === null ? text : m[1] + t + m[3];
     }
-    function doText(node) {
+    function doText(node, skipChecked) {
         const p = node.parentElement;
-        if (!p || p.closest(SKIP)) return;
+        if (!p || (!skipChecked && p.closest(SKIP))) return;
         const v = node.nodeValue;
         let s = texts.get(node);
+        if (!s && !LETTER.test(v)) return;
         if (!s || s.shown !== v) texts.set(node, s = { orig: v, shown: v });   // the code wrote new Turkish text
-        const t = swap(s.orig);
+        const t = lang === 'tr' ? s.orig : swap(s.orig);
         s.shown = t;
         if (t !== v) node.nodeValue = t;
     }
-    function doAttr(el, name) {
+    function doAttr(el, name, skipChecked) {
         const v = el.getAttribute(name);
-        if (v === null || el.closest(SKIP)) return;
+        if (v === null || (!skipChecked && el.closest(SKIP))) return;
         let m = attrs.get(el);
+        let s = m && m[name];
+        if (!s && !LETTER.test(v)) return;
         if (!m) attrs.set(el, m = {});
-        let s = m[name];
         if (!s || s.shown !== v) m[name] = s = { orig: v, shown: v };
-        const t = swap(s.orig);
+        const t = lang === 'tr' ? s.orig : swap(s.orig);
         s.shown = t;
         if (t !== v) el.setAttribute(name, t);
     }
+    const walkerFilter = {
+        acceptNode(n) {
+            return n.nodeType === 1
+                ? (n.matches(SKIP) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_SKIP)
+                : NodeFilter.FILTER_ACCEPT;
+        }
+    };
     function walk(rootNode) {
-        if (rootNode.nodeType === 3) { doText(rootNode); return; }
+        if (rootNode.nodeType === 3) { doText(rootNode, false); return; }
         if (rootNode.nodeType !== 1 && rootNode.nodeType !== 9) return;
-        const w = document.createTreeWalker(rootNode, NodeFilter.SHOW_TEXT);
-        for (let n = w.nextNode(); n; n = w.nextNode()) doText(n);
-        if (rootNode.nodeType === 1) for (const a of ATTRS) if (rootNode.hasAttribute(a)) doAttr(rootNode, a);
-        for (const el of rootNode.querySelectorAll('[title], [aria-label], [placeholder]')) for (const a of ATTRS) if (el.hasAttribute(a)) doAttr(el, a);
+        if (rootNode.nodeType === 1 && rootNode.closest(SKIP)) return;
+        const w = document.createTreeWalker(rootNode, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, walkerFilter);
+        for (let n = w.nextNode(); n; n = w.nextNode()) doText(n, true);
+        if (rootNode.nodeType === 1) for (const a of ATTRS) if (rootNode.hasAttribute(a)) doAttr(rootNode, a, true);
+        for (const el of rootNode.querySelectorAll('[title], [aria-label], [placeholder]')) {
+            if (el.closest(SKIP)) continue;
+            for (const a of ATTRS) if (el.hasAttribute(a)) doAttr(el, a, true);
+        }
     }
-    new MutationObserver((muts) => {
+    const observer = new MutationObserver((muts) => {
+        if (lang === 'tr') return;
         for (const m of muts) {
-            if (m.type === 'characterData') doText(m.target);
-            else if (m.type === 'attributes') doAttr(m.target, m.attributeName);
+            if (m.type === 'characterData') doText(m.target, false);
+            else if (m.type === 'attributes') doAttr(m.target, m.attributeName, false);
             else for (const n of m.addedNodes) walk(n);
         }
-    }).observe(document.documentElement, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ATTRS });
+    });
+    let observing = false;
+    function syncObserver() {
+        if (lang === 'tr') {
+            if (observing) { observer.disconnect(); observing = false; }
+        } else if (!observing) {
+            observer.observe(document.documentElement, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ATTRS });
+            observing = true;
+        }
+    }
+    syncObserver();
 
     function setLang(code) {
         if (!CODES.includes(code)) return;
         lang = code;
         document.documentElement.lang = code === 'pb' ? 'pt-BR' : code;
         walk(document.documentElement);
+        syncObserver();
         window.dispatchEvent(new CustomEvent('echoplay:lang', { detail: code }));
     }
     document.documentElement.lang = lang === 'pb' ? 'pt-BR' : lang;

@@ -1,11 +1,10 @@
 {
   "manifest_version": 3,
-  "name": "Benim Oynatıcım",
-  "version": "1.14",
-  "description": "Sayfadaki videoları kendi özel oynatıcımla açar.",
+  "name": "EchoPlay",
+  "version": "1.15",
+  "description": "Web sayfasındaki videoyu EchoPlay oynatıcısında açar: altyazı yükleme, ses ve altyazı senkronu, görüntü ayarları.",
   "icons": { "128": "icon.png" },
   "permissions": [
-    "activeTab",
     "scripting",
     "webRequest",
     "declarativeNetRequest",
@@ -24,13 +23,13 @@
   },
   "action": {
     "default_popup": "popup.html",
-    "default_title": "Videoyu Oynatıcımla Aç",
+    "default_title": "Videoyu EchoPlay ile aç",
     "default_icon": { "128": "icon.png" }
   },
   "commands": {
     "open-player": {
       "suggested_key": { "default": "Alt+Shift+V" },
-      "description": "Sayfadaki videoyu doğrudan oynatıcımda aç"
+      "description": "Sayfadaki videoyu doğrudan EchoPlay ile aç"
     }
   }
 }

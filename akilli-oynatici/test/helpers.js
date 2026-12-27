@@ -22,16 +22,10 @@ const tmp = (prefix) => fs.mkdtempSync(path.join(os.tmpdir(), `echoplay-${prefix
 const ffmpeg = (...args) => execFileSync(ffmpegBin(), ['-v', 'error', '-y', ...args]);
 // MKVToolNix writes MKV variants ffmpeg can't (e.g. zlib-compressed tracks, as old fansub releases have)
 function mkvmerge(...args) {
-    const bin = ['C:/Program Files/MKVToolNix/mkvmerge.exe', '/usr/bin/mkvmerge', '/opt/homebrew/bin/mkvmerge'].find(p => fs.existsSync(p));
-    assert.ok(bin, 'mkvmerge missing: install MKVToolNix (winget install MoritzBunkus.MKVToolNix)');
+    const bin = ['C:/Program Files/MKVToolNix/mkvmerge.exe', '/usr/bin/mkvmerge', '/opt/homebrew/bin/mkvmerge'].find(p => fs.existsSync(p)) || 'mkvmerge';
     execFileSync(bin, ['-q', ...args]);
 }
 const wait = (ms) => new Promise(r => setTimeout(r, ms));
-
-function ffmpegCount() {
-    if (process.platform === 'win32') return (execSync('tasklist /FI "IMAGENAME eq ffmpeg.exe" /NH').toString().match(/ffmpeg\.exe/gi) || []).length;
-    return Number(execSync('pgrep -c ffmpeg || true').toString()) || 0;
-}
 
 // Static files from `dir`; `cors` adds Access-Control-Allow-Origin. Supports Range (video seeking).
 function serve(dir, { cors = false } = {}) {
@@ -71,12 +65,15 @@ const MOVE_WINDOW = `(() => {
     if (other) win.setPosition(other.workArea.x + 20, other.workArea.y + 20);
     return true;
 })()`;
-async function moveToSecondScreen(inspectorUrl) {
+// Chromium writes localStorage to disk at its own pace, up to a minute after a change: write it now
+const FLUSH_STORAGE = `(process.mainModule.require('electron').BrowserWindow.getAllWindows()[0].webContents.session.flushStorageData(), true)`;
+// Runs `expression` in the main process until it gives true
+async function inMain(inspectorUrl, expression) {
     const ws = new WebSocket(inspectorUrl);
     await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
     const evaluate = () => new Promise(r => {
         ws.onmessage = (m) => { const d = JSON.parse(m.data); if (d.id === 1) r(d.result && d.result.result && d.result.result.value); };
-        ws.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression: MOVE_WINDOW, returnByValue: true } }));
+        ws.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression, returnByValue: true } }));
     });
     for (let i = 0; i < 200 && !(await evaluate()); i++) await wait(25);
     ws.close();
@@ -88,13 +85,13 @@ async function launch(args, profile) {
     const portFile = path.join(profile, 'DevToolsActivePort');
     fs.rmSync(portFile, { force: true });   // a reused profile still has the last run's port
     const proc = spawn(require('electron'), ['--inspect=0', ...args.slice(0, 1), `--user-data-dir=${profile}`, '--remote-debugging-port=0', ...args.slice(1)], { stdio: ['ignore', 'ignore', 'pipe'], env: { ...process.env, ECHOPLAY_NO_AUTO_SUBS: process.env.ECHOPLAY_NO_AUTO_SUBS || '1' } });
-    let stderr = '', started = false;
+    let stderr = '', started = false, inspector;
     const moved = new Promise((resolve) => {
         proc.stderr.on('data', (c) => {
             stderr += c;
             const m = /Debugger listening on (ws:\/\/\S+)/.exec(stderr);
             // Chromium prints "DevTools listening" once the app is ready
-            if (m && !started && /DevTools listening/.test(stderr)) { started = true; moveToSecondScreen(m[1]).then(resolve, resolve); }
+            if (m && !started && /DevTools listening/.test(stderr)) { started = true; inspector = m[1]; inMain(inspector, MOVE_WINDOW).then(resolve, resolve); }
         });
         setTimeout(resolve, 15000);
     });
@@ -130,6 +127,7 @@ async function launch(args, profile) {
     for (let i = 0; i < 100 && !(await evaluate(`document.readyState === 'complete' && !!document.querySelector('video')`).catch(() => false)); i++) await wait(100);
     return {
         evaluate,
+        flushStorage: () => inMain(inspector, FLUSH_STORAGE),
         send,   // raw DevTools call, e.g. DOM.setFileInputFiles for a real file chosen in a picker
         // What the window shows, as base64 PNG: native subtitle cues can't be read from the DOM
         async screenshot() { return (await send('Page.captureScreenshot', { format: 'png' })).result.data; },
@@ -163,22 +161,25 @@ const PAGE = {
 
 // The subtitle language no longer needs picking on open
 PAGE.pickSubLang = '';
-// Chromium writes localStorage to disk seconds after a change; tests kill the app, so a restart test
-// first waits until `needle` (part of the saved JSON) is in the profile's storage files
-async function storedOnDisk(profile, needle, ms = 20000) {
+// Tests kill the app, so a restart test first waits until `needle` (part of the saved JSON) is in the
+// profile's storage files
+async function storedOnDisk(app, profile, needle) {
     const dir = path.join(profile, 'Local Storage', 'leveldb');
     const has = () => fs.existsSync(dir) && fs.readdirSync(dir).some(f => {
         try { return fs.readFileSync(path.join(dir, f), 'latin1').includes(needle); } catch (e) { return false; }   // LOCK is held
     });
-    for (const t0 = Date.now(); Date.now() - t0 < ms; await wait(200)) if (has()) return true;
-    return has();
+    for (let i = 0; i < 50; i++) {
+        await app.flushStorage();
+        if (has()) return true;
+        await wait(200);
+    }
+    return false;
 }
 
 // Opens `file` in the app on `profile`, waits until it plays, then runs `body`: the body of an async
 // function in the page, where `v` is the video and `W(ms)` waits. Returns what `body` returns.
-// `saved`: wait until this text is in localStorage on disk before closing (for restart tests);
-// `savedMs`: how long to wait for it (Chromium delays commits after many writes).
-async function withApp(file, profile, body, saved, savedMs) {
+// `saved`: wait until this text is in localStorage on disk before closing (for restart tests).
+async function withApp(file, profile, body, saved) {
     const app = await launchApp(file, profile);
     try {
         const r = await app.evaluate(`await (async () => { const W = ms => new Promise(r => setTimeout(r, ms));
@@ -186,9 +187,9 @@ async function withApp(file, profile, body, saved, savedMs) {
             const v = ${PAGE.video};
             ${PAGE.waitFor('v.currentTime > 1 || v.error')}
             ${body} })()`);
-        if (saved && !(await storedOnDisk(profile, saved, savedMs))) throw new Error('not saved to disk: ' + saved);
+        if (saved && !(await storedOnDisk(app, profile, saved))) throw new Error('not saved to disk: ' + saved);
         return r;
     } finally { await app.close(); }
 }
 
-module.exports = { withApp, storedOnDisk, APP, TV, media, tmp, ffmpeg, mkvmerge, wait, ffmpegCount, serve, launchApp, launchPage, PAGE };
+module.exports = { withApp, APP, TV, media, tmp, ffmpeg, mkvmerge, wait, serve, launchApp, launchPage, PAGE };

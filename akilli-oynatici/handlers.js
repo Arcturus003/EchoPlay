@@ -29,7 +29,7 @@ function mergeState(a, b) {
     };
     const m = { ...b, ...a,
         positions: { ...(b.positions || {}), ...(a.positions || {}) },
-        history: union(a.history, b.history, 'key', 15),
+        history: union(a.history, b.history, 'key', 100),
         subs: { ...(b.subs || {}), ...(a.subs || {}) } };
     if (a.folders || b.folders) m.folders = union(a.folders, b.folders, 'dir', 6);
     if (a.prefs || b.prefs) m.prefs = { ...(b.prefs || {}), ...(a.prefs || {}) };
@@ -38,16 +38,46 @@ function mergeState(a, b) {
 
 /**
  * @param {{ dataDir: string, picturesDir: string, fontDirs: string[], platform: string,
- *           mediaSource?: (p: string) => any, backupFile?: string }} env
+ *           mediaSource?: (p: string) => any, backupFile?: string, fontCacheDir?: string }} env
  *   backupFile: a second copy of the state outside dataDir (Android: Documents/, which survives
- *   an uninstall). Merged into the state once, then every save goes to both.
+ *   an uninstall). Merged into the state once, then updated periodically and on exit.
  */
-function createHandlers({ dataDir, picturesDir, fontDirs, mediaSource = localOnly, backupFile, platform }) {
+function createHandlers({ dataDir, picturesDir, fontDirs, mediaSource = localOnly, backupFile, platform, fontCacheDir = path.join(dataDir, 'echoplay-fonts') }) {
     const stateFile = path.join(dataDir, 'watch-state.json');
     // The backup is written only after it was read in: never overwrite a backup this install hasn't
     // merged (e.g. before all-files access is granted it can't be read). The flag lives in the state file.
-    let backupMerged = !backupFile;
-    return {
+    let backupMerged = !backupFile, pendingReset = false, backupAccessible = false;
+    const fonts = new Map();
+    let revision = 0, lastBackup = 0, backupTimer;
+    function invalidateSaves() {
+        clearTimeout(backupTimer);
+        lastBackup = 0;
+        revision++;
+    }
+    function saveBackup(state) {
+        fs.mkdirSync(path.dirname(backupFile), { recursive: true });
+        mediaTools.saveState(backupFile, state);
+    }
+    async function saveBackupAsync(state, version) {
+        await fs.promises.mkdir(path.dirname(backupFile), { recursive: true });
+        if (version !== revision || !backupFile || pendingReset) return;
+        await mediaTools.saveStateAsync(backupFile, state);
+        if (version === revision) lastBackup = Date.now();
+    }
+    function finishReset(state) {
+        if (!backupAccessible) return 'pending';
+        try {
+            saveBackup(state);
+            mediaTools.saveState(stateFile, { ...state, backupMerged: true });
+            backupMerged = true;
+            pendingReset = false;
+            return true;
+        } catch (e) {
+            console.warn('[EchoPlay] backup reset pending:', e.message);
+            return 'pending';
+        }
+    }
+    const handlers = {
         // Local m3u8: relative segment paths become absolute file:// URLs
         'read-local-m3u8': (filePath) => {
             try {
@@ -55,12 +85,20 @@ function createHandlers({ dataDir, picturesDir, fontDirs, mediaSource = localOnl
                 if (typeof filePath !== 'string' || !/\.m3u8$/i.test(filePath) || !fs.existsSync(filePath)) return null;
                 const content = fs.readFileSync(filePath, 'utf8');
                 const dir = path.dirname(filePath);
+                const abs = (u) => {
+                    if (/^(https?|file|data):/i.test(u)) return u;
+                    // Playlists saved from the web hold URLs ("seg%201.ts", "a.ts?x=1"), unless a file really has that name
+                    if (!fs.existsSync(path.resolve(dir, u))) {
+                        u = u.split('?')[0];
+                        try { u = decodeURIComponent(u); } catch (e) {}   // a lone "%" is part of the name
+                    }
+                    return pathToFileURL(path.resolve(dir, u)).href;
+                };
                 const fixedContent = content.split('\n').map(line => {
                     const trimmed = line.trim();
-                    if (trimmed && !trimmed.startsWith('#') && !trimmed.startsWith('http') && !trimmed.startsWith('file:')) {
-                        return pathToFileURL(path.join(dir, trimmed)).href;
-                    }
-                    return line;
+                    // Tags name files too: the init segment (EXT-X-MAP), the key, separate audio
+                    if (trimmed.startsWith('#')) return line.replace(/URI="([^"]+)"/g, (m, u) => `URI="${abs(u)}"`);
+                    return trimmed ? abs(trimmed) : line;
                 }).join('\n');
                 return 'data:application/vnd.apple.mpegurl;base64,' + Buffer.from(fixedContent).toString('base64');
             } catch (err) {
@@ -68,63 +106,102 @@ function createHandlers({ dataDir, picturesDir, fontDirs, mediaSource = localOnl
                 return null;
             }
         },
-        'probe-media': (filePath) => streamServer.probeMedia(filePath),
+        'probe-media': (filePath, waitForEnd = false) => {
+            if (waitForEnd === true) return streamServer.probeMedia(filePath, true);
+            mediaTools.setActiveMedia(filePath);
+            syncScore.cancelOtherMasks(filePath);
+            return streamServer.probeMedia(filePath, false);
+        },
         'get-transmux-url': (filePath, audioIndex, startTime, transcodeVideo, audioDelay) =>
             streamServer.getStreamUrl(filePath, audioIndex, startTime, transcodeVideo, audioDelay),
         'has-video-frames': (filePath, from, to) => streamServer.hasVideoFrames(filePath, from, to),
         'adjacent-episode': (filePath, step) => mediaTools.adjacentEpisode(filePath, step),
         // The videos next to an open file, for the playlist panel (same order as next/previous)
-        'list-folder': (filePath) => {
-            if (typeof filePath !== 'string' || !fs.existsSync(filePath)) return [];
+        'list-folder': async (filePath) => {
+            if (typeof filePath !== 'string' || /^(https?|content):/i.test(filePath)) return [];
             // A folder itself comes from the Android folder picker
-            const dir = fs.statSync(filePath).isDirectory() ? filePath : path.dirname(filePath);
-            return mediaTools.listVideos(dir).map(n => path.join(dir, n));
+            const st = await fs.promises.stat(filePath).catch(() => null);
+            if (!st) return [];
+            const dir = st.isDirectory() ? filePath : path.dirname(filePath);
+            return (await mediaTools.listVideos(dir)).map(n => path.join(dir, n));
         },
         'screenshot': (filePath, time) => mediaTools.screenshot(filePath, time, picturesDir),
-        'thumbnails': (filePath) => mediaTools.thumbnails(filePath, dataDir),
-        'skip-times': (filePath, meta, duration) => mediaTools.skipTimes(filePath, meta, duration),
+        'thumbnails': (filePath, duration) => mediaTools.thumbnails(filePath, dataDir, duration),
+        'skip-times': (filePath, meta, duration) => mediaTools.skipTimes(filePath, meta, duration, dataDir),
         'extract-ass': async (filePath, subtitleIndex) => {
-            const r = await mediaTools.extractAss(filePath, subtitleIndex);
+            const r = await mediaTools.extractAss(filePath, subtitleIndex, fontCacheDir);
             // Fonts go to the renderer as bytes: the subtitle worker can't fetch file:// URLs.
             // Android: paths, the page fetches them from Node's file server. Bytes would cross the bridge as
             // one JSON string, and an MKV's fonts (37 MB on Lord of Mysteries) ran the app out of memory.
-            return r && { ass: r.ass, fonts: platform === 'android' ? r.fonts : r.fonts.map(f => fs.readFileSync(f)) };
+            return r && { ass: r.ass, fonts: platform === 'android' ? r.fonts : await Promise.all(r.fonts.map(f => fs.promises.readFile(f))) };
         },
-        'system-font': (id) => (SUB_FONT_FILES[id] || []).map(n => n.includes('.') ? n : n + '.ttf')
-            .map(n => fontDirs.map(d => path.join(d, n)).find(f => fs.existsSync(f)))
-            .filter(Boolean).map(f => fs.readFileSync(f)),
+        'system-font': async (id) => {
+            if (typeof id !== 'string' || !Object.hasOwn(SUB_FONT_FILES, id)) return [];
+            if (!fonts.has(id)) {
+                const read = Promise.all(SUB_FONT_FILES[id].map(async n => {
+                    for (const dir of fontDirs) {
+                        try { return await fs.promises.readFile(path.join(dir, n.includes('.') ? n : n + '.ttf')); }
+                        catch (e) { if (e.code !== 'ENOENT') throw e; }
+                    }
+                })).then(files => files.filter(Boolean));
+                fonts.set(id, read);
+                read.catch(() => fonts.delete(id));
+            }
+            return fonts.get(id);
+        },
         'asset-url': (name) => streamServer.getAssetUrl(name),
         // canRead: false when Android hasn't given file access yet. A backup then looks missing
         // (ENOENT) even when it is there, so it must not count as merged and be overwritten.
-        'state-load': (canRead = true) => {
+        'state-load': (canRead = true, documentsBackup = true) => {
+            // Play uses Android system backup only. GitHub may temporarily lack permission.
+            if (!documentsBackup) { invalidateSaves(); backupFile = null; }
             let s = mediaTools.loadState(stateFile);
             if (!backupFile) return s;
             backupMerged = !!s.backupMerged;
-            if (!backupMerged) {
+            backupAccessible = canRead;
+            pendingReset = !!s.pendingReset;
+            delete s.pendingReset;
+            if (pendingReset) {
+                // Never import a pre-reset backup, even after a restart or another local save.
+                delete s.backupMerged;
+                finishReset(s);
+            } else if (!backupMerged) {
                 let text = null;
-                try { text = fs.readFileSync(backupFile, 'utf8'); backupMerged = true; } catch (e) { backupMerged = canRead && e.code === 'ENOENT'; }
-                let b = null;
-                try { b = text && JSON.parse(text); } catch (e) { backupMerged = false; }   // keep an unreadable backup
-                if (b) s = mergeState(s, b);
+                try { text = fs.readFileSync(backupFile, 'utf8'); }
+                catch (e) { backupMerged = canRead && e.code === 'ENOENT'; }
+                if (text !== null) {
+                    try { s = mergeState(s, mediaTools.parseWatchState(text)); backupMerged = true; }
+                    catch { backupMerged = false; }   // keep an unreadable backup
+                }
             }
             delete s.backupMerged;
             return s;
         },
         'state-save': (state) => {
-            try { mediaTools.saveState(stateFile, backupFile ? { ...state, backupMerged } : state); } catch (e) { console.warn('[EchoPlay] state save failed:', e.message); }
-            if (backupMerged && backupFile) {
-                try { fs.mkdirSync(path.dirname(backupFile), { recursive: true }); mediaTools.saveState(backupFile, state); }
-                catch (e) { console.warn('[EchoPlay] state backup failed:', e.message); }
-            }
+            invalidateSaves();
+            mediaTools.saveState(stateFile, backupFile ? { ...state, backupMerged, pendingReset } : state);
+            if (backupMerged && backupFile && !pendingReset) saveBackup(state);
             return true;
         },
         // Start screen "reset everything" (the page clears its own storage): state files and caches.
         // An empty file, not a missing one: the Store edition imports the GitHub edition's state when its own is missing.
         'reset-all-data': () => {
-            try { mediaTools.saveState(stateFile, backupFile ? { backupMerged } : {}); } catch (e) { console.warn('[EchoPlay] reset failed:', e.message); }
-            if (backupMerged && backupFile) { try { mediaTools.saveState(backupFile, {}); } catch (e) { console.warn('[EchoPlay] backup reset failed:', e.message); } }
-            for (const n of ['thumbs', 'subtitle-cache']) fs.rmSync(path.join(dataDir, n), { recursive: true, force: true });
-            return true;
+            invalidateSaves();
+            mediaTools.setActiveMedia(null);
+            syncScore.cancelOtherMasks();
+            // A cache file still held by an ffmpeg that is just closing must not keep the history from being cleared
+            for (const dir of [...['thumbs', 'subtitle-cache', 'fingerprints'].map(n => path.join(dataDir, n)), fontCacheDir]) {
+                try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 }); }
+                catch (e) { console.warn('[EchoPlay] cache not removed:', e.message); }
+            }
+            for (const name of fs.readdirSync(dataDir)) {
+                if (/^watch-state\.json\.bad(?:\.[\da-f-]{36})?$/i.test(name)) fs.rmSync(path.join(dataDir, name), { force: true });
+            }
+            mediaTools.saveState(stateFile, backupFile ? { pendingReset: true } : {});
+            if (!backupFile) return true;
+            pendingReset = true;
+            backupMerged = false;
+            return finishReset({});
         },
         'extract-embedded-subtitle': (filePath, subtitleIndex) => streamServer.extractSubtitle(filePath, subtitleIndex),
         // A subtitle file the user loaded for a video, read again when the video reopens. Subtitle files only.
@@ -138,6 +215,23 @@ function createHandlers({ dataDir, picturesDir, fontDirs, mediaSource = localOnl
         },
         'score-subtitle': (filePath, vtt, audio) => syncScore.scoreSubtitle(mediaSource(filePath), vtt, audioArg(audio))
     };
+    // Non-enumerable async save for periodic renderer saves (keeps Object.keys(handlers) identical while avoiding sync I/O)
+    Object.defineProperty(handlers, 'stateSaveAsync', {
+        value: async (state, flush = false) => {
+            const version = ++revision;
+            await mediaTools.saveStateAsync(stateFile, backupFile ? { ...state, backupMerged, pendingReset } : state);
+            if (version === revision && backupMerged && backupFile && !pendingReset) {
+                clearTimeout(backupTimer);
+                const delay = lastBackup + 30000 - Date.now();
+                if (flush || delay <= 0) await saveBackupAsync(state, version);
+                else backupTimer = setTimeout(() => {
+                    saveBackupAsync(state, version).catch(e => console.warn('[EchoPlay] backup failed:', e.message));
+                }, delay).unref();
+            }
+            return true;
+        }
+    });
+    return handlers;
 }
 
 module.exports = { createHandlers };

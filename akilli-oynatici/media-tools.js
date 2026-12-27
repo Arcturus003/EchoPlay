@@ -6,7 +6,7 @@ const path = require('node:path');
 const os = require('node:os');
 const crypto = require('node:crypto');
 const { spawn } = require('node:child_process');
-const { getBinaryPath } = require('./stream-server');
+const { getBinaryPath, restrictedInputArgs } = require('./stream-server');
 const { runPure } = require('./run-pure');
 async function getJson(url, opts = {}) {
     const res = await fetch(url, { signal: AbortSignal.timeout(8000), ...opts, headers: { 'User-Agent': 'EchoPlay', ...(opts.headers || {}) } });
@@ -17,33 +17,85 @@ async function getJson(url, opts = {}) {
 const MediaName = require('./js/metadata.js');
 const { VIDEO_EXT } = MediaName;
 
-function run(args, { stdout = false, stderr = false, timeoutMs = 120000, cwd } = {}) {
+// Background scan cancellation: switching to another episode cancels in-flight thumbnails / chromaprint runs
+let activeBgPath = '';
+let activeBgController = new AbortController();
+function setActiveMedia(filePath) {
+    if (filePath && filePath === activeBgPath) return activeBgController.signal;
+    activeBgPath = filePath;
+    activeBgController.abort();
+    thumbJobs.clear();
+    fpJobs.clear();
+    fontDumpJobs.clear();
+    if (!filePath) skipCache.clear();
+    activeBgController = new AbortController();
+    return activeBgController.signal;
+}
+function signalForMedia(filePath) {
+    if (!filePath) return undefined;
+    return activeBgPath && activeBgPath !== filePath ? AbortSignal.abort() : activeBgController.signal;
+}
+
+function lowerProcessPriority(proc) {
+    if (!proc || !proc.pid || typeof os.setPriority !== 'function') return;
+    try { os.setPriority(proc.pid, os.constants.priority.PRIORITY_LOW); }
+    catch {
+        try { os.setPriority(proc.pid, os.constants.priority.PRIORITY_BELOW_NORMAL); } catch {}
+    }
+}
+
+function run(args, { bin = 'ffmpeg', stdout = false, stderr = false, timeoutMs = 120000, cwd, lowPriority = false, signal } = {}) {
     return new Promise((resolve) => {
-        const proc = spawn(getBinaryPath('ffmpeg'), args, cwd ? { cwd } : undefined);
+        if (signal && signal.aborted) return resolve({ code: -1, aborted: true, out: Buffer.alloc(0), err: '' });
+        const finalArgs = (lowPriority && bin === 'ffmpeg') ? ['-threads', '1', '-filter_threads', '1', ...args] : args;
+        const proc = spawn(getBinaryPath(bin), finalArgs, { ...(cwd ? { cwd } : {}), windowsHide: true });
+        if (lowPriority) lowerProcessPriority(proc);
         const out = [], err = [];
+        let aborted = false;
         if (stdout) proc.stdout.on('data', c => out.push(c)); else proc.stdout.resume();
         proc.stderr.on('data', c => { if (stderr) err.push(c); });
+        const onAbort = () => {
+            aborted = true;
+            try {
+                if (proc.stdout && !proc.stdout.destroyed) proc.stdout.destroy();
+                if (proc.stderr && !proc.stderr.destroyed) proc.stderr.destroy();
+                proc.kill('SIGKILL');
+            } catch {}
+        };
+        if (signal) signal.addEventListener('abort', onAbort, { once: true });
         const timer = setTimeout(() => proc.kill('SIGKILL'), timeoutMs);
-        proc.on('error', () => { clearTimeout(timer); resolve({ code: -1, out: Buffer.alloc(0), err: '' }); });
-        proc.on('close', (code) => { clearTimeout(timer); resolve({ code, out: Buffer.concat(out), err: Buffer.concat(err).toString('utf8') }); });
+        const finish = (code) => {
+            clearTimeout(timer);
+            if (signal) signal.removeEventListener('abort', onAbort);
+            resolve({ code: aborted ? -1 : code, aborted, out: Buffer.concat(out), err: Buffer.concat(err).toString('utf8') });
+        };
+        proc.on('error', () => finish(-1));
+        proc.on('close', (code) => finish(code));
     });
 }
 
-const fileKey = (filePath) => {
-    const st = fs.statSync(filePath);
+const isHttpUrl = (p) => typeof p === 'string' && /^https?:/i.test(p);
+async function fileKeyAsync(filePath) {
+    if (isHttpUrl(filePath)) return crypto.createHash('sha1').update(filePath).digest('hex');
+    const st = await fs.promises.stat(filePath);
     return crypto.createHash('sha1').update(filePath + ':' + st.size + ':' + st.mtimeMs).digest('hex');
-};
-
-// ---- Sibling episodes -------------------------------------------------------------
-function listVideos(dir) {
-    return fs.readdirSync(dir).filter(f => VIDEO_EXT.test(f))
-        .sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
 }
 
-function adjacentEpisode(filePath, step) {
-    if (!filePath || !fs.existsSync(filePath)) return null;
+async function pathExists(p) {
+    try { await fs.promises.access(p); return true; } catch { return false; }
+}
+
+// ---- Sibling episodes -------------------------------------------------------------
+const episodeOrder = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+async function listVideos(dir) {
+    const entries = await fs.promises.readdir(dir, { withFileTypes: true });
+    return entries.filter(f => f.isFile() && VIDEO_EXT.test(f.name)).map(f => f.name).sort(episodeOrder.compare);
+}
+
+async function adjacentEpisode(filePath, step) {
+    if (!filePath || isHttpUrl(filePath) || !(await pathExists(filePath))) return null;
     const dir = path.dirname(filePath);
-    const files = listVideos(dir);
+    const files = await listVideos(dir).catch(() => []);
     const i = files.indexOf(path.basename(filePath));
     const next = files[i + step];
     return i >= 0 && next ? path.join(dir, next) : null;
@@ -51,56 +103,95 @@ function adjacentEpisode(filePath, step) {
 
 // ---- Screenshot -------------------------------------------------------------------
 async function screenshot(filePath, time, picturesDir) {
+    if (!filePath || !isFinite(time) || time < 0) return null;
     const outDir = path.join(picturesDir, 'EchoPlay');
-    fs.mkdirSync(outDir, { recursive: true });
-    const stamp = new Date(time * 1000).toISOString().substr(11, 8).replace(/:/g, '-');
-    const out = path.join(outDir, `${path.parse(filePath).name}_${stamp}.png`);
-    const r = await run(['-v', 'error', '-y', '-ss', time.toFixed(3), '-i', filePath, '-frames:v', '1', out]);
-    return r.code === 0 && fs.existsSync(out) ? out : null;
+    try { await fs.promises.mkdir(outDir, { recursive: true }); } catch { return null; }
+    const stamp = new Date(time * 1000).toISOString().slice(11, 23).replace(/[:.]/g, '-');
+    let rawBase = path.parse(filePath.split('?')[0]).name;
+    if (isHttpUrl(filePath)) { try { rawBase = decodeURIComponent(rawBase); } catch {} }
+    const safeBase = (rawBase || 'video').replace(/[/\\:*?"<>|]/g, '_');
+    const out = path.join(outDir, `${safeBase}_${stamp}_${Date.now()}-${crypto.randomBytes(3).toString("hex")}.png`);
+    const r = await run(['-v', 'error', '-n', '-ss', time.toFixed(3), ...restrictedInputArgs(filePath), '-i', filePath, '-frames:v', '1', out]);
+    return r.code === 0 && (await pathExists(out)) ? out : null;
 }
 
-// ---- Seek-bar thumbnails (keyframes only: fast even for long files) ---------------
+// ---- Seek-bar thumbnails --------------------------------------------------------
 const thumbJobs = new Map();
-function thumbnails(filePath, cacheRoot) {
-    const key = fileKey(filePath);
-    if (thumbJobs.has(key)) return thumbJobs.get(key);
-    if (thumbJobs.size >= 100) thumbJobs.delete(thumbJobs.keys().next().value);
+const MAX_THUMBNAILS = 360;
+async function thumbnails(filePath, cacheRoot, duration) {
+    const signal = signalForMedia(filePath);
+    const root = path.join(cacheRoot, 'thumbs');
+    const dir = path.join(root, await fileKeyAsync(filePath));
+    if (signal?.aborted) return null;
+    if (thumbJobs.has(dir)) return thumbJobs.get(dir);
     const job = (async () => {
-        const dir = path.join(cacheRoot, 'thumbs', key);
-        const index = path.join(dir, 'index.json');
-        if (fs.existsSync(index)) {
-            try { return JSON.parse(fs.readFileSync(index, 'utf8')); } catch {}
+        try {
+            const saved = JSON.parse(await fs.promises.readFile(path.join(dir, 'index.json'), 'utf8'));
+            if (saved.version === 2) return { dir, times: saved.times };
+        } catch {}
+        if (signal?.aborted) return null;
+        await fs.promises.mkdir(root, { recursive: true });
+        if (signal?.aborted) return null;
+        const stage = await fs.promises.mkdtemp(path.join(root, '.work-'));
+        try {
+            const spacing = Number.isFinite(duration) ? Math.max(2, duration / (MAX_THUMBNAILS - 1)) : 2;
+            const filter = `select=isnan(prev_selected_t)+gte(t-prev_selected_t\\,${spacing}),scale=176:-2,showinfo`;
+            const r = await run(['-v', 'info', '-nostats', '-y', '-skip_frame', 'nokey', ...restrictedInputArgs(filePath), '-i', filePath,
+                '-an', '-sn', '-vf', filter, '-fps_mode', 'passthrough', '-frames:v', String(MAX_THUMBNAILS),
+                '-threads', '1', '-q:v', '6', path.join(stage, '%d.jpg')],
+                { stderr: true, timeoutMs: 300000, lowPriority: true, signal });
+            if (r.code !== 0 || signal?.aborted) return null;
+            const times = [...r.err.matchAll(/pts_time:(\S+)/g)].slice(0, MAX_THUMBNAILS).map(m => Number(m[1]));
+            if (!times.length || !times.every(Number.isFinite)) return null;
+            await fs.promises.writeFile(path.join(stage, 'index.json'), JSON.stringify({ version: 2, times }));
+            if (signal?.aborted) return null;
+            fs.rmSync(dir, { recursive: true, force: true });
+            fs.renameSync(stage, dir);
+            return { dir, times };
+        } finally {
+            await fs.promises.rm(stage, { recursive: true, force: true });
         }
-        fs.mkdirSync(dir, { recursive: true });
-        const r = await run(['-v', 'info', '-skip_frame', 'nokey', '-i', filePath, '-an', '-sn',
-            '-vf', 'scale=176:-2,showinfo', '-fps_mode', 'passthrough', '-q:v', '6', path.join(dir, '%d.jpg')],
-            { stderr: true, timeoutMs: 300000 });
-        const times = [...r.err.matchAll(/pts_time:([\d.]+)/g)].map(m => parseFloat(m[1]));
-        // code null: killed at the time limit; the frames so far are only part of the file
-        if (r.code !== 0 || !times.length) { thumbJobs.delete(key); return null; }
-        const result = { dir, times };
-        const tmp = index + '.tmp';
-        fs.writeFileSync(tmp, JSON.stringify(result));
-        fs.renameSync(tmp, index);
-        return result;
-    })();
-    thumbJobs.set(key, job);
-    job.catch(() => thumbJobs.delete(key));
+    })().finally(() => { if (thumbJobs.get(dir) === job) thumbJobs.delete(dir); });
+    thumbJobs.set(dir, job);
     return job;
 }
 
 // ---- OP/ED skip times -------------------------------------------------------------
-const aniSkip = (title, episode, duration) => MediaName.aniSkip(getJson, title, episode, duration);
+const aniSkip = (title, season, episode, duration) => MediaName.aniSkip(getJson, title, season, episode, duration);
 
 // Chromaprint intro match against a neighbouring episode (same idea as Jellyfin Intro Skipper)
 const FP_ITEM = 0.1238;          // seconds per chromaprint item
 const FP_SECONDS = 420;          // only the first 7 minutes; intros live there
 const MAX_INTRO = 150;           // seconds; real openings are 1-2.5 min
-async function fingerprint(filePath) {
-    const r = await run(['-v', 'error', '-t', String(FP_SECONDS), '-i', filePath, '-vn', '-ac', '1',
-        '-f', 'chromaprint', '-fp_format', 'raw', '-'], { stdout: true });
-    if (r.code !== 0 || r.out.length < 400) return null;
-    return new Uint32Array(r.out.buffer.slice(r.out.byteOffset, r.out.byteOffset + (r.out.length & ~3)));
+const fpJobs = new Map();
+async function fingerprint(filePath, cacheRoot, signal) {
+    const key = await fileKeyAsync(filePath);
+    const fpDir = path.join(cacheRoot || path.join(os.tmpdir(), 'echoplay-fp'), 'fingerprints');
+    const fpFile = path.join(fpDir, key + '.fp');
+    try {
+        const cached = await fs.promises.readFile(fpFile);
+        if (cached.length >= 400) {
+            return new Uint32Array(cached.buffer.slice(cached.byteOffset, cached.byteOffset + (cached.length & ~3)));
+        }
+    } catch {}
+    if (signal?.aborted) return null;
+    if (fpJobs.has(key)) return fpJobs.get(key);
+    const job = (async () => {
+        const r = await run(['-v', 'error', '-t', String(FP_SECONDS), ...restrictedInputArgs(filePath), '-i', filePath, '-vn', '-ac', '1',
+            '-f', 'chromaprint', '-fp_format', 'raw', '-'], { stdout: true, lowPriority: true, signal });
+        if (r.aborted || signal?.aborted || r.code !== 0 || r.out.length < 400) return null;
+        const len = r.out.length & ~3;
+        const arr = new Uint32Array(r.out.buffer.slice(r.out.byteOffset, r.out.byteOffset + len));
+        try {
+            await fs.promises.mkdir(fpDir, { recursive: true });
+            const tmp = fpFile + '.' + crypto.randomUUID() + '.tmp';
+            await fs.promises.writeFile(tmp, Buffer.from(arr.buffer, arr.byteOffset, arr.byteLength));
+            await fs.promises.rename(tmp, fpFile);
+        } catch {}
+        return arr;
+    })().finally(() => { if (fpJobs.get(key) === job) fpJobs.delete(key); });
+    fpJobs.set(key, job);
+    return job;
 }
 
 function popcount(x) {
@@ -113,7 +204,7 @@ function popcount(x) {
 function longestCommon(a, b, minSeconds = 15) {
     let best = null;
     const minLen = Math.round(minSeconds / FP_ITEM);
-    for (let shift = -b.length + minLen; shift < a.length - minLen; shift++) {
+    for (let shift = -a.length + minLen; shift <= b.length - minLen; shift++) {
         let runStart = -1, misses = 0;
         const lo = Math.max(0, -shift), hi = Math.min(a.length, b.length - shift);
         for (let i = lo; i <= hi; i++) {
@@ -121,7 +212,7 @@ function longestCommon(a, b, minSeconds = 15) {
             if (match) { if (runStart < 0) runStart = i; misses = 0; continue; }
             if (runStart >= 0 && i < hi && ++misses <= 3) continue;   // tolerate short glitches
             if (runStart >= 0) {
-                const end = i - misses;
+                const end = i - misses + (i < hi ? 1 : 0);
                 if (end - runStart >= minLen && (!best || end - runStart > best.end - best.start)) best = { start: runStart, end };
             }
             runStart = -1; misses = 0;
@@ -133,27 +224,53 @@ function longestCommon(a, b, minSeconds = 15) {
 // Episodes of one series have names that differ only in numbers (and [group]/[CRC] tags)
 const seriesStem = (p) => path.parse(p).name.replace(/\[[^\]]*\]|\([^)]*\)/g, '').replace(/\d+/g, '#').trim().toLowerCase();
 
-async function introByFingerprint(filePath) {
-    const other = [adjacentEpisode(filePath, 1), adjacentEpisode(filePath, -1)]
-        .find(p => p && seriesStem(p) === seriesStem(filePath));
+async function introByFingerprint(filePath, cacheRoot, signal) {
+    if (isHttpUrl(filePath)) return [];
+    const dir = path.dirname(filePath);
+    const files = await listVideos(dir);
+    const i = files.indexOf(path.basename(filePath));
+    if (i < 0 || signal?.aborted) return [];
+    const other = [files[i + 1], files[i - 1]].find(p => p && seriesStem(p) === seriesStem(filePath));
     if (!other) return [];
-    const [a, b] = await Promise.all([fingerprint(filePath), fingerprint(other)]);
-    if (!a || !b) return [];
+    const [a, b] = await Promise.all([fingerprint(filePath, cacheRoot, signal), fingerprint(path.join(dir, other), cacheRoot, signal)]);
+    if (!a || !b || (signal && signal.aborted)) return [];
     // ~20M popcounts: keep it off the main thread
     const seg = await runPure(`const FP_ITEM = ${FP_ITEM};
 ${popcount}
-${longestCommon}`, 'longestCommon', [a, b]);
+${longestCommon}`, 'longestCommon', [a, b], signal);
     // A shared stretch longer than any real opening means the files are cuts of the same video, not episodes
     return seg && seg.end - seg.start <= MAX_INTRO ? [{ type: 'op', start: seg.start, end: seg.end, source: 'Ses parmak izi' }] : [];
 }
 
 const skipCache = new Map();
-async function skipTimes(filePath, meta, duration) {
-    const key = filePath ? fileKey(filePath) : JSON.stringify(meta);
+async function skipTimes(filePath, meta, duration, cacheRoot) {
+    const signal = filePath ? signalForMedia(filePath) : undefined;
+    const key = filePath ? await fileKeyAsync(filePath) : JSON.stringify(meta);
     if (skipCache.has(key)) return skipCache.get(key);
+    const cacheFile = cacheRoot && filePath && !isHttpUrl(filePath) && path.join(cacheRoot, 'fingerprints', key + '.json');
+    if (cacheFile) {
+        try {
+            const saved = JSON.parse(await fs.promises.readFile(cacheFile, 'utf8'));
+            if (Array.isArray(saved) && saved.length) return saved;
+        } catch {}
+    }
+    if (signal?.aborted) return [];
     let failed = false;
-    let result = await aniSkip(meta && meta.title, meta && meta.episode, duration).catch(() => { failed = true; return []; });
-    if (!result.length && filePath) result = await introByFingerprint(filePath).catch(() => { failed = true; return []; });
+    let result = await aniSkip(meta && meta.title, meta && meta.season, meta && meta.episode, duration).catch(() => { failed = true; return []; });
+    // Skip audio chromaprint scan completely when the file already carries an OP chapter
+    if (!result.length && filePath && !(meta && meta.hasOp)) {
+        if (signal && signal.aborted) return [];
+        result = await introByFingerprint(filePath, cacheRoot, signal).catch(() => { failed = true; return []; });
+        if (signal && signal.aborted) failed = true;
+    }
+    if (signal?.aborted) return [];
+    // Don't persist misses: a sibling episode or an AniSkip entry may arrive later.
+    if (cacheFile && result.length) {
+        try {
+            await fs.promises.mkdir(path.dirname(cacheFile), { recursive: true });
+            if (!signal?.aborted) await fs.promises.writeFile(cacheFile, JSON.stringify(result));
+        } catch {}
+    }
     if (!failed || result.length) {
         if (skipCache.size >= 100) skipCache.delete(skipCache.keys().next().value);
         skipCache.set(key, result);
@@ -162,57 +279,123 @@ async function skipTimes(filePath, meta, duration) {
 }
 
 // ---- ASS/SSA extraction with embedded fonts ----------------------------------------
+const FONT_EXT = /\.(ttf|otf|ttc|woff2?)$/i;
+// ffmpeg arguments that write each embedded font under a name of ours. Left to itself ffmpeg uses the name in
+// the file, and 8.0 (Android) follows "../": a downloaded MKV could overwrite files elsewhere. null: unreadable
+async function fontDumpArgs(filePath, signal) {
+    const r = await run(['-v', 'error', '-select_streams', 't', '-show_entries', 'stream=index:stream_tags=filename', '-of', 'json', ...restrictedInputArgs(filePath), '-i', filePath], { bin: 'ffprobe', stdout: true, timeoutMs: 60000, signal, lowPriority: true });
+    if (r.code !== 0) return null;
+    let streams;
+    try { streams = JSON.parse(r.out.toString('utf8')).streams || []; } catch { return null; }
+    return streams.flatMap((s, i) => {
+        const ext = FONT_EXT.exec((s.tags && s.tags.filename) || '');
+        return ext ? [`-dump_attachment:t:${i}`, i + ext[0].toLowerCase()] : [];
+    });
+}
+
 const fontDumpJobs = new Map();
-async function extractAss(filePath, subtitleIndex) {
-    const r = await run(['-v', 'error', '-i', filePath, '-map', `0:s:${subtitleIndex}`, '-c:s', 'copy', '-f', 'ass', 'pipe:1'], { stdout: true });
+async function extractAss(filePath, subtitleIndex, fontCacheDir = path.join(os.tmpdir(), 'echoplay-fonts')) {
+    const signal = signalForMedia(filePath);
+    const r = await run(['-v', 'error', ...restrictedInputArgs(filePath), '-i', filePath, '-map', `0:s:${subtitleIndex}`, '-c:s', 'copy', '-f', 'ass', 'pipe:1'], { stdout: true, signal, lowPriority: true });
     if (r.code !== 0 || !r.out.length) return null;
-    const key = fileKey(filePath);
-    const fontDir = path.join(os.tmpdir(), 'echoplay-fonts', key);
+    const key = await fileKeyAsync(filePath);
+    const fontDir = path.join(fontCacheDir, key);
     // ".done" marks a finished dump: a folder left by an interrupted one is dumped again
-    if (!fs.existsSync(path.join(fontDir, '.done'))) {
-        if (!fontDumpJobs.has(key)) {
+    if (!(await pathExists(path.join(fontDir, '.done')))) {
+        if (signal?.aborted) return null;
+        if (!fontDumpJobs.has(fontDir)) {
             const dump = (async () => {
                 fs.mkdirSync(fontDir, { recursive: true });
                 // Dumping attachments needs an output; ffmpeg exits non-zero but writes the files
-                const dr = await run(['-v', 'error', '-y', '-dump_attachment:t', '', '-i', filePath], { timeoutMs: 60000, cwd: fontDir });
-                // code null (timeout) or -1 (spawn error): dump may be partial or didn't run; try again next time
-                if (dr.code !== null && dr.code !== -1) fs.writeFileSync(path.join(fontDir, '.done'), '');
-            })().finally(() => fontDumpJobs.delete(key));
-            fontDumpJobs.set(key, dump);
+                const args = await fontDumpArgs(filePath, signal);
+                const dr = args && args.length ? await run(['-v', 'error', '-y', ...args, ...restrictedInputArgs(filePath), '-i', filePath], { timeoutMs: 60000, cwd: fontDir, signal, lowPriority: true }) : null;
+                // args null, code null (timeout) or -1 (spawn error): dump may be partial or didn't run; try again next time
+                if (!signal?.aborted && args && (!dr || (dr.code !== null && dr.code !== -1))) fs.writeFileSync(path.join(fontDir, '.done'), '');
+            })().finally(() => { if (fontDumpJobs.get(fontDir) === dump) fontDumpJobs.delete(fontDir); });
+            fontDumpJobs.set(fontDir, dump);
         }
-        await fontDumpJobs.get(key);
+        await fontDumpJobs.get(fontDir);
     }
-    const fonts = fs.readdirSync(fontDir).filter(f => /\.(ttf|otf|ttc|woff2?)$/i.test(f)).map(f => path.join(fontDir, f));
+    if (signal?.aborted) return null;
+    const entries = await fs.promises.readdir(fontDir).catch(() => []);
+    const fonts = entries.filter(f => FONT_EXT.test(f)).map(f => path.join(fontDir, f));
     return { ass: r.out.toString('utf8'), fonts };
 }
 
 // ---- Cache housekeeping -------------------------------------------------------------
 // Keep only the newest `keep` entries (files or folders) in a cache directory
-function pruneCache(dir, keep) {
-    if (!fs.existsSync(dir)) return 0;
-    const entries = fs.readdirSync(dir).map(name => {
+async function pruneCacheAsync(dir, keep) {
+    let names;
+    try { names = await fs.promises.readdir(dir); } catch { return 0; }
+    const entries = (await Promise.all(names.map(async (name) => {
         const p = path.join(dir, name);
-        return { p, t: fs.statSync(p).mtimeMs };
-    }).sort((a, b) => b.t - a.t);
-    for (const e of entries.slice(keep)) fs.rmSync(e.p, { recursive: true, force: true });
+        try { return { p, t: (await fs.promises.stat(p)).mtimeMs }; } catch { return null; }
+    }))).filter(Boolean).sort((a, b) => b.t - a.t);
+    await Promise.all(entries.slice(keep).map(e => fs.promises.rm(e.p, { recursive: true, force: true }).catch(() => {})));
     return Math.max(0, entries.length - keep);
 }
 
 // ---- Watch state (positions + history) as a JSON file: survives crashes, unlike localStorage
+function parseWatchState(text) {
+    const state = JSON.parse(text);
+    const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+    if (!record(state) || ['positions', 'subs', 'prefs'].some(k => k in state && !record(state[k])) ||
+        ['history', 'folders'].some(k => k in state && (!Array.isArray(state[k]) || !state[k].every(record)))) {
+        throw new Error('Invalid watch state');
+    }
+    return state;
+}
+
 function loadState(file) {
     let text;
-    try { text = fs.readFileSync(file, 'utf8'); } catch (e) { return { positions: {}, history: [] }; }
-    try { return JSON.parse(text); } catch (e) {
+    try { text = fs.readFileSync(file, 'utf8'); } catch (e) {
+        if (e.code !== 'ENOENT') throw e;   // there, but locked (backup, virus scan): "empty" would be saved over it
+        return { positions: {}, history: [] };
+    }
+    try { return parseWatchState(text); } catch (e) {
         // Keep the unreadable file: the next save would overwrite it with an empty history
-        try { fs.renameSync(file, file + '.bad'); } catch (_) {}
+        const bad = file + '.bad';
+        fs.renameSync(file, fs.existsSync(bad) ? bad + '.' + crypto.randomUUID() : bad);
         return { positions: {}, history: [] };
     }
 }
 
+const stateWriteQueues = new Map();
+const tempStateFile = file => file + '.' + crypto.randomUUID() + '.tmp';
+
 function saveState(file, state) {
-    const tmp = file + '.tmp';
-    fs.writeFileSync(tmp, JSON.stringify(state));
-    fs.renameSync(tmp, file);   // atomic replace: a crash mid-write never leaves a half file
+    const tmp = tempStateFile(file);
+    try {
+        fs.writeFileSync(tmp, JSON.stringify(state));
+        fs.renameSync(tmp, file);
+        stateWriteQueues.delete(file); // invalidate pending saves after a reset or final synchronous flush
+    } catch (err) {
+        try { fs.unlinkSync(tmp); } catch {}
+        throw err;
+    }
+}
+
+function saveStateAsync(file, state) {
+    const payload = JSON.stringify(state);
+    let queue = stateWriteQueues.get(file);
+    if (!queue) stateWriteQueues.set(file, queue = { tail: Promise.resolve() });
+    const next = queue.tail.catch(() => {}).then(async () => {
+        if (stateWriteQueues.get(file) !== queue) return;
+        const tmp = tempStateFile(file);
+        try {
+            await fs.promises.writeFile(tmp, payload);
+            // Keep validation and atomic replacement in the same turn as a synchronous exit save.
+            if (stateWriteQueues.get(file) === queue) fs.renameSync(tmp, file);
+            else await fs.promises.unlink(tmp);
+        } catch (err) {
+            await fs.promises.unlink(tmp).catch(() => {});
+            throw err;
+        }
+    }).finally(() => {
+        if (queue.tail === next && stateWriteQueues.get(file) === queue) stateWriteQueues.delete(file);
+    });
+    queue.tail = next;
+    return next;
 }
 
 // Store edition, first run: take the GitHub edition's state once. Never over an existing file, so history the
@@ -252,4 +435,4 @@ function parseProtocolUrl(raw) {
     } catch { return null; }
 }
 
-module.exports = { parseProtocolUrl, VIDEO_EXT, pruneCache, loadState, saveState, importState, adjacentEpisode, listVideos, screenshot, thumbnails, skipTimes, aniSkip, introByFingerprint, longestCommon, extractAss, FP_ITEM };
+module.exports = { parseProtocolUrl, VIDEO_EXT, pruneCacheAsync, parseWatchState, loadState, saveState, saveStateAsync, importState, adjacentEpisode, listVideos, screenshot, thumbnails, skipTimes, aniSkip, introByFingerprint, longestCommon, extractAss, setActiveMedia, FP_ITEM };

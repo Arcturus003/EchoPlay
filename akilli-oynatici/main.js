@@ -4,6 +4,7 @@ const path = require('path');
 const fs = require('fs');
 const streamServer = require('./stream-server');
 const mediaTools = require('./media-tools');
+const { cancelOtherMasks } = require('./sync-score');
 const { createHandlers } = require('./handlers');
 const i18n = require('./js/i18n.js');
 // Inside the Microsoft Store package (MSIX): the Store updates the app and the package manifest owns echoplay://
@@ -43,7 +44,6 @@ function extractProtocolUrl(args) {
   return null;
 }
 
-const remoteReferers = new Map();
 // The stream the extension sent last: ffmpeg may read only this URL (subtitle sync), with the site's Referer
 let lastRemote = null;
 function mediaSource(p) {
@@ -52,11 +52,9 @@ function mediaSource(p) {
 }
 function dispatchExternalUrl(win, parsed) {
   if (!win || !parsed) return;
-  lastRemote = { url: parsed.url, referer: parsed.referer, hls: parsed.type === 'hls' };
-  if (parsed.referer && parsed.host) {
-    if (remoteReferers.size >= 50) remoteReferers.delete(remoteReferers.keys().next().value);
-    remoteReferers.set(parsed.host, parsed.referer);
-  }
+  mediaTools.setActiveMedia(parsed.url);
+  cancelOtherMasks(parsed.url);
+  lastRemote = { url: parsed.url, host: parsed.host, referer: parsed.referer, hls: parsed.type === 'hls' };
   win.webContents.send('open-external-url', parsed);
 }
 
@@ -87,7 +85,7 @@ if (!gotTheLock) {
     const proto = extractProtocolUrl(args);
     if (proto) return dispatchExternalUrl(mainWindow, proto);
     const filePath = extractVideoPath(args);
-    if (filePath) mainWindow.webContents.send('open-external-file', filePath);
+    if (filePath) { lastRemote = null; mainWindow.webContents.send('open-external-file', filePath); }
   }
 
   // A file double-clicked while the app is still starting arrives before the page can take it: keep it
@@ -129,14 +127,16 @@ if (!gotTheLock) {
     mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     // Player warnings and errors go to logs/player.log: a stall the user saw can be looked up afterwards
     const logFile = path.join(app.getPath('userData'), 'logs', 'player.log');
-    mainWindow.webContents.on('console-message', (e, details) => {
-      const d = details || e;
-      if (!(d.level >= 2)) return;
-      try {
-        fs.mkdirSync(path.dirname(logFile), { recursive: true });
-        if ((fs.statSync(logFile, { throwIfNoEntry: false }) || { size: 0 }).size > 1e6) fs.renameSync(logFile, logFile + '.1');
-        fs.appendFileSync(logFile, `${new Date().toISOString()} ${d.level === 3 ? 'ERROR' : 'WARN'} ${d.message}\n`);
-      } catch (err) { /* logging must never break the player */ }
+    let logDirReady = false, logQueue = Promise.resolve();
+    mainWindow.webContents.on('console-message', (d) => {
+      if (d.level !== 'warning' && d.level !== 'error') return;
+      const line = `${new Date().toISOString()} ${d.level === 'error' ? 'ERROR' : 'WARN'} ${d.message}\n`;
+      logQueue = logQueue.then(async () => {
+        if (!logDirReady) { await fs.promises.mkdir(path.dirname(logFile), { recursive: true }); logDirReady = true; }
+        const st = await fs.promises.stat(logFile).catch(() => null);
+        if (st && st.size > 1e6) await fs.promises.rename(logFile, logFile + '.1').catch(() => {});
+        await fs.promises.appendFile(logFile, line);
+      }).catch(() => { /* logging must never break the player */ });
     });
     
     // Only the first load: a reloaded page must not reopen the startup file
@@ -154,20 +154,35 @@ if (!gotTheLock) {
   // whose userData differs
   if (IS_STORE) mediaTools.importState(path.join(app.getPath('userData'), 'watch-state.json'), path.join(process.env.APPDATA || '', 'echoplay', 'watch-state.json'));
   // File and media calls live in handlers.js (shared with the Android build); only Electron-specific ones stay here
+  const fontCacheDir = path.join(require('node:os').tmpdir(), 'echoplay-fonts');
   const handlers = createHandlers({
     dataDir: app.getPath('userData'),
     picturesDir: app.getPath('pictures'),
     fontDirs: [path.join(process.env.WINDIR || 'C:\\Windows', 'Fonts')],
+    fontCacheDir,
     platform: process.platform,
     mediaSource
   });
   for (const [name, fn] of Object.entries(handlers)) {
-    if (name !== 'state-save') ipcMain.handle(name, (_event, ...args) => fn(...args));
+    ipcMain.handle(name, (_event, ...args) => {
+      if (name === 'probe-media' && args[1] !== true) lastRemote = null;   // local file open: drop the previous extension stream's Referer
+      if (name === 'state-save') return handlers.stateSaveAsync(...args);
+      return fn(...args);
+    });
   }
   // Sync: the page saves on unload and must not leave before the write is done
-  ipcMain.on('state-save', (event, state) => { event.returnValue = handlers['state-save'](state); });
+  ipcMain.on('state-save', (event, state) => {
+    try { event.returnValue = handlers['state-save'](state); }
+    catch (err) { console.warn('[EchoPlay] state save failed:', err.message); event.returnValue = false; }
+  });
   ipcMain.on('open-path', (_event, filePath) => {
-    if (mainWindow && typeof filePath === 'string' && fs.existsSync(filePath)) mainWindow.webContents.send('open-external-file', filePath);
+    if (mainWindow && typeof filePath === 'string') {
+      fs.promises.access(filePath).then(() => {
+        if (!mainWindow || mainWindow.isDestroyed()) return;
+        lastRemote = null;
+        mainWindow.webContents.send('open-external-file', filePath);
+      }).catch(() => {});
+    }
   });
 
   // Mini player: the window itself becomes a small always-on-top player in a screen corner, at the
@@ -223,7 +238,10 @@ if (!gotTheLock) {
     session.defaultSession.webRequest.onBeforeSendHeaders({ urls: ['http://*/*', 'https://*/*'] }, (details, callback) => {
       try {
         const host = new URL(details.url).hostname.toLowerCase();
-        const ref = remoteReferers.get(host);
+        // The stream's segments often sit on another host than its playlist: same site, same Referer
+        // (the intro/outro lookups are not the stream's: they must not learn the site)
+        const excluded = /(^|\.)(anilist\.co|aniskip\.com|github\.com|githubusercontent\.com|localhost)$|^127\.0\.0\.1$/.test(host);
+        const ref = lastRemote && (lastRemote.host === host || !excluded) && lastRemote.referer;
         if (ref) {
           details.requestHeaders.Referer = ref + '/';
           details.requestHeaders.Origin = ref;
@@ -235,12 +253,15 @@ if (!gotTheLock) {
     await streamServer.startServer();
     createWindow();
 
-    // Caches only grow otherwise: keep the newest entries
+    // Caches only grow otherwise: keep the newest entries asynchronously after launch
     const ud = app.getPath('userData');
-    try {
-      mediaTools.pruneCache(path.join(ud, 'thumbs'), 50);
-      mediaTools.pruneCache(path.join(require('node:os').tmpdir(), 'echoplay-fonts'), 20);
-    } catch (e) { console.warn('[EchoPlay] cache prune failed:', e.message); }
+    setTimeout(() => {
+      Promise.all([
+        mediaTools.pruneCacheAsync(path.join(ud, 'thumbs'), 50),
+        mediaTools.pruneCacheAsync(path.join(ud, 'fingerprints'), 200),
+        mediaTools.pruneCacheAsync(fontCacheDir, 20)
+      ]).catch(e => console.warn('[EchoPlay] cache prune failed:', e.message));
+    }, 3000).unref();
 
     // electron-updater would download the GitHub NSIS setup next to the Store install
     if (!IS_STORE) {
@@ -299,6 +320,10 @@ if (!gotTheLock) {
     }
   });
 
+  app.on('before-quit', () => {
+    mediaTools.setActiveMedia(null);
+    cancelOtherMasks();
+  });
   app.on('window-all-closed', function () {
     streamServer.stopServer();
     if (process.platform !== 'darwin') app.quit();

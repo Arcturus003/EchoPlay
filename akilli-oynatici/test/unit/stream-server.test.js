@@ -2,7 +2,22 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const path = require('node:path');
-const { getBinaryPath, videoNeedsTranscode } = require('../../stream-server.js');
+const { getBinaryPath, videoNeedsTranscode, restrictedInputArgs } = require('../../stream-server.js');
+
+test('Android enables HTTP input only for the picked file bridge', () => {
+    const original = process.env.ECHOPLAY_BIN_DIR;
+    process.env.ECHOPLAY_BIN_DIR = '/data/app/x/lib/arm64';
+    try {
+        const fd = 'http://127.0.0.1:31415/fd/5937c29b-11e9-4321-815c-5ed81241c6c6/a%20film.mkv';
+        assert.deepStrictEqual(restrictedInputArgs(fd), ['-protocol_whitelist', 'http,tcp']);
+        for (const file of ['/storage/a.mp4', fd.replace('127.0.0.1', 'example.org'), fd + '/other']) {
+            assert.deepStrictEqual(restrictedInputArgs(file), ['-protocol_whitelist', 'file,pipe']);
+        }
+    } finally {
+        if (original === undefined) delete process.env.ECHOPLAY_BIN_DIR;
+        else process.env.ECHOPLAY_BIN_DIR = original;
+    }
+});
 
 test('getBinaryPath uses ECHOPLAY_BIN_DIR when set', () => {
     process.env.ECHOPLAY_BIN_DIR = '/data/app/x/lib/arm64';

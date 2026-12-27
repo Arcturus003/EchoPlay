@@ -32,13 +32,13 @@ contextBridge.exposeInMainWorld('electronAPI', {
     }
   },
   readLocalM3u8: (filePath) => ipcRenderer.invoke('read-local-m3u8', filePath),
-  probeMedia: (filePath) => ipcRenderer.invoke('probe-media', filePath),
+  probeMedia: (filePath, waitForEnd = false) => ipcRenderer.invoke('probe-media', filePath, waitForEnd),
   hasVideoFrames: (filePath, from, to) => ipcRenderer.invoke('has-video-frames', filePath, from, to),
   getTransmuxStreamUrl: (filePath, audioIndex, startTime, transcodeVideo, audioDelay) => ipcRenderer.invoke('get-transmux-url', filePath, audioIndex, startTime, transcodeVideo, audioDelay),
   adjacentEpisode: (filePath, step) => ipcRenderer.invoke('adjacent-episode', filePath, step),
   listFolder: (filePath) => ipcRenderer.invoke('list-folder', filePath),
   screenshot: (filePath, time) => ipcRenderer.invoke('screenshot', filePath, time),
-  thumbnails: (filePath) => ipcRenderer.invoke('thumbnails', filePath),
+  thumbnails: (filePath, duration) => ipcRenderer.invoke('thumbnails', filePath, duration),
   skipTimes: (filePath, meta, duration) => ipcRenderer.invoke('skip-times', filePath, meta, duration),
   extractAss: (filePath, subtitleIndex) => ipcRenderer.invoke('extract-ass', filePath, subtitleIndex),
   openPath: (filePath) => ipcRenderer.send('open-path', filePath),
@@ -47,7 +47,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   resetAll: () => ipcRenderer.invoke('reset-all'),
   loadState: () => ipcRenderer.invoke('state-load'),
   // sync: the last save before the window closes must be on disk; the periodic ones don't block the page
-  saveState: (state, sync) => sync ? ipcRenderer.sendSync('state-save', state) : ipcRenderer.send('state-save', state),
+  saveState: (state, sync) => sync ? ipcRenderer.sendSync('state-save', state) : ipcRenderer.invoke('state-save', state),
   extractEmbeddedSubtitle: (filePath, subtitleIndex) => ipcRenderer.invoke('extract-embedded-subtitle', filePath, subtitleIndex),
   scoreSubtitle: (filePath, vtt, audio) => ipcRenderer.invoke('score-subtitle', filePath, vtt, audio),
   readSubtitleFile: (filePath) => ipcRenderer.invoke('read-subtitle-file', filePath)

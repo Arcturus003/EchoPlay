@@ -10,7 +10,7 @@ const vendor = path.join(root, 'vendor');
 const copy = (from, to) => { fs.mkdirSync(path.dirname(to), { recursive: true }); fs.copyFileSync(from, to); };
 
 copy(nm('hls.js', 'dist', 'hls.min.js'), path.join(vendor, 'hls.min.js'));
-for (const weight of ['bold', 'fill', 'light', 'duotone']) {
+for (const weight of ['bold', 'fill']) {
     const src = nm('@phosphor-icons', 'web', 'src', weight);
     const font = fs.readdirSync(src).find(f => f.endsWith('.woff2'));
     copy(path.join(src, font), path.join(vendor, 'phosphor', weight, font));
@@ -31,7 +31,7 @@ console.log('vendor/ updated');
 if (process.argv.includes('--web')) {
     const web = path.join(root, 'web-build');
     fs.rmSync(web, { recursive: true, force: true });
-    for (const item of ['index.html', 'icon.png', 'js', 'vendor']) fs.cpSync(path.join(root, item), path.join(web, item), { recursive: true });
+    for (const item of ['index.html', 'icon.png', 'js', 'vendor', 'THIRD_PARTY_NOTICES.md']) fs.cpSync(path.join(root, item), path.join(web, item), { recursive: true });
     console.log('web-build/ updated');
     // APK: the Capacitor Node plugin runs web-build/nodejs (Node side of the desktop main process)
     if (process.argv.includes('--android')) {
@@ -54,5 +54,6 @@ if (process.argv.includes('--ext')) {
         fs.cpSync(path.join(root, item), path.join(ext, item), { recursive: true });
     }
     fs.copyFileSync(path.join(root, 'index.html'), path.join(ext, 'player.html'));
+    fs.copyFileSync(path.join(root, 'THIRD_PARTY_NOTICES.md'), path.join(ext, 'THIRD_PARTY_NOTICES.md'));
     console.log('video-aggregator-extension/ player updated');
 }

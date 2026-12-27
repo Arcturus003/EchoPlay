@@ -2,32 +2,61 @@
 
 // Chooses which stream seen on a tab to open.
 // list: [{ url, type: 'hls' | 'mp4', size }] in the order they were seen. Always the best quality on offer.
+const pathParts = (url) => new URL(url).pathname.split('/');
 // A master playlist lists every quality; a media playlist only one
-const isMasterName = (url) => /master|playlist|index/i.test(new URL(url).pathname);
-// The audio rendition of a master with separate audio (sublist_aud1.txt, audio_eng.m3u8): no picture
-const isAudioOnly = (url) => /(?:^|[^a-z])aud(?:io)?(?:[^a-z]|$)/i.test(new URL(url).pathname.split('/').pop());
+const isMasterName = (url) => /master|playlist|index/i.test(pathParts(url).pop());
+// The audio rendition of a master with separate audio (sublist_aud1.txt, audio_eng.m3u8, audio/index.m3u8): no picture
+const isAudioOnly = (url) => {
+  const [dir, name] = pathParts(url).slice(-2);
+  return /(?:^|[^a-z])aud(?:io)?(?:[^a-z]|$)/i.test(name) || /^audio(?:[_-]?(?:\d+|[a-z]{2,3}))?$/i.test(dir);
+};
 
-function pickStream(list) {
+function pickStream(list, preferMaster = true) {
   const newest = [...list].reverse();
   const all = newest.filter(i => i.type === 'hls');
-  const master = all.find(i => isMasterName(i.url));
-  if (master) return master;
   const hls = all.some(i => !isAudioOnly(i.url)) ? all.filter(i => !isAudioOnly(i.url)) : all;
+  const master = hls.find(i => /master/i.test(pathParts(i.url).pop()));
+  if (preferMaster && master) return master;
   // Only media playlists: the tallest resolution named in the URL (1080p, 720.m3u8), else the newest
-  const res = (i) => Math.max(0, ...(new URL(i.url).pathname.match(/(?<!d)(2160|1440|1080|720|576|480|360|240)(?!d)/g) || []).map(Number));
-  if (hls.length) return hls.reduce((b, i) => res(i) > res(b) ? i : b);
+  const res = (i) => Math.max(0, ...(new URL(i.url).pathname.match(/(?<!\d)(2160|1440|1080|720|576|480|360|240)(?!\d)/g) || []).map(Number));
+  // "index" and "playlist" name masters, but also each quality's own list (1080p/index.m3u8)
+  const named = hls.filter(i => isMasterName(i.url));
+  if (hls.length) {
+    const rank = i => res(i) + (isMasterName(i.url) ? 1 : 0);
+    const best = hls.reduce((b, i) => rank(i) > rank(b) ? i : b);
+    if (!preferMaster) return best;
+    // One in a folder above lists the qualities below it
+    const dir = (i) => i.url.split('?')[0].replace(/[^/]+$/, '');
+    return named.reduce((b, i) => dir(i).length < dir(b).length && dir(b).startsWith(dir(i)) ? i : b, best);
+  }
   // Ads are short: the biggest file is the film
   const mp4 = newest.filter(i => i.type === 'mp4').sort((a, b) => (b.size || 0) - (a.size || 0));
   return mp4[0] || null;
 }
 
-// Domain the Referer rule covers: the site's CDN hosts share it (cdn1.x.com, cdn2.x.com).
-// Two-letter country TLDs often sit under a second level (x.co.uk, x.com.tr): keep three labels then.
-function rootDomain(hostname) {
-  if (/^(\d{1,3}\.){3}\d{1,3}$/.test(hostname) || hostname.includes(':')) return hostname;
-  const parts = hostname.split('.');
-  const keep = parts.length > 2 && parts[parts.length - 1].length === 2 && parts[parts.length - 2].length <= 3 ? 3 : 2;
-  return parts.slice(-keep).join('.');
+const originOf = (url) => (/^https?:/i.test(url || '') ? new URL(url).origin : '');
+
+// Hosts that only serve their own site check the Referer, and a stream's segments often sit on another domain than
+// its playlist: every request the extension makes from this tab (-1: the service worker) carries the site's Referer.
+// Not the intro/outro lookups: those services have no business knowing the site.
+function setReferer(tabId, referer) {
+  const id = tabId + 10;   // rule 1 is the frame rule
+  return chrome.declarativeNetRequest.updateSessionRules({
+    removeRuleIds: [id],
+    addRules: !referer ? [] : [{
+      id,
+      priority: 2,
+      action: {
+        type: 'modifyHeaders',
+        requestHeaders: [
+          { header: 'Referer', operation: 'set', value: referer + '/' },
+          { header: 'Origin', operation: 'set', value: referer }
+        ]
+      },
+      condition: { tabIds: [tabId], initiatorDomains: [chrome.runtime.id], excludedRequestDomains: ['anilist.co', 'aniskip.com'],
+        resourceTypes: ['xmlhttprequest', 'media'] }
+    }]
+  });
 }
 
 async function capturedStreams(tabId) {
@@ -44,24 +73,33 @@ function isYouTubeVideo(url) {
   } catch (e) { return false; }
 }
 
-// YouTube streams can't be caught on the network (SABR) nor embedded in an extension page (error 153):
-// the native helper (native-host/, yt-dlp) turns the page into an HLS stream, like a download manager does
-async function youTubeStream(url) {
-  try {
-    const r = await chrome.runtime.sendNativeMessage('com.echoplay.youtube', { url });
-    return r && r.url ? { url: r.url, type: r.type, sub: r.sub } : { error: (r && r.error) || 'YouTube yardımcısı yanıt vermedi.' };
-  } catch (e) {
-    return { error: (/not found/i.test(e.message) ? 'YouTube için yardımcı program kurulu değil: video-aggregator-extension/native-host/install.ps1'
-      : 'YouTube yardımcısı hatası') + ' (' + e.message + ')' };
-  }
+// The service worker's own requests share one Referer rule: one site's at a time
+let refererQueue = Promise.resolve();
+function withReferer(referer, run) {
+  const job = refererQueue.then(async () => {
+    await setReferer(-1, referer);
+    try { return await run(); } finally { await setReferer(-1, ''); }
+  });
+  refererQueue = job.catch(() => {});
+  return job;
 }
 
 // What to open for a tab: a stream seen on the network, else a <video> or the main player iframe
 // found by scanning every frame. Returns { url, type } or { error }.
 async function findVideo(tab) {
-  if (isYouTubeVideo(tab.url || '')) return youTubeStream(tab.url);
-  const best = pickStream(await capturedStreams(tab.id));
-  if (best && best.type === 'hls' && !isMasterName(best.url)) return (await siblingMaster(best)) || best;
+  // youtube.js is empty in the Chrome Web Store edition
+  if (isYouTubeVideo(tab.url || '')) return typeof youTubeStream === 'function' ? youTubeStream(tab.url) : { error: 'YouTube videoları açılamıyor.' };
+  const streams = await capturedStreams(tab.id);
+  const best = pickStream(streams);
+  if (best?.type === 'hls') {
+    const highest = pickStream(streams, false);
+    if (best === highest && isMasterName(best.url)) return best;
+    return withReferer(best.referer || originOf(tab.url), async () => {
+      // A parent named index.m3u8 can itself be a low-resolution rendition.
+      if (best !== highest) return await isMasterPlaylist(best.url) ? best : highest;
+      return (await siblingMaster(best)) || best;
+    }).catch(() => highest);
+  }
   if (best) return best;
   try {
     const results = await chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, files: ['content.js'] });
@@ -74,6 +112,14 @@ async function findVideo(tab) {
   }
 }
 
+async function isMasterPlaylist(url) {
+  try {
+    const r = await fetch(url, { signal: AbortSignal.timeout(4000) });
+    const text = r.ok ? await r.text() : '';
+    return text.startsWith('#EXTM3U') && text.includes('#EXT-X-STREAM-INF');
+  } catch { return false; }
+}
+
 // Only media playlists were seen (the master came from the browser cache, which webRequest doesn't report).
 // A media playlist plays one quality, and with separate audio no sound or no picture: try the master that
 // usually sits next to it under a common name, same extension and query (the CDN token).
@@ -83,29 +129,27 @@ async function siblingMaster(media) {
   for (const name of ['master', 'playlist', 'index']) {
     const m = new URL(u);
     m.pathname = u.pathname.replace(/[^/]+$/, name + ext);
-    try {
-      const r = await fetch(m.href, { signal: AbortSignal.timeout(4000) });
-      const text = r.ok ? await r.text() : '';
-      if (text.startsWith('#EXTM3U') && text.includes('#EXT-X-STREAM-INF')) return { ...media, url: m.href };
-    } catch (e) {}
+    if (await isMasterPlaylist(m.href)) return { ...media, url: m.href };
   }
   return null;
 }
 
-function openPlayer(tab, url, type, sub) {
+// referer: the origin that loaded the stream (often the site's embedded player, not the page itself)
+async function openPlayer(tab, url, type, sub, referer) {
   // The player reads src, streamType (hls/mp4/video/iframe) and the page title for metadata;
   // sub: the video's own captions ({ url, label }, YouTube json3), used instead of a search by title
   const q = `src=${encodeURIComponent(url)}&streamType=${type}&tabTitle=${encodeURIComponent(tab.title || '')}`
     + (sub ? `&ytSub=${encodeURIComponent(sub.url)}&ytSubLabel=${encodeURIComponent(sub.label)}` : '');
-  return chrome.tabs.create({ url: chrome.runtime.getURL('player.html?' + q), index: tab.index + 1 });
+  // The rule needs the tab's id and must be there before the player's first request: a blank tab first. It comes to
+  // the front last, as that closes the popup, which may be running this
+  const player = await chrome.tabs.create({ url: 'about:blank', index: tab.index + 1, active: false });
+  await setReferer(player.id, referer || originOf(tab.url));
+  return chrome.tabs.update(player.id, { url: chrome.runtime.getURL('player.html?' + q), active: true });
 }
 
-// echoplay://open?... for the desktop app. referer: the origin that loaded the stream (often the site's
-// embedded player, not the page itself): the host checks it, as the browser player's Referer rule does.
+// echoplay://open?... for the desktop app; referer as for openPlayer
 function buildDesktopUrl(tab, url, type, sub, referer) {
-  if (!referer) {
-    try { if (tab && tab.url && /^https?:/i.test(tab.url)) referer = new URL(tab.url).origin; } catch {}
-  }
+  referer = referer || originOf(tab && tab.url);
   const params = new URLSearchParams({ url, type: type || 'video', title: (tab && tab.title) || '' });
   if (referer) params.set('referer', referer);
   if (sub && sub.url) {
@@ -128,4 +172,4 @@ async function openInDesktop(tab, url, type, sub, referer) {
   return {};
 }
 
-if (typeof module !== 'undefined') module.exports = { pickStream, rootDomain, isYouTubeVideo, buildDesktopUrl, isAudioOnly };
+if (typeof module !== 'undefined') module.exports = { pickStream, isYouTubeVideo, findVideo, buildDesktopUrl, isAudioOnly };

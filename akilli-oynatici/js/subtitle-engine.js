@@ -7,16 +7,9 @@
     'use strict';
 
     function parseTimestamp(timeStr) {
-        if (!timeStr) return 0;
-        const cleanStr = timeStr.trim().replace(',', '.');
-        const parts = cleanStr.split(':');
-        let seconds = 0;
-        if (parts.length === 3) {
-            seconds = parseFloat(parts[0]) * 3600 + parseFloat(parts[1]) * 60 + parseFloat(parts[2]);
-        } else if (parts.length === 2) {
-            seconds = parseFloat(parts[0]) * 60 + parseFloat(parts[1]);
-        }
-        return isNaN(seconds) ? 0 : seconds;
+        const m = /^(?:(\d+):)?([0-5]?\d):([0-5]?\d(?:[.,]\d+)?)$/.exec((timeStr || '').trim());
+        if (!m) return NaN;
+        return Number(m[1] || 0) * 3600 + Number(m[2]) * 60 + Number(m[3].replace(',', '.'));
     }
 
     function formatVttTime(seconds) {
@@ -45,6 +38,10 @@
         }
     }
 
+    // Cue text is plain in memory (plus <i> <b> <u>); only written VTT has these codes
+    const ENTITIES = { amp: '&', lt: '<', gt: '>', nbsp: '\u00a0', lrm: '\u200e', rlm: '\u200f' };
+    const vttEscape = (s) => s.replace(/&/g, '&amp;').replace(/<(?!\/?[ibu]>)/gi, '&lt;');
+
     function parseVttCues(vttText) {
         const cues = [];
         if (!vttText) return cues;
@@ -56,7 +53,8 @@
             if (line.includes('-->')) {
                 const parts = line.split('-->');
                 const startTime = parseTimestamp(parts[0]);
-                const endTime = parseTimestamp(parts[1].trim().split(' ')[0]);
+                const [end, ...settings] = parts[1].trim().split(/\s+/);
+                const endTime = parseTimestamp(end);
 
                 i++;
                 const textLines = [];
@@ -72,11 +70,15 @@
                 const top = /\{\\an[789]\}/.test(raw);
                 const cleanText = raw
                     .replace(/\{\\[^}]*\}/g, '')                        // other ASS override tags
-                    .replace(/<(?!\/?(?:i|b|u)>)[^>]+>/gi, '')            // keep <i> <b> <u>, drop <font> etc.
+                    // keep <i> <b> <u>, drop <font>, <v Name>, <00:01.000>; "1 < 2" and "<3" are text
+                    .replace(/<(?!\/?[ibu]>)(?:\/?[a-z][^>]*|[\d:.]{5,})>/gi, '')
+                    .replace(/&(amp|lt|gt|nbsp|lrm|rlm);/g, (m, n) => ENTITIES[n])
                     .trim();
-                if (cleanText && !isNaN(startTime)) {
+                if (cleanText && Number.isFinite(endTime) && startTime < endTime) {
                     const cue = { startTime, endTime, text: cleanText };
-                    if (top) cue.line = '10%';
+                    const pos = settings.find(s => /^line:(?:-?\d+|(?:\d{1,2}(?:\.\d+)?|100(?:\.0+)?)%)$/.test(s));
+                    if (pos) cue.line = pos.slice(5);
+                    else if (top) cue.line = '10%';
                     cues.push(cue);
                 }
             } else {
@@ -115,7 +117,7 @@
     function youtubeJson3ToVtt(json) {
         const lines = (json.events || [])
             .filter(e => e.segs && !e.aAppend)
-            .map(e => ({ start: e.tStartMs / 1000, end: (e.tStartMs + (e.dDurationMs || 0)) / 1000, text: e.segs.map(s => s.utf8 || '').join('').trim().replace(/&/g, '&amp;').replace(/</g, '&lt;') }))
+            .map(e => ({ start: e.tStartMs / 1000, end: (e.tStartMs + (e.dDurationMs || 0)) / 1000, text: e.segs.map(s => s.utf8 || '').join('').trim() }))
             .filter(l => l.text);
         return generateVtt(lines.map((l, i) => ({ startTime: l.start, endTime: Math.min(l.end, lines[i + 1] ? lines[i + 1].start : l.end), text: l.text })));
     }
@@ -125,7 +127,7 @@
         for (let i = 0; i < cues.length; i++) {
             const c = cues[i];
             const settings = c.line ? ` line:${c.line}` : "";
-            vtt += `${formatVttTime(c.startTime)} --> ${formatVttTime(c.endTime)}${settings}\n${c.text}\n\n`;
+            vtt += `${formatVttTime(c.startTime)} --> ${formatVttTime(c.endTime)}${settings}\n${vttEscape(c.text)}\n\n`;
         }
         return vtt;
     }
@@ -133,8 +135,9 @@
     function adjustSync(cues, deltaSeconds) {
         if (!cues || cues.length === 0) return cues;
         for (let i = 0; i < cues.length; i++) {
-            cues[i].startTime = Math.max(0, cues[i].startTime + deltaSeconds);
-            cues[i].endTime = Math.max(0, cues[i].endTime + deltaSeconds);
+            // May go below 0, or shifting back would not restore the first lines; formatVttTime writes those as 0
+            cues[i].startTime += deltaSeconds;
+            cues[i].endTime += deltaSeconds;
         }
         return cues;
     }
@@ -209,67 +212,62 @@
     function parseMatroskaTracks(buffer) {
         const u8 = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer instanceof ArrayBuffer ? buffer : buffer.buffer);
         const tracks = { audio: [], subtitle: [] };
-        
-        let tracksPos = -1;
+        const dec = new TextDecoder('utf-8');
+        const vint = (pos, keepMarker) => {
+            const b = u8[pos];
+            if (!b) return null;
+            let len = 1, mask = 0x80;
+            const max = keepMarker ? 4 : 8;
+            while (len <= max && !(b & mask)) { len++; mask >>= 1; }
+            if (len > max || pos + len > u8.length) return null;
+            let val = keepMarker ? b : (b & (mask - 1));
+            for (let i = 1; i < len; i++) val = val * 256 + u8[pos + i];
+            return { val, len };
+        };
+
+        // Locate the Tracks element (0x1654AE6B) rather than its SeekHead reference
+        let tracksStart = -1, tracksEnd = -1;
         for (let i = 0; i < u8.length - 8; i++) {
-            if (u8[i] === 0x16 && u8[i+1] === 0x54 && u8[i+2] === 0xAE && u8[i+3] === 0x6B) {
-                for (let j = i + 4; j < Math.min(i + 40, u8.length); j++) {
-                    if (u8[j] === 0xAE) { tracksPos = i; break; }
+            if (u8[i] === 0x16 && u8[i + 1] === 0x54 && u8[i + 2] === 0xAE && u8[i + 3] === 0x6B) {
+                const tv = vint(i + 4, false);
+                const start = tv ? i + 4 + tv.len : -1;
+                if (start > 0 && start < u8.length && (u8[start] === 0xAE || u8[start] === 0xBF || u8[start] === 0xEC)) {
+                    tracksStart = start;
+                    tracksEnd = Math.min(u8.length, start + 512 * 1024, start + tv.val);
+                    break;
                 }
-                if (tracksPos !== -1) break;
             }
         }
-        if (tracksPos === -1) return tracks;
+        if (tracksStart === -1) return tracks;
 
-        let p = tracksPos + 4;
-        const maxEnd = Math.min(u8.length, tracksPos + 512 * 1024);
-
-        while (p < maxEnd - 4) {
-            if (u8[p] === 0xAE) {
-                let trackType = 0;
-                let codec = '';
-                let lang = 'und';
-                let name = '';
-
-                const entryLimit = Math.min(maxEnd, p + 1024);
-                for (let k = p; k < entryLimit - 4; k++) {
-                    if (u8[k] === 0xAE && k > p + 10) break;
-                    if (u8[k] === 0x83 && u8[k+1] === 0x81) {
-                        trackType = u8[k+2];
-                    }
-                    if (u8[k] === 0x86) {
-                        let sLen = u8[k+1] & 0x7F;
-                        if (sLen > 0 && sLen < 64) {
-                            let str = '';
-                            for (let x = 0; x < sLen; x++) str += String.fromCharCode(u8[k + 2 + x]);
-                            codec = str.replace(/\0/g, '').trim();
-                        }
-                    }
-                    if (u8[k] === 0x22 && u8[k+1] === 0xB5 && u8[k+2] === 0x9C) {
-                        let sLen = u8[k+3] & 0x7F;
-                        if (sLen > 0 && sLen < 16) {
-                            let str = '';
-                            for (let x = 0; x < sLen; x++) str += String.fromCharCode(u8[k + 4 + x]);
-                            lang = str.replace(/\0/g, '').trim();
-                        }
-                    }
-                    if (u8[k] === 0x53 && u8[k+1] === 0x6E) {
-                        let sLen = u8[k+2] & 0x7F;
-                        if (sLen > 0 && sLen < 64) {
-                            let str = '';
-                            for (let x = 0; x < sLen; x++) str += String.fromCharCode(u8[k + 3 + x]);
-                            name = str.replace(/\0/g, '').trim();
-                        }
-                    }
+        let p = tracksStart;
+        while (p < tracksEnd - 2) {
+            const el = vint(p, true);
+            const sz = el && vint(p + el.len, false);
+            if (!el || !sz) break;
+            const bodyStart = p + el.len + sz.len;
+            const next = Math.min(tracksEnd, bodyStart + sz.val);
+            if (next < bodyStart) break;
+            if (el.val === 0xAE) {
+                let trackType = 0, codec = '', lang = 'und', name = '';
+                let k = bodyStart;
+                while (k < next - 1) {
+                    const cid = vint(k, true);
+                    const csz = cid && vint(k + cid.len, false);
+                    if (!cid || !csz) break;
+                    const vPos = k + cid.len + csz.len;
+                    const cEnd = vPos + csz.val;
+                    if (cEnd > next || cEnd < vPos) break;
+                    if (cid.val === 0x83 && csz.val === 1) trackType = u8[vPos];
+                    else if (cid.val === 0x86 && csz.val < 64) codec = dec.decode(u8.subarray(vPos, cEnd)).replace(/\0/g, '').trim();
+                    else if (cid.val === 0x22B59C && csz.val < 16) lang = dec.decode(u8.subarray(vPos, cEnd)).replace(/\0/g, '').trim();
+                    else if (cid.val === 0x536E && csz.val < 256) name = dec.decode(u8.subarray(vPos, cEnd)).replace(/\0/g, '').trim();
+                    k = cEnd;
                 }
-
-                if (trackType === 2) {
-                    tracks.audio.push({ codec, name: name || ('Ses (' + lang.toUpperCase() + ')'), lang });
-                } else if (trackType === 17) {
-                    tracks.subtitle.push({ codec, name: name || ('Altyazı (' + lang.toUpperCase() + ')'), lang });
-                }
+                if (trackType === 2) tracks.audio.push({ codec, name: name || ('Ses (' + lang.toUpperCase() + ')'), lang });
+                else if (trackType === 17) tracks.subtitle.push({ codec, name: name || ('Altyazı (' + lang.toUpperCase() + ')'), lang });
             }
-            p++;
+            p = next;
         }
         return tracks;
     }

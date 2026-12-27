@@ -1,15 +1,15 @@
 // Scores a subtitle against the video's speech (main process): the audio check behind "sync subtitles to audio".
 // A speech mask per 100 ms window is correlated with the cue times; the best shift and how clear it is come back.
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { spawn, execFile } = require('node:child_process');
-const { getBinaryPath } = require('./stream-server');
+const { getBinaryPath, restrictedInputArgs } = require('./stream-server');
 const { runPure } = require('./run-pure');
 const SubtitleEngine = require('./js/subtitle-engine.js');
 
 const WIN = 0.1;            // speech mask resolution, seconds
 const MASK_SECONDS = 1200;  // shortcut: only the first 20 min are analysed; enough for alignment
-const MASK_PIECE = 300;     // decoded side by side in pieces of this many seconds
 const toVtt = SubtitleEngine.srtToVtt;
 
 function cueTimes(vtt) {
@@ -25,11 +25,13 @@ function cueTimes(vtt) {
 
 // RNNoise speech model ("somnolent-hogwash", rnnoise-models; not subject to copyright).
 // ffmpeg can't read inside app.asar, so it ships as an extra resource like the binaries.
+let cachedModelDir;
 function modelDir() {
+    if (cachedModelDir !== undefined) return cachedModelDir;
     for (const d of [process.resourcesPath && path.join(process.resourcesPath, 'models'), path.join(__dirname, 'models')]) {
-        if (d && fs.existsSync(path.join(d, 'sh.rnnn'))) return d;
+        if (d && fs.existsSync(path.join(d, 'sh.rnnn'))) return (cachedModelDir = d);
     }
-    return null;
+    return (cachedModelDir = null);
 }
 
 // Speech activity mask, per 100 ms window: 1 where the voice band is louder than the file's
@@ -40,7 +42,7 @@ function modelDir() {
 // A local file path, or { url, referer, hls } for a stream from the browser extension: the host checks the
 // site's Referer, and such sites name HLS playlists and segments .txt/.jpg, which ffmpeg refuses by default
 function inputArgs(src) {
-    if (typeof src === 'string') return ['-i', src];
+    if (typeof src === 'string') return [...restrictedInputArgs(src), '-i', src];
     const a = [];
     if (src.referer) a.push('-headers', `Referer: ${src.referer}/\r\nOrigin: ${src.referer}\r\n`);
     // -f hls: ffmpeg won't detect a playlist named .txt by its content
@@ -48,74 +50,91 @@ function inputArgs(src) {
     return [...a, '-i', src.url];
 }
 
-function audioLead(filePath, audio = 0) {
+function audioTiming(filePath, audio, signal) {
     return new Promise((resolve) => {
-        execFile(getBinaryPath('ffprobe'), ['-v', 'error', '-select_streams', `a:${audio}`, '-show_entries', 'stream=start_time:format=start_time',
-            '-of', 'json', ...inputArgs(filePath)], { timeout: 30000 }, (err, stdout) => {
+        execFile(getBinaryPath('ffprobe'), ['-v', 'error', '-select_streams', `a:${audio}`, '-show_entries', 'stream=start_time:format=start_time,duration',
+            '-of', 'json', ...inputArgs(filePath)], { timeout: 30000, windowsHide: true, signal }, (err, stdout) => {
             try {
                 const d = JSON.parse(stdout);
                 const a = parseFloat(d.streams[0].start_time), f = parseFloat(d.format.start_time);
-                resolve(isFinite(a) && isFinite(f) ? a - f : 0);
-            } catch (e) { resolve(0); }
+                const duration = parseFloat(d.format.duration);
+                resolve({
+                    lead: isFinite(a) && isFinite(f) ? a - f : 0,
+                    seconds: duration > 0 ? Math.min(duration, MASK_SECONDS) : MASK_SECONDS
+                });
+            } catch { resolve({ lead: 0, seconds: MASK_SECONDS }); }
         });
     });
 }
 
 const maskCache = new Map();
+const activeMaskJobs = new Map();   // baseSrc -> Set<AbortController>
+function cancelOtherMasks(keepBase) {
+    for (const [base, controllers] of activeMaskJobs) {
+        if (base === keepBase) continue;
+        for (const c of controllers) c.abort();
+        activeMaskJobs.delete(base);
+    }
+}
+
 function speechMask(src, audio = 0) {
-    const filePath = (typeof src === 'string' ? src : src.url) + '|' + audio;   // cache key
+    const baseSrc = typeof src === 'string' ? src : src.url;
+    let version = '';   // a file replaced under the same name has other audio
+    try { const st = fs.statSync(baseSrc); version = `|${st.size}|${st.mtimeMs}`; } catch {}   // a stream URL has none
+    const filePath = baseSrc + '|' + audio + version;   // cache key
     if (maskCache.has(filePath)) return maskCache.get(filePath);
     if (maskCache.size >= 50) maskCache.delete(maskCache.keys().next().value);
-    const p = new Promise((resolve) => {
+    const jobAbort = new AbortController();
+    let set = activeMaskJobs.get(baseSrc);
+    if (!set) activeMaskJobs.set(baseSrc, set = new Set());
+    set.add(jobAbort);
+
+    const p = (async () => {
+        const { signal } = jobAbort;
+        const { lead, seconds } = await audioTiming(src, audio, signal);
+        if (signal.aborted || Math.abs(lead) >= seconds) return null;
         const dir = modelDir();
         const filter = (dir ? 'aresample=48000,arnndn=m=sh.rnnn,' : '') + 'highpass=f=300,lowpass=f=3400';
-        const lead = audioLead(src, audio);
-        // RNNoise runs on one core: the minutes are decoded as pieces side by side (a phone: 35 s -> ~8 s for 12 min)
-        const piece = (start) => new Promise((done) => {
-            const proc = spawn(getBinaryPath('ffmpeg'), ['-v', 'quiet', '-ss', String(start), '-t', String(MASK_PIECE), ...inputArgs(src), '-map', `0:a:${audio}`,
-                '-af', filter, '-ac', '1', '-ar', '8000', '-f', 's16le', 'pipe:1'], dir ? { cwd: dir } : undefined);
+        const buf = await new Promise((resolve) => {
+            const proc = spawn(getBinaryPath('ffmpeg'), ['-v', 'quiet', '-threads', '1', '-filter_threads', '1',
+                '-t', String(seconds), ...inputArgs(src), '-map', `0:a:${audio}`,
+                '-af', filter, '-ac', '1', '-ar', '8000', '-f', 's16le', 'pipe:1'],
+                { ...(dir ? { cwd: dir } : {}), windowsHide: true, signal, killSignal: 'SIGKILL' });
+            try { if (proc.pid) os.setPriority(proc.pid, os.constants.priority.PRIORITY_BELOW_NORMAL); } catch {}
             const chunks = [];
-            proc.stdout.on('data', c => chunks.push(c));
-            proc.on('error', () => done(null));
-            proc.on('close', () => done(Buffer.concat(chunks)));
+            const idle = setTimeout(() => proc.kill('SIGKILL'), 60000);
+            proc.stdout.on('data', c => { idle.refresh(); chunks.push(c); });
+            proc.on('error', () => { clearTimeout(idle); resolve(null); });
+            proc.on('close', code => {
+                clearTimeout(idle);
+                resolve(code === 0 && !signal.aborted ? Buffer.concat(chunks) : null);
+            });
         });
-        Promise.all(Array.from({ length: MASK_SECONDS / MASK_PIECE }, (_, i) => piece(i * MASK_PIECE))).then(async (pieces) => {
-            try {
-                if (pieces.includes(null)) return resolve(null);
-                // Every piece but the last fills its length, so each later one keeps its place in time. The
-                // first starts where the audio does (its lead): padded in front, the whole mask starts at 0.
-                const full = MASK_PIECE * 8000 * 2;
-                const last = pieces.map(b => b.length > 0).lastIndexOf(true);
-                const fit = (b, i) => {
-                    if (i === last) return b;
-                    const pad = Buffer.alloc(Math.max(0, full - b.length));
-                    return (i === 0 ? Buffer.concat([pad, b]).subarray(-full) : Buffer.concat([b, pad]).subarray(0, full));
-                };
-                let buf = Buffer.concat(pieces.slice(0, last + 1).map(fit));
-                if (buf.byteOffset % 2 !== 0) buf = Buffer.from(buf);
-                const samples = new Int16Array(buf.buffer, buf.byteOffset, Math.floor(buf.length / 2));
-                const w = 8000 * WIN;
-                const energy = [];
-                for (let i = 0; i + w <= samples.length; i += w) {
-                    let sum = 0;
-                    for (let j = i; j < i + w; j++) sum += samples[j] * samples[j];
-                    energy.push(Math.log10(1 + sum / w));
-                }
-                if (energy.length < 50) return resolve(null);
-                const sorted = [...energy].sort((a, b) => a - b);
-                const med = sorted[Math.floor(sorted.length * 0.5)], p90 = sorted[Math.floor(sorted.length * 0.9)];
-                const th = med + 0.4 * (p90 - med);
-                const mask = Uint8Array.from(energy, e => (e > th ? 1 : 0));
-                const shift = last > 0 ? 0 : Math.round((await lead) / WIN);   // more pieces: already placed from 0
-                if (shift > 0) { const padded = new Uint8Array(mask.length + shift); padded.set(mask, shift); return resolve(padded); }
-                resolve(shift < 0 ? mask.slice(-shift) : mask);
-            } catch {
-                resolve(null);
-            }
-        });
+        if (!buf || signal.aborted) return null;
+        const samples = new Int16Array(buf.buffer, buf.byteOffset, Math.floor(buf.length / 2));
+        const w = 8000 * WIN;
+        const energy = [];
+        for (let i = 0; i + w <= samples.length; i += w) {
+            let sum = 0;
+            for (let j = i; j < i + w; j++) sum += samples[j] * samples[j];
+            energy.push(Math.log10(1 + sum / w));
+        }
+        if (energy.length < 50) return null;
+        const sorted = [...energy].sort((a, b) => a - b);
+        const med = sorted[Math.floor(sorted.length * 0.5)], p90 = sorted[Math.floor(sorted.length * 0.9)];
+        const th = med + 0.4 * (p90 - med);
+        const mask = Uint8Array.from(energy, e => (e > th ? 1 : 0));
+        const shift = Math.round(lead / WIN);
+        if (shift > 0) { const padded = new Uint8Array(mask.length + shift); padded.set(mask, shift); return padded; }
+        return shift < 0 ? mask.slice(-shift) : mask;
+    })().catch(() => null).finally(() => {
+        const cur = activeMaskJobs.get(baseSrc);
+        if (cur) { cur.delete(jobAbort); if (!cur.size) activeMaskJobs.delete(baseSrc); }
     });
     maskCache.set(filePath, p);
-    p.then(v => { if (!v) maskCache.delete(filePath); });
+    const discard = () => { if (maskCache.get(filePath) === p) maskCache.delete(filePath); };
+    jobAbort.signal.addEventListener('abort', discard, { once: true });
+    p.then(v => { if (!v) discard(); });
     return p;
 }
 
@@ -125,23 +144,43 @@ function speechMask(src, audio = 0) {
 function alignScore(mask, cues, maxShift = 1200) {
     const n = mask.length;
     const fit = (k) => {
-        const idx = [];
+        let idxLen = 0;
         const seen = new Uint8Array(n);
         for (const [a, b] of cues) {
-            for (let i = Math.max(0, Math.floor(a * k / WIN)); i < Math.min(n, Math.ceil(b * k / WIN)); i++) {
-                if (!seen[i]) { seen[i] = 1; idx.push(i); }
+            const start = Math.max(0, Math.floor(a * k / WIN));
+            const end = Math.min(n, Math.ceil(b * k / WIN));
+            for (let i = start; i < end; i++) {
+                if (!seen[i]) { seen[i] = 1; idxLen++; }
             }
         }
-        if (idx.length < 20) return null;
-        const hitsAt = (s) => { let h = 0; for (const i of idx) { const j = i + s; if (j >= 0 && j < n && mask[j]) h++; } return h / idx.length; };
+        if (idxLen < 20) return null;
+        const idx = new Int32Array(idxLen);
+        for (let i = 0, p = 0; i < n; i++) if (seen[i]) idx[p++] = i;
+        const invLen = 1 / idxLen;
+
+        // idx is strictly sorted ascending: maintain [lo, hi) where 0 <= idx[p] + s < n without inner bounds branches
+        let lo = 0, hi = idxLen;
+        while (lo < idxLen && idx[lo] - maxShift < 0) lo++;
+        while (hi > 0 && idx[hi - 1] - maxShift >= n) hi--;
+
         const curve = new Float64Array(2 * maxShift + 1);
         let best = { shift: 0, score: -1 };
-        for (let s = -maxShift; s <= maxShift; s++) { const sc = curve[s + maxShift] = hitsAt(s); if (sc > best.score) best = { shift: s, score: sc }; }
+        for (let s = -maxShift; s <= maxShift; s++) {
+            while (lo > 0 && idx[lo - 1] + s >= 0) lo--;
+            while (hi > 0 && idx[hi - 1] + s >= n) hi--;
+            let h = 0;
+            for (let p = lo; p < hi; p++) if (mask[idx[p] + s]) h++;
+            const sc = curve[s + maxShift] = h * invLen;
+            if (sc > best.score) best = { shift: s, score: sc };
+        }
         // margin: lead over the best shift more than 2 s away; small margin = ambiguous fit
         let runnerUp = 0;
         for (let s = -maxShift; s <= maxShift; s++) if (Math.abs(s - best.shift) > 20) runnerUp = Math.max(runnerUp, curve[s + maxShift]);
         let atZero = 0;
-        if (k === 1) for (let s = -3; s <= 3; s++) atZero = Math.max(atZero, hitsAt(s));
+        if (k === 1) {
+            const r = Math.min(3, maxShift);
+            for (let s = -r; s <= r; s++) atZero = Math.max(atZero, curve[s + maxShift]);
+        }
         return { scale: k, offset: best.shift * WIN, score: best.score, margin: best.score - runnerUp, atZero };
     };
     const base = fit(1);
@@ -155,9 +194,6 @@ function alignScore(mask, cues, maxShift = 1200) {
     if (best !== base && !(best.score > base.score * 1.15 && best.score - base.score > 0.05)) best = base;
     return { ...best, atZero: base.atZero };
 }
-
-// The shift found for a subtitle can be trusted: a clear lead, or both halves agreeing on it
-const sureFit = (a) => !!a && (a.margin >= 0.05 || a.agree === true);
 
 async function scoreSubtitle(filePath, vtt, audio = 0) {
     const mask = filePath ? await speechMask(filePath, audio) : null;
@@ -178,4 +214,4 @@ ${alignScore}`, 'alignScore', [mask, cues]);
     return fit;
 }
 
-module.exports = { scoreSubtitle, inputArgs, alignScore, cueTimes, toVtt };
+module.exports = { scoreSubtitle, cancelOtherMasks, inputArgs, alignScore, cueTimes, toVtt };

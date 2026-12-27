@@ -46,6 +46,16 @@ test('keeps line breaks and i/b/u, drops font tags and ASS overrides, {\\an8} go
     assert.strictEqual(b.line, '10%');
 });
 
+test('"<" and "&" in a line are text: kept in memory, coded in the written VTT, the same after reading back', () => {
+    const text = 'I <3 you, 1 < 2 & 3 > 2\n<i>Q&A</i>';
+    const [c] = S.parseVttCues('00:00:01,000 --> 00:00:02,000\n' + text + '\n');
+    assert.strictEqual(c.text, text);
+    const vtt = S.generateVtt([c]);
+    assert.match(vtt, /I &lt;3 you, 1 &lt; 2 &amp; 3 > 2\n<i>Q&amp;A<\/i>/);
+    assert.strictEqual(S.parseVttCues(vtt)[0].text, text);
+    assert.strictEqual(S.parseVttCues('00:01.000 --> 00:02.000\n<v Ann><00:01.500>Hi</v>\n')[0].text, 'Hi');
+});
+
 test('WebVTT header, NOTE blocks, cue ids and settings are not dialogue', () => {
     const cues = S.parseVttCues('WEBVTT\n\nNOTE written by hand\n\nintro\n00:00:01.000 --> 00:00:02.000 align:start line:0\nHello\n');
     assert.deepStrictEqual(cues.map(c => [c.startTime, c.endTime, c.text]), [[1, 2, 'Hello']]);
@@ -65,9 +75,11 @@ test('generated VTT reads back with the same text and millisecond times', () => 
     assert.deepStrictEqual(back.map(c => [c.startTime, c.endTime, c.text]), [[1.005, 3600.001, 'Bir\nİki']]);
 });
 
-test('manual sync moves every line and never below zero', () => {
-    const cues = S.adjustSync([{ startTime: 1, endTime: 2 }, { startTime: 10, endTime: 11 }], -1.5);
-    assert.deepStrictEqual(cues.map(c => [c.startTime, c.endTime]), [[0, 0.5], [8.5, 9.5]]);
+test('manual sync moves every line, and shifting back restores the first ones', () => {
+    const cues = S.adjustSync([{ startTime: 1, endTime: 2, text: 'a' }, { startTime: 10, endTime: 11, text: 'b' }], -1.5);
+    assert.match(S.generateVtt(cues), /00:00:00\.000 --> 00:00:00\.500[\s\S]*00:00:08\.500 --> 00:00:09\.500/);
+    S.adjustSync(cues, 1.5);
+    assert.deepStrictEqual(cues.map(c => [c.startTime, c.endTime]), [[1, 2], [10, 11]]);
 });
 
 test('YouTube json3 captions become one cue per line, each ending when the next starts', () => {
@@ -82,4 +94,13 @@ test('YouTube json3 captions become one cue per line, each ending when the next 
     assert.deepStrictEqual(cues.map(c => [c.startTime, c.endTime]), [[1, 3], [3, 4]]);
     assert.strictEqual(cues[0].text, '>> Ben de');
     assert.match(vtt, /a &lt; b &amp; c/);
+});
+
+test('invalid intervals are skipped, line positions survive a round trip', () => {
+    for (const range of ['bad --> 00:03.000', '00:01.000 --> 00:60.000', '00:02 --> 00:02', '00:05 --> 00:04']) {
+        assert.deepStrictEqual(S.parseVttCues(range + '\nText'), []);
+    }
+    const cues = S.parseVttCues('00:01.000 --> 00:03.000 align:start line:10%\nSign');
+    assert.strictEqual(cues[0].line, '10%');
+    assert.deepStrictEqual(S.parseVttCues(S.generateVtt(cues)), cues);
 });

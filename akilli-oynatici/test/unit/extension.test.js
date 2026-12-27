@@ -1,9 +1,9 @@
-// Browser extension: which captured stream it opens, and which domain its Referer rule covers.
+// Browser extension: which captured stream it opens, and what it hands to the desktop app.
 const { test } = require('node:test');
 const assert = require('node:assert');
 const { spawn } = require('node:child_process');
 const path = require('node:path');
-const { pickStream, rootDomain, isYouTubeVideo, buildDesktopUrl } = require('../../../video-aggregator-extension/shared.js');
+const { pickStream, isYouTubeVideo, findVideo, buildDesktopUrl } = require('../../../video-aggregator-extension/shared.js');
 const HOST = path.resolve(__dirname, '../../../video-aggregator-extension/native-host/host.js');
 const { pick } = require(HOST);
 
@@ -18,6 +18,62 @@ test('extension picks the HLS master playlist over media playlists and MP4s', ()
     // no master: the tallest media playlist, even if an older one
     const media = [{ url: 'https://cdn.x.com/v/1080/a.m3u8', type: 'hls' }, { url: 'https://cdn.x.com/v/360p.m3u8', type: 'hls' }, { url: 'https://cdn.x.com/v/seg-2024.m3u8', type: 'hls' }];
     assert.strictEqual(pickStream(media).url, 'https://cdn.x.com/v/1080/a.m3u8');
+    // digits inside a longer number are not a resolution
+    const id = [{ url: 'https://cdn.x.com/v/720p.m3u8', type: 'hls' }, { url: 'https://cdn.x.com/v/1080123/360p.m3u8', type: 'hls' }];
+    assert.strictEqual(pickStream(id).url, 'https://cdn.x.com/v/720p.m3u8');
+});
+
+test('index.m3u8 is used for masters and for each quality: the master above them, else the tallest, never the audio', () => {
+    const L = (...paths) => paths.map(p => ({ url: 'https://cdn.x.com/v/' + p + '?t=a/b', type: 'hls' }));
+    const name = (...paths) => new URL(pickStream(L(...paths)).url).pathname.slice(3);
+    assert.strictEqual(name('master.m3u8', '1080p/index.m3u8', '360p/index.m3u8'), 'master.m3u8');
+    assert.strictEqual(name('1080p/index.m3u8', '360p/index.m3u8'), '1080p/index.m3u8');
+    assert.strictEqual(name('index.m3u8', '1080p/index.m3u8', '360p/index.m3u8'), 'index.m3u8');
+    assert.strictEqual(name('720/index.m3u8', '1080p/stream.m3u8'), '1080p/stream.m3u8');
+    assert.strictEqual(name('0/index.m3u8', 'audio/index.m3u8'), '0/index.m3u8');
+    assert.strictEqual(name('1080p/index.m3u8', 'audio/master.m3u8'), '1080p/index.m3u8');
+    assert.strictEqual(name('film.1080p/playlist.m3u8', 'film.1080p/chunklist_b500.m3u8'), 'film.1080p/playlist.m3u8');
+});
+
+test('capture ignores errors and redirects, and slow MP4 checks cannot block tabs or outlive navigation', async () => {
+    const event = { addListener() {} }, noop = async () => {};
+    let capture, navigate;
+    const data = {};
+    const chrome = {
+        webRequest: { onHeadersReceived: { addListener(fn) { capture = fn; } } },
+        tabs: { onUpdated: { addListener(fn) { navigate = fn; } }, onRemoved: event },
+        storage: { session: { get: async () => structuredClone(data), set: async v => Object.assign(data, v) },
+            local: { get: async () => ({ pageButton: false }) } },
+        action: { setBadgeText: noop, setBadgeBackgroundColor: noop, setBadgeTextColor: noop },
+        declarativeNetRequest: { updateSessionRules: noop }, runtime: { onMessage: event, onInstalled: event },
+        commands: { onCommand: event }, contextMenus: { onClicked: event }
+    };
+    let finish;
+    const pending = new Promise(resolve => { finish = resolve; });
+    const script = require('node:fs').readFileSync(path.join(path.dirname(HOST), '../background.js'), 'utf8');
+    require('node:vm').runInNewContext(script, { chrome, importScripts() {}, URL, AbortSignal, fetch: () => pending });
+    const send = (tabId, name, statusCode) => capture({ tabId, url: 'https://cdn.example/' + name, statusCode });
+    const drain = () => new Promise(resolve => setImmediate(resolve));
+    send(1, 'old.m3u8', 200);
+    send(1, 'slow.mp4', 206);
+    navigate(1, { status: 'loading' });
+    send(2, 'master.m3u8', 404);
+    send(2, 'redirect.m3u8', 302);
+    send(2, 'good.m3u8', 200);
+    await drain();
+    assert.ok(!data.tabVideoUrls[1]);
+    assert.deepStrictEqual(Array.from(data.tabVideoUrls[2], v => v.url), ['https://cdn.example/good.m3u8']);
+    send(1, 'new.mp4', 206);
+    finish({ ok: false });
+    await drain();
+    assert.deepStrictEqual(Array.from(data.tabVideoUrls[1], v => v.url), ['https://cdn.example/new.mp4']);
+    // The address changes without a load: a video fetched just before stays, an old one goes
+    data.tabVideoUrls[2][0].ts -= 60000;
+    send(2, 'next.m3u8', 200);
+    await drain();
+    navigate(2, { url: 'https://site.example/episode-2' });
+    await drain();
+    assert.deepStrictEqual(Array.from(data.tabVideoUrls[2], v => v.url), ['https://cdn.example/next.m3u8']);
 });
 
 test('extension picks the biggest MP4, not the latest (a short ad)', () => {
@@ -29,19 +85,16 @@ test('extension picks the biggest MP4, not the latest (a short ad)', () => {
     assert.strictEqual(pickStream([]), null);
 });
 
-test('Referer rule domain keeps country second levels', () => {
-    assert.strictEqual(rootDomain('cdn1.site.com'), 'site.com');
-    assert.strictEqual(rootDomain('cdn.site.com.tr'), 'site.com.tr');
-    assert.strictEqual(rootDomain('a.b.co.uk'), 'b.co.uk');
-    assert.strictEqual(rootDomain('cdn.site.tv'), 'site.tv');
-    assert.strictEqual(rootDomain('10.0.0.5'), '10.0.0.5');
-});
-
 test('YouTube video pages go to the native helper, other YouTube pages do not', () => {
     for (const u of ['https://www.youtube.com/watch?v=abc', 'https://m.youtube.com/watch?v=abc&t=5', 'https://www.youtube.com/shorts/abc', 'https://youtu.be/abc'])
         assert.ok(isYouTubeVideo(u), u);
     for (const u of ['https://www.youtube.com/', 'https://www.youtube.com/results?search_query=x', 'https://notyoutube.com/watch?v=abc', 'https://youtu.be/', 'x'])
         assert.ok(!isYouTubeVideo(u), u);
+});
+
+// shared.js alone, without youtube.js, is what the store package has
+test('Chrome Web Store edition: a YouTube page gives a message, not a video', async () => {
+    assert.deepStrictEqual(await findVideo({ url: 'https://www.youtube.com/watch?v=abc' }), { error: 'YouTube videoları açılamıyor.' });
 });
 
 test('YouTube helper prefers the HLS master over muxed and video-only files', () => {
@@ -63,6 +116,7 @@ test('YouTube helper picks Turkish captions first, in json3', () => {
     assert.deepStrictEqual(sub({ live_chat: j('chat') }, { 'tr-orig': j('asr'), tr: j('mt') }), { url: 'asr.json3', label: 'Türkçe (otomatik)' });
     assert.deepStrictEqual(sub({ live_chat: j('chat'), en: j('en') }, { tr: j('mt') }), { url: 'mt.json3', label: 'Türkçe (otomatik çeviri)' });
     assert.deepStrictEqual(sub({ en: j('en') }, {}), { url: 'en.json3', label: 'en' });
+    assert.deepStrictEqual(sub({ fr: [j('fr')[0]], en: j('en') }, {}), { url: 'en.json3', label: 'en' });
     assert.strictEqual(sub({ live_chat: j('chat') }, {}), null);
 });
 
@@ -136,4 +190,62 @@ test('buildDesktopUrl encodes stream URL, site referer, title and YouTube subtit
 test('buildDesktopUrl prefers the origin that loaded the stream (embedded player) over the page', () => {
     const u = new URL(buildDesktopUrl({ url: 'https://anime.example/ep/1', title: 'x' }, 'https://cdn.example/v.m3u8', 'hls', null, 'https://player.example'));
     assert.strictEqual(u.searchParams.get('referer'), 'https://player.example');
+});
+
+test('a parent playlist only beats the highest stream when it actually lists variants', async () => {
+    const streams = ['index.m3u8', '1080p/video.m3u8'].map(p => ({ type: 'hls', url: 'https://cdn.example/' + p }));
+    let manifest = '#EXTM3U\n#EXTINF:4,\npart.ts', rules;
+    const chrome = { runtime: { id: 'test' }, storage: { session: { get: async () => ({ tabVideoUrls: { 1: streams } }) } },
+        declarativeNetRequest: { updateSessionRules: async r => { rules = r.addRules; } } };
+    const script = require('node:fs').readFileSync(path.join(path.dirname(HOST), '../shared.js'), 'utf8');
+    const find = require('node:vm').runInNewContext(script + '\nfindVideo', {
+        chrome, URL, AbortSignal, fetch: async () => ({ ok: true, text: async () => manifest })
+    });
+    const tab = { id: 1, url: 'https://page.example/' };
+    assert.strictEqual(await find(tab), streams[1]);
+    manifest = '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=123\n1080p/video.m3u8';
+    assert.strictEqual(await find(tab), streams[0]);
+    assert.strictEqual(rules.length, 0);
+});
+
+test('overlapping HLS probes each keep their site rule until the response arrives', async () => {
+    const tabs = [{ id: 1, url: 'https://first.example/' }, { id: 2, url: 'https://second.example/' }];
+    const urls = ['https://cdn.example/first/720p.m3u8', 'https://cdn.example/second/720p.m3u8'];
+    const tabVideoUrls = {
+        1: [{ type: 'hls', url: urls[0] }],
+        2: [{ type: 'hls', url: urls[1] }]
+    };
+    const firstStarted = Promise.withResolvers();
+    const releaseFirst = Promise.withResolvers();
+    const observed = [];
+    let referer = '';
+    const chrome = {
+        runtime: { id: 'test' },
+        storage: { session: { get: async () => ({ tabVideoUrls }) } },
+        declarativeNetRequest: { updateSessionRules: async ({ addRules }) => {
+            referer = addRules[0]?.action.requestHeaders[0].value || '';
+        } }
+    };
+    const script = require('node:fs').readFileSync(path.join(path.dirname(HOST), '../shared.js'), 'utf8');
+    const find = require('node:vm').runInNewContext(script + '\nfindVideo', {
+        chrome, URL, AbortSignal,
+        fetch: async url => {
+            if (url.includes('/first/')) {
+                firstStarted.resolve();
+                await releaseFirst.promise;
+            }
+            observed.push([url, referer]);
+            return { ok: true, text: async () => '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=123\n720p.m3u8' };
+        }
+    });
+    const first = find(tabs[0]);
+    await firstStarted.promise;
+    const second = find(tabs[1]);
+    await new Promise(setImmediate);
+    releaseFirst.resolve();
+    const results = await Promise.all([first, second]);
+    const masters = urls.map(url => url.replace('720p.m3u8', 'master.m3u8'));
+    assert.deepStrictEqual(results.map(r => r.url), masters);
+    assert.deepStrictEqual(observed, [[masters[0], tabs[0].url], [masters[1], tabs[1].url]]);
+    assert.strictEqual(referer, '');
 });

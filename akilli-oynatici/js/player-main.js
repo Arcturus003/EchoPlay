@@ -43,7 +43,7 @@
     let videoSrc = urlParams.get('video') || urlParams.get('src') || ''; 
     // The browser extension passes the page title, which names the show better than a CDN URL
     const pageTitle = urlParams.get('tabTitle') || '';
-    let currentMeta = videoSrc ? detectVideoMetadata(pageTitle || videoSrc) : { displayTitle: "Video Bekleniyor...", title: "", season: null, episode: null, imdb: null };
+    let currentMeta = videoSrc ? detectVideoMetadata(pageTitle || videoSrc) : { displayTitle: "Video Bekleniyor...", title: "", season: null, episode: null };
 
     if (videoSrc) {
         document.getElementById('splashScreen').style.display = 'none';
@@ -100,22 +100,11 @@
         });
     }
 
-    // A master with separate audio (dub / original): offer the choice, and start on the language picked before
-    function onHlsAudioTracks(tracks, hls) {
-        if (window.hlsInstance !== hls) return;
-        const audio = tracks.map((t, i) => ({ title: t.name || '', language: t.lang || '', isSupported: true, audioIndex: i, hls: true }));
-        updateTrackMenus({ audioTracks: audio, subtitleTracks: [] }, currentLocalVideoPath);
-        // hls.js starts on the playlist's DEFAULT rendition (often the dub)
-        activeAudioTrackIndex = Math.max(0, hls.audioTrack);
-        document.querySelectorAll('#audioTracksList .menu-btn').forEach((b, i) => b.classList.toggle('active', i === activeAudioTrackIndex));
-        const pref = window.preferredAudioTrack && preferredAudioTrack(audio);
-        if (pref) switchAudioTrack(pref, audio.indexOf(pref), true);
-    }
-
     // =========================================================================
     // 3. Subtitles: search, download and parsing
     // =========================================================================
     let parsedDialogues = [];
+    let subtitlePick = 0;     // goes up with every subtitle choice: a slow extraction or sync for an older one is dropped
     let currentSubFile = '';  // a subtitle file the user loaded from disk (its path on desktop), '' for any other
     const syncRemoveBtn = () => { document.getElementById('removeSubBtn').hidden = !currentSubFile; };
 
@@ -125,12 +114,22 @@
     // The shift set on the subtitle (G/H, smart sync), if the same subtitle is loaded again
     function applySavedShift(saved) {
         if (subSignature() !== saved.sig) return;
+        const stretch = (saved.scale || 1) / subtitleScale;
+        if (stretch !== 1) stretchSubtitle(stretch);
         const d = saved.offset - subtitleSyncOffset;
-        if (Math.abs(d) >= 0.05) adjustSubtitleSync(d);
+        if (stretch !== 1 || Math.abs(d) >= 0.05) adjustSubtitleSync(d);
     }
     let currentSubtitleMode = 'off'; // Başlangıçta kapalı (kullanıcı isterse açar)
 
-    let subtitleSyncOffset = 0;
+    // What was done to the loaded subtitle: its time t shows at t * subtitleScale + subtitleSyncOffset
+    let subtitleSyncOffset = 0, subtitleScale = 1;
+    function resetSubtitleShift() { subtitleSyncOffset = 0; subtitleScale = 1; }
+    // Frame-rate mismatch; the caller shifts afterwards, which also redraws the cues
+    function stretchSubtitle(k) {
+        for (const c of parsedDialogues) { c.startTime *= k; c.endTime *= k; }
+        subtitleSyncOffset *= k;
+        subtitleScale *= k;
+    }
 
     function adjustSubtitleSync(deltaSeconds) {
         if (!parsedDialogues || parsedDialogues.length === 0) return;
@@ -146,9 +145,10 @@
 
     // A new video starts without the last one's subtitle (features.js also stops the ASS renderer here)
     function resetSubtitles() {
+        subtitlePick++;
         window.echoHooks.onResetSubtitles && window.echoHooks.onResetSubtitles();
         parsedDialogues = [];
-        subtitleSyncOffset = 0;
+        resetSubtitleShift();
         currentSubFile = '';
         syncRemoveBtn();
         for (const t of video.textTracks) t.mode = 'disabled';
@@ -161,7 +161,7 @@
         if (window.echoHooks.onApplySubtitle && window.echoHooks.onApplySubtitle(isSyncAdjustment)) return;
         if (!isSyncAdjustment) {
             parsedDialogues = SubtitleEngine.parseVttCues(vttText);
-            subtitleSyncOffset = 0;
+            resetSubtitleShift();
                 currentSubFile = '';
             syncRemoveBtn();
         }
@@ -176,6 +176,7 @@
             const json = await (await fetch(ytSub)).json();
             if (src !== videoSrc || parsedDialogues.length) return;
             applySubtitle(SubtitleEngine.youtubeJson3ToVtt(json), urlParams.get('ytSubLabel') || 'YouTube');
+            currentSubtitleMode = 'auto';
             showFeedback(`<i class="ph-bold ph-subtitles"></i> YouTube altyazısı: ${escapeHtml(urlParams.get('ytSubLabel') || '')} (${parsedDialogues.length} diyalog)`, window.innerWidth / 2);
         } catch (e) { console.warn('YouTube altyazısı alınamadı:', e); }
     }
@@ -186,6 +187,7 @@
     }
 
     function setSubtitleMode(mode, btnElement) {
+        subtitlePick++;
         window.echoHooks.onSubtitleMode && window.echoHooks.onSubtitleMode(mode);
         currentSubtitleMode = mode;
         document.getElementById('subtitleTracksList').querySelectorAll('.menu-btn').forEach(b => b.classList.remove('active'));
@@ -215,16 +217,14 @@
     const subFileInput = document.getElementById('subFileInput');
     uploadSubBtn.addEventListener('click', (e) => { e.stopPropagation(); subFileInput.click(); });
     // A subtitle file from disk. source: its path on desktop (remembered for the video), else its name
-    function loadSubtitleFile(buffer, name, source, quiet) {
+    // Resolves to false when another subtitle or video was chosen while an ASS file was starting
+    async function loadSubtitleFile(buffer, name, source, quiet) {
+        const pick = ++subtitlePick;
         // Same decoder for every subtitle: UTF-16 BOM, UTF-8, else Windows-1254
-        let content = SubtitleEngine.decodeBuffer(buffer);
+        const content = SubtitleEngine.decodeBuffer(buffer);
         if (/\.(ass|ssa)$/i.test(name) && window.EchoAss) {
-            EchoAss.load(content, name);
+            if (!(await EchoAss.load(content, name)) || pick !== subtitlePick) return false;
         } else {
-            if (name.toLowerCase().endsWith('.srt')) {
-                content = content.replace(/(\d{2}:\d{2}:\d{2}),(\d{3})/g, '$1.$2');
-                content = "WEBVTT\n\n" + content;
-            }
             currentSubtitleMode = 'auto';
             applySubtitle(content, 'Özel Altyazı');
         }
@@ -232,9 +232,10 @@
         syncRemoveBtn();
         document.getElementById('subtitleTracksList').querySelectorAll('.menu-btn').forEach(b => b.classList.remove('active'));
         uploadSubBtn.classList.add('active');
-        if (quiet) return;
+        if (quiet) return true;
         closeAllMenus();
         showFeedback(`<i class="ph-bold ph-upload-simple"></i> Altyazı yüklendi${parsedDialogues.length ? ` (${parsedDialogues.length} diyalog)` : ''}`, window.innerWidth / 2);
+        return true;
     }
     subFileInput.addEventListener('change', (e) => {
         const file = e.target.files[0];
@@ -247,28 +248,20 @@
     });
     // Reopening a video: the subtitle file loaded for it last time, read again from disk (true if it loaded)
     async function loadSavedSubtitleFile(filePath) {
-        const src = videoSrc;
+        const src = videoSrc, pick = subtitlePick;
         const buf = await window.electronAPI.readSubtitleFile(filePath).catch(() => null);
-        if (!buf || src !== videoSrc) return false;
-        loadSubtitleFile(buf, filePath.split(/[\\/]/).pop(), filePath, true);
-        return true;
+        if (!buf || src !== videoSrc || pick !== subtitlePick) return false;
+        return loadSubtitleFile(buf, filePath.split(/[\\/]/).pop(), filePath, true);
     }
     window.loadSavedSubtitleFile = loadSavedSubtitleFile;
     // Kaldır: the uploaded subtitle goes away, and the video forgets it
     document.getElementById('removeSubBtn').addEventListener('click', (e) => {
         e.stopPropagation();
-        window.echoHooks.onResetSubtitles && window.echoHooks.onResetSubtitles();
-        parsedDialogues = [];
-        subtitleSyncOffset = 0;
-        currentSubFile = '';
-        for (const t of video.textTracks) t.mode = 'disabled';
-        const track = document.getElementById('subtitleTrack');
-        if (track) track.remove();
+        resetSubtitles();
         currentSubtitleMode = 'off';
         document.querySelectorAll('#subtitleTracksList .menu-btn').forEach(b => b.classList.toggle('active', b.dataset.subMode === 'off'));
         uploadSubBtn.classList.remove('active');
         if (window.forgetSavedSubtitle) forgetSavedSubtitle();
-        syncRemoveBtn();
         showFeedback('<i class="ph-bold ph-x"></i> Altyazı kaldırıldı', window.innerWidth / 2);
     });
 
@@ -296,17 +289,17 @@
         });
     }
 
-    function updateTrackMenus(meta, filePath) {
+    function updateTrackMenus(meta, filePath, selected = 0) {
         currentLocalVideoPath = filePath || '';
         currentMediaTracks = meta || { audioTracks: [], subtitleTracks: [] };
-        activeAudioTrackIndex = 0;
+        activeAudioTrackIndex = selected;
 
         const audioList = document.getElementById('audioTracksList');
         const subList = document.getElementById('subtitleTracksList');
 
         if (!audioList || !subList) return;
 
-        setAudioBadge(meta && meta.audioTracks && meta.audioTracks[0]);
+        setAudioBadge(meta && meta.audioTracks && meta.audioTracks[selected]);
 
         // Ses Parçalarını Doldur: with one track there is nothing to pick, so the column is hidden
         const audioTracks = (meta && meta.audioTracks) || [];
@@ -376,7 +369,9 @@
             } else {
                 // Natively playing file: switch to the transmux stream at the same position
                 startTransmux(currentLocalVideoPath, currentMediaTracks, track.audioIndex, curTime);
+                const src = video.src;
                 video.addEventListener('loadedmetadata', () => {
+                    if (video.src !== src) return;
                     video.currentTime = curTime;
                     if (wasPaused) video.pause();
                 }, { once: true });
@@ -398,16 +393,16 @@
     window.markSubtitleButton = markSubtitleButton;
 
     async function selectEmbeddedSubtitle(sub, btnElement) {
+        const pick = ++subtitlePick;
         currentSubFile = '';
         syncRemoveBtn();
         if (window.echoHooks.onSelectEmbeddedSubtitle && await window.echoHooks.onSelectEmbeddedSubtitle(sub, btnElement)) return;
         if (window.electronAPI && typeof window.electronAPI.extractEmbeddedSubtitle === 'function' && currentLocalVideoPath) {
             showFeedback(`<i class="ph-bold ph-download-simple"></i> Altyazı ayıklanıyor: ${escapeHtml(sub.title)}`, window.innerWidth / 2);
-            const path = currentLocalVideoPath;
-            const vttText = await window.electronAPI.extractEmbeddedSubtitle(path, sub.subtitleIndex);
-            if (path !== currentLocalVideoPath) return;   // another video was opened meanwhile
+            const vttText = await window.electronAPI.extractEmbeddedSubtitle(currentLocalVideoPath, sub.subtitleIndex);
+            if (pick !== subtitlePick) return;   // another subtitle or video was chosen meanwhile
             if (vttText) {
-                        subtitleSyncOffset = 0;
+                resetSubtitleShift();
                 // Still 'off' from startup otherwise: the video-filter overlay (enhance.js) would draw nothing
                 currentSubtitleMode = 'auto';
                 window.applySubtitle(vttText, sub.title, false);
@@ -459,26 +454,27 @@
         if (!parsedDialogues || parsedDialogues.length === 0 || isScanningAudio || isSeekingLock) return;
         
         isScanningAudio = true;
-        isSeekingLock = true;
         
         const originalTime = video.currentTime;
+        // Another video or subtitle, or a shift by hand (G/H), meanwhile: the answer no longer fits
+        const source = syncSource(), pick = subtitlePick, shift = subtitleSyncOffset;
+        const outdated = () => source !== syncSource() || pick !== subtitlePick || shift !== subtitleSyncOffset;
         showFeedback('<i class="ph-bold ph-magnifying-glass"></i> İlk diyalog aranıyor...', window.innerWidth / 2);
         
         try {
             // Desktop: whole-file audio correlation instead of the first-burst guess
-            if (window.electronAPI && typeof window.electronAPI.scoreSubtitle === 'function' && syncSource()) {
-                const syncPath = syncSource();
+            if (window.electronAPI && typeof window.electronAPI.scoreSubtitle === 'function' && source) {
                 if (!currentLocalVideoPath) showFeedback('<i class="ph-bold ph-waveform"></i> Akışın sesi analiz ediliyor (ilk 20 dk)...', window.innerWidth / 2);
                 const vtt = SubtitleEngine.generateVtt(parsedDialogues);
-                let fit = await window.electronAPI.scoreSubtitle(syncPath, vtt, syncAudio());
-                if (syncPath !== syncSource()) return;
+                let fit = await window.electronAPI.scoreSubtitle(source, vtt, syncAudio());
+                if (outdated()) return;
                 // Every audio track follows the same picture. A weak answer on this one (measured: original English
                 // margin 0.003 where the Turkish dub gave 0.076 for the same subtitle): the other tracks may speak clearer
                 for (const t of currentMediaTracks.audioTracks || []) {
                     if ((fit && fit.margin >= 0.05) || t.audioIndex === syncAudio()) continue;
                     showFeedback(`<i class="ph-bold ph-waveform"></i> ${escapeHtml(t.title || 'Diğer ses')} parçasıyla deneniyor...`, window.innerWidth / 2);
-                    const f = await window.electronAPI.scoreSubtitle(syncPath, vtt, t.audioIndex);
-                    if (syncPath !== syncSource()) return;
+                    const f = await window.electronAPI.scoreSubtitle(source, vtt, t.audioIndex);
+                    if (outdated()) return;
                     if (f && (!fit || f.margin > fit.margin)) fit = f;
                 }
                 // The file is analysed as stored; the user's audio delay moves what is heard by that much
@@ -493,9 +489,12 @@
                     showFeedback(fit.agree === false
                         ? `<i class="ph-bold ph-question"></i> Altyazı bu sürümle kısım kısım kayıyor, tek kaydırma yetmez. Menüden başka bir altyazı deneyin.`
                         : `<i class="ph-bold ph-question"></i> Emin değilim, değiştirmedim (G/H ile elle ayarlayın)`, window.innerWidth / 2);
-                } else if (fit.scale !== 1 && !(window.EchoAss && EchoAss.active)) {
+                } else if (fit.scale !== 1 && window.EchoAss && EchoAss.active) {
+                    // libass draws from its own copy and takes only a shift: one can't fix a drift
+                    showFeedback(`<i class="ph-bold ph-warning"></i> Bu ASS altyazının hızı videoya uymuyor, değiştirmedim. Başka bir altyazı deneyin.`, window.innerWidth / 2);
+                } else if (fit.scale !== 1) {
                     // Frame-rate mismatch (e.g. 25 fps subtitle on a 23.976 fps video): stretch, then shift
-                    for (const c of parsedDialogues) { c.startTime *= fit.scale; c.endTime *= fit.scale; }
+                    stretchSubtitle(fit.scale);
                     adjustSubtitleSync(fit.offset);
                     showFeedback(`<i class="ph-bold ph-check-circle"></i> FPS farkı düzeltildi (x${fit.scale.toFixed(4)}, ${sign(fit.offset)}s)`, window.innerWidth / 2);
                 } else if (Math.abs(fit.offset) >= 0.5) {
@@ -507,7 +506,10 @@
                 return;
             }
 
-            const foundSpeechTime = await SpeechSyncEngine.findFirstDialogue(video, originalTime, 60);
+            isSeekingLock = true;   // this scan moves the playhead; the file analysis above doesn't, seeking stays free there
+            const scanned = videoSrc;
+            const foundSpeechTime = await SpeechSyncEngine.findFirstDialogue(video, originalTime, 60, () => scanned !== videoSrc);
+            if (outdated()) return;
 
             if (foundSpeechTime !== null) {
                 let targetSub = parsedDialogues.find(sub => sub.startTime >= originalTime);
@@ -604,8 +606,10 @@
 
         const wasPlaying = !video.paused;
         const initialTime = video.currentTime;
+        const source = videoSrc, changed = () => source !== videoSrc;   // another video opened meanwhile: leave it alone
         try {
-            const found = await SpeechSyncEngine.findSpeech(video, initialTime, direction === 'forward' ? 1.5 : -1.5, 25);
+            const found = await SpeechSyncEngine.findSpeech(video, initialTime, direction === 'forward' ? 1.5 : -1.5, 25, changed);
+            if (changed()) return;
             if (found.time !== null) {
                 video.currentTime = found.time;
                 const diff = Math.round(found.time - initialTime);
@@ -617,8 +621,10 @@
         } catch (err) {
             console.error("Ses tarama hatası:", err);
         } finally {
-            if (wasPlaying) video.play().catch(() => {});
-            else video.pause();
+            if (!changed()) {
+                if (wasPlaying) video.play().catch(() => {});
+                else video.pause();
+            }
             setTimeout(() => {
                 isScanningAudio = false;
                 isSeekingLock = false;
@@ -770,10 +776,32 @@
         checkStartVAD();
     });
 
+    let activeTransmux = null;
+    let transmuxDead = false;   // the stream's fetch failed (see visibilitychange below)
+    let lastTransmuxRetry = 0;
+    let openGeneration = 0;
+    let directFallback = false;
     let lastErrorToast = 0;   // a failed open can load twice (two errors): one toast is enough
     video.addEventListener('error', () => {
         if (video.error) {
             console.warn('Video oynatma hatası:', video.error);
+            // Zero-copy HEVC/AV1 in MSE failed on this hardware decoder: fall back immediately to GPU/CPU transcoding
+            if (activeTransmux && currentLocalVideoPath && currentMediaTracks
+                && !currentMediaTracks.needsVideoTranscode && currentMediaTracks.videoCodec && video.error.code >= 3) {
+                currentMediaTracks.forceVideoTranscode = true;
+                currentMediaTracks.needsVideoTranscode = true;
+                rebuildPipeline(video.currentTime);
+                showFeedback('<i class="ph-bold ph-lightning"></i> Video canlı dönüştürülüyor...', window.innerWidth / 2);
+                return;
+            }
+            // Chromium can fail to decode a track even minutes after a successful probe.
+            if (directFallback && !activeTransmux && video.error.code >= 3) {
+                directFallback = false;
+                currentMediaTracks.needsVideoTranscode ||= !/audio/i.test(video.error.message || '');
+                rebuildPipeline(video.currentTime, true);
+                showFeedback('<i class="ph-bold ph-lightning"></i> Video canlı çözümleniyor...', window.innerWidth / 2);
+                return;
+            }
             if (Date.now() - lastErrorToast < 2000) return;
             lastErrorToast = Date.now();
             // Android without all-files access: the file can't be read at all, so it isn't a codec problem
@@ -786,29 +814,57 @@
     // Video freeze watchdog. After many rapid seeks/pauses the GPU video decoder can get stuck: sound and
     // subtitles go on, the picture stays. Seeking only flushes that same decoder, so the freeze comes back at
     // the same scene; only a new media pipeline (what closing and reopening the file does) clears it.
-    // Counted are frames actually shown (requestVideoFrameCallback), not decoded ones: a stuck decoder can
-    // keep "decoding" frames that are all dropped or never reach the screen.
-    let freezeSnap = null, lastFreezeRecoverAt = 0, shownFrames = 0, frameCbHandle = 0;
-    const resetFreezeWatch = () => { freezeSnap = null; };
-    function watchShownFrames() {
-        if (!video.requestVideoFrameCallback) return;
-        if (frameCbHandle) video.cancelVideoFrameCallback(frameCbHandle);
-        const onFrame = () => { shownFrames++; frameCbHandle = video.requestVideoFrameCallback(onFrame); };
-        frameCbHandle = video.requestVideoFrameCallback(onFrame);
+    // Probes at most ONE presented frame per watchdog tick (1 Hz instead of 60 Hz JS wakeups) and stops while paused/hidden.
+    let freezeSnap = null, lastFreezeRecoverAt = 0, shownFrames = 0, frameCbHandle = 0, frameProbeArmed = false, freezeTimer = 0;
+    function armFrameProbe() {
+        if (!video.requestVideoFrameCallback || frameProbeArmed) return;
+        frameProbeArmed = true;
+        frameCbHandle = video.requestVideoFrameCallback(() => {
+            frameProbeArmed = false;
+            frameCbHandle = 0;
+            shownFrames++;
+        });
     }
-    watchShownFrames();
-    for (const ev of ['pause', 'seeking', 'seeked', 'emptied', 'loadedmetadata']) video.addEventListener(ev, resetFreezeWatch);
-    video.addEventListener('loadeddata', watchShownFrames);   // a new source must not leave the counter unarmed
+    function disarmFrameProbe() {
+        if (frameCbHandle && video.cancelVideoFrameCallback) video.cancelVideoFrameCallback(frameCbHandle);
+        frameCbHandle = 0;
+        frameProbeArmed = false;
+    }
+    const resetFreezeWatch = () => { freezeSnap = null; };
+    function stopFreezeWatch() {
+        freezeSnap = null;
+        if (freezeTimer) { clearInterval(freezeTimer); freezeTimer = 0; }
+    }
+    function startFreezeWatch() {
+        if (video.paused || video.ended || document.visibilityState !== 'visible') return;
+        armFrameProbe();
+        if (!freezeTimer) freezeTimer = setInterval(checkFreeze, 1000);
+    }
+    for (const ev of ['seeking', 'seeked', 'loadedmetadata']) video.addEventListener(ev, resetFreezeWatch);
+    for (const ev of ['pause', 'ended', 'emptied']) video.addEventListener(ev, () => { disarmFrameProbe(); stopFreezeWatch(); });
+    for (const ev of ['play', 'playing']) video.addEventListener(ev, startFreezeWatch);
+    video.addEventListener('loadeddata', () => { disarmFrameProbe(); armFrameProbe(); startFreezeWatch(); });
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') startFreezeWatch();
+        else { disarmFrameProbe(); stopFreezeWatch(); }
+    });
 
-    function rebuildPipeline(t) {
-        if (window.hlsInstance) { window.hlsInstance.recoverMediaError(); return; }
-        if (activeTransmux) {
-            const track = (currentMediaTracks.audioTracks || [])[activeAudioTrackIndex];
-            startTransmux(currentLocalVideoPath, currentMediaTracks, track ? track.audioIndex : 0);
+    function rebuildPipeline(t, fallback = false) {
+        if (!fallback && window.hlsInstance) { window.hlsInstance.recoverMediaError(); return; }
+        // Paused by the user, not just still loading: stay paused
+        const paused = !fallback && video.paused && video.played.length > 0;
+        if (activeTransmux || fallback) {
+            startTransmux(currentLocalVideoPath, currentMediaTracks, syncAudio(), t);
+            if (fallback && !t) return;   // let the normal resume seek win on first load
         } else {
             video.load();
         }
-        video.addEventListener('loadedmetadata', () => { video.currentTime = t; video.play().catch(() => {}); }, { once: true });
+        const src = video.src;
+        video.addEventListener('loadedmetadata', () => {
+            if (video.src !== src) return;
+            video.currentTime = t;
+            if (paused) video.pause(); else video.play().catch(() => {});
+        }, { once: true });
     }
 
     // The file's duration can run seconds past its last frame (stream-server videoEnd): end the video there
@@ -823,16 +879,17 @@
     });
 
     let freezeCheckBusy = false;
-    setInterval(async () => {
+    async function checkFreeze() {
         // Hidden/minimized windows present no frames at all: not a freeze
-        if (freezeCheckBusy || video.paused || video.ended || video.readyState < 2 || !video.videoWidth || isDraggingProgress
-            || isScanningAudio || document.visibilityState !== 'visible') {
+        if (freezeCheckBusy || video.paused || video.ended || video.seeking || video.readyState < 2 || !video.videoWidth
+            || isDraggingProgress || isScanningAudio || window.VideoEnhancer?.anime4kPreparing || document.visibilityState !== 'visible') {
             if (!freezeCheckBusy) freezeSnap = null;
             return;
         }
         const q = video.getVideoPlaybackQuality && video.getVideoPlaybackQuality();
         const decoded = q ? q.totalVideoFrames : 0;
         const frames = video.requestVideoFrameCallback ? shownFrames : (q ? q.totalVideoFrames - q.droppedVideoFrames : 0);
+        armFrameProbe();
         const t = video.currentTime;
         if (!freezeSnap || frames !== freezeSnap.frames || t < freezeSnap.t) {
             freezeSnap = { t, frames, decoded };
@@ -853,10 +910,12 @@
         }
         lastFreezeRecoverAt = Date.now();
         freezeSnap = null;
+        disarmFrameProbe();
         console.warn('[EchoPlay] Görüntü donması algılandı, oynatma hattı yeniden kuruluyor:', t.toFixed(2));
         if (window.VideoEnhancer && VideoEnhancer.anime4kActive) VideoEnhancer.anime4kFroze();
         rebuildPipeline(t);
-    }, 700);
+    }
+    startFreezeWatch();
 
     let codecCheckTimer = null;
     video.addEventListener('loadedmetadata', () => {
@@ -883,69 +942,86 @@
         return `${m}:${s < 10 ? '0' : ''}${s}`;
     }
 
-    // İlerleme Çubuğu Sürükleme
+    // İlerleme Çubuğu Sürükleme (Hibrit: doğrudan videoda canlı, ffmpeg akışında önizleme + bırakınca tek sarma)
     let isDraggingProgress = false;
     let wasPlayingBeforeDrag = false;
     let lastSeekTime = 0;
     let finalDragPos = 0;
+    let lastShownSec = -1, lastShownDur = -1;
+
+    function syncProgressUi() {
+        if (isDraggingProgress || !isFinite(video.duration) || video.duration <= 0) return;
+        const percent = (video.currentTime / video.duration) * 100;
+        progressBar.style.width = percent + '%';
+        const curSec = Math.floor(video.currentTime), durSec = Math.floor(video.duration);
+        if (curSec !== lastShownSec || durSec !== lastShownDur) {
+            lastShownSec = curSec;
+            lastShownDur = durSec;
+            timeDisplay.textContent = `${formatTime(curSec)} / ${formatTime(durSec)}`;
+        }
+    }
 
     function updateProgressFromEvent(e) {
         const rect = progressContainer.getBoundingClientRect();
-        const clientX = e.touches ? e.touches[0].clientX : e.clientX;
-        let pos = (clientX - rect.left) / rect.width;
+        let pos = (e.clientX - rect.left) / rect.width;
         pos = Math.max(0, Math.min(1, pos)); 
         progressBar.style.width = (pos * 100) + '%';
+        lastShownSec = -1;
         timeDisplay.textContent = `${formatTime(pos * video.duration)} / ${formatTime(video.duration)}`;
         finalDragPos = pos;
         return pos;
     }
 
-    function startDrag(e) {
+    progressContainer.addEventListener('pointerdown', (e) => {
         e.stopPropagation();
         // Only the main button seeks (a right click opened a menu and jumped too), and only once there is a length
-        if (e.button > 0 || !isFinite(video.duration)) return;
+        if (e.button > 0 || !e.isPrimary || !isFinite(video.duration)) return;
+        // Moves and the release arrive here wherever the pointer goes, also in the web's small window (another document)
+        progressContainer.setPointerCapture(e.pointerId);
         isDraggingProgress = true;
         wasPlayingBeforeDrag = !video.paused;
-        video.pause(); 
+        if (!activeTransmux) video.pause();
         const pos = updateProgressFromEvent(e);
-        if (e.type !== 'touchstart') video.currentTime = pos * video.duration;
-    }
-    progressContainer.addEventListener('mousedown', startDrag);
-    progressContainer.addEventListener('touchstart', startDrag, {passive: false});
-
-    function handleDragMove(e) {
-        if (isDraggingProgress) {
-            e.preventDefault(); 
-            const pos = updateProgressFromEvent(e);
-            const now = Date.now();
-            if (e.type === 'mousemove' && now - lastSeekTime > 250) {
-                video.currentTime = pos * video.duration;
-                lastSeekTime = now;
-            }
-        }
-    }
-    document.addEventListener('mousemove', handleDragMove);
-    document.addEventListener('touchmove', handleDragMove, {passive: false});
-
-    function stopDrag(e) {
-        if (isDraggingProgress) {
-            isDraggingProgress = false;
-            if (e && e.type === 'mouseup') updateProgressFromEvent(e);   // where the button was let go, not the last move
-            video.currentTime = finalDragPos * video.duration;
-            if (wasPlayingBeforeDrag) video.play(); 
-            resetIdleTimer();
-        }
-    }
-    document.addEventListener('mouseup', stopDrag);
-    document.addEventListener('touchend', stopDrag);
-
-    video.addEventListener('timeupdate', () => {
-        if (!isDraggingProgress) {
-            const percent = (video.currentTime / video.duration) * 100;
-            progressBar.style.width = percent + '%';
-            timeDisplay.textContent = `${formatTime(video.currentTime)} / ${formatTime(video.duration)}`;
+        window.echoShowPreview?.(e.clientX);
+        if (!activeTransmux && e.pointerType === 'mouse') {
+            video.currentTime = pos * video.duration;
+            lastSeekTime = Date.now();
         }
     });
+
+    progressContainer.addEventListener('pointermove', (e) => {
+        if (!isDraggingProgress) return;
+        const pos = updateProgressFromEvent(e);
+        window.echoShowPreview?.(e.clientX);
+        const now = Date.now();
+        if (!activeTransmux && e.pointerType === 'mouse' && now - lastSeekTime > 250) {
+            video.currentTime = pos * video.duration;
+            lastSeekTime = now;
+        }
+    });
+
+    function stopDrag(e) {
+        if (!isDraggingProgress) return;
+        isDraggingProgress = false;
+        if (e.type === 'pointerup') updateProgressFromEvent(e);   // where it was let go, not the last move
+        const target = finalDragPos * video.duration;
+        if (e.type === 'pointerup' && (activeTransmux || Math.abs(video.currentTime - target) >= 0.05)) {
+            video.currentTime = target;
+        }
+        if (e.type === 'pointercancel') syncProgressUi();
+        if (!progressContainer.matches(':hover')) window.echoHidePreview?.();
+        if (wasPlayingBeforeDrag && video.paused) video.play().catch(() => {});
+        resetIdleTimer();
+    }
+    progressContainer.addEventListener('pointerup', stopDrag);
+    progressContainer.addEventListener('pointercancel', stopDrag);
+
+    video.addEventListener('timeupdate', () => {
+        if (!isDraggingProgress && !videoWrapper.classList.contains('idle')) {
+            syncProgressUi();
+        }
+    });
+    for (const ev of ['pause', 'seeked', 'loadedmetadata']) video.addEventListener(ev, syncProgressUi);
 
     // Ses Kontrolleri
     function updateMuteIcon() {
@@ -1105,7 +1181,9 @@
         videoWrapper.classList.add('idle');
     }
     function resetIdleTimer() {
+        const wasIdle = videoWrapper.classList.contains('idle');
         videoWrapper.classList.remove('idle');
+        if (wasIdle) syncProgressUi();
         clearTimeout(idleTimer);
         if (!video.paused) {
             idleTimer = setTimeout(() => {
@@ -1193,7 +1271,7 @@
             if (hadAccess === false && has) location.reload();
             hadAccess = has;
         };
-        accessBtn.addEventListener('click', (e) => { e.stopPropagation(); filesApi.requestAllFilesAccess(); });
+        accessBtn.addEventListener('click', (e) => { e.stopPropagation(); filesApi.requestAllFilesAccess().then(check); });
         document.addEventListener('visibilitychange', () => { if (!document.hidden) check(); });   // back from Settings
         check();
     }
@@ -1213,14 +1291,15 @@
             const nextEp = currentEp + 1;
             
             let newSrc = videoSrc;
+            const padded = (old) => String(nextEp).padStart(old.length, '0');   // E09 -> E10, 007 -> 008
             
             // Zyapbot/OpenAni URL deseni için basit değiştirme (/1/1-... -> /1/2-...)
             const aniMatch = newSrc.match(/\/(\d+)\/(\d+)-/);
             if (aniMatch) {
-                newSrc = newSrc.replace(`/${aniMatch[1]}/${aniMatch[2]}-`, `/${aniMatch[1]}/${nextEp}-`);
+                newSrc = newSrc.replace(`/${aniMatch[1]}/${aniMatch[2]}-`, `/${aniMatch[1]}/${padded(aniMatch[2])}-`);
             } else {
                 // Klasik isim değiştirme
-                newSrc = newSrc.replace(new RegExp(`([eE_\\.-])(0*)${currentEp}\\b`), `$1$2${nextEp}`);
+                newSrc = newSrc.replace(new RegExp(`([eE_\\.-])(0*${currentEp})\\b`), (m, sep, old) => sep + padded(old));
             }
             
             // URL'deki query parametrelerini güncelle (s=1&e=1 -> s=1&e=2 vb.)
@@ -1229,7 +1308,14 @@
             if (url.searchParams.has('episode')) url.searchParams.set('episode', nextEp);
             if (url.searchParams.has('b')) url.searchParams.set('b', nextEp);
             if (url.searchParams.has('bolum')) url.searchParams.set('bolum', nextEp);
-            if (url.searchParams.has('src') || url.searchParams.has('video')) {
+            const srcInUrl = url.searchParams.has('src') || url.searchParams.has('video');
+            // Nothing to change (always so on desktop, where the page's address doesn't name the video):
+            // going there would only reload this one, or drop it
+            if (srcInUrl ? newSrc === videoSrc : url.href === window.location.href) {
+                showFeedback('<i class="ph-bold ph-warning"></i> Sonraki bölüm bulunamadı', window.innerWidth / 2);
+                return;
+            }
+            if (srcInUrl) {
                 url.searchParams.set(url.searchParams.has('video') ? 'video' : 'src', newSrc);
             }
             
@@ -1245,13 +1331,15 @@
     function showFeedback(htmlContent, x) {
         const fb = document.createElement('div');
         fb.className = 'tap-feedback';
+        fb.setAttribute('role', 'status');   // screen readers read it out
         fb.innerHTML = htmlContent;
         fb.style.left = x + 'px';
         // A newer message in the same spot replaces the one still fading there: stacked, neither could be read
         videoWrapper.querySelectorAll('.tap-feedback').forEach(o => { if (o.style.left === fb.style.left) o.remove(); });
         videoWrapper.appendChild(fb);
-        setTimeout(() => { fb.style.opacity = '0'; }, 500);
-        setTimeout(() => { fb.remove(); }, 1000);
+        const ms = Math.max(500, fb.textContent.length * 50);   // time to read it
+        setTimeout(() => { fb.style.opacity = '0'; }, ms);
+        setTimeout(() => { fb.remove(); }, ms + 500);
     }
 
     // Tam Ekran & PiP
@@ -1281,8 +1369,18 @@
             const home = videoWrapper.parentNode, next = videoWrapper.nextSibling;
             pw.document.body.appendChild(videoWrapper);
             pw.document.body.classList.add('mini');
+            // The player's elements now live in the small window's document: lookups by id or selector must reach them there
+            const lookups = ['getElementById', 'querySelector', 'querySelectorAll'];
+            for (const m of lookups) document[m] = (q) => {
+                const here = Document.prototype[m].call(document, q);
+                return here && here.length !== 0 ? here : pw.document[m](q);
+            };
             showPipState(true);
-            pw.addEventListener('pagehide', () => { home.insertBefore(videoWrapper, next); showPipState(false); });
+            pw.addEventListener('pagehide', () => {
+                for (const m of lookups) delete document[m];
+                home.insertBefore(videoWrapper, next);
+                showPipState(false);
+            });
             return;
         }
         try {
@@ -1325,7 +1423,10 @@
     });
 
     // İndir & Sorun Bildir
-    document.getElementById('downloadBtn').addEventListener('click', (e) => {
+    const downloadBtn = document.getElementById('downloadBtn');
+    // An HLS address is only the list of the stream's pieces: downloading it gives a small text file, not the video
+    video.addEventListener('loadstart', () => { downloadBtn.hidden = !!window.hlsInstance; });
+    downloadBtn.addEventListener('click', (e) => {
         e.stopPropagation();
         const a = document.createElement('a');
         a.href = videoSrc; 
@@ -1339,7 +1440,7 @@
     // Android: the file is already on the phone (the link only opened Chrome on a blob it can't load),
     // and the WebView has no picture-in-picture
     if (window.electronAPI && window.electronAPI.platform === 'android') {
-        document.getElementById('downloadBtn').style.display = 'none';
+        downloadBtn.style.display = 'none';
         pipBtn.style.display = 'none';
     }
 
@@ -1369,21 +1470,23 @@
 
     // Start screen up: Space or Enter takes the continue card's way forward (a focused button keeps its own key)
     const splashUp = () => { const s = document.getElementById('splashScreen'); return s && s.style.display !== 'none'; };
+    // There and in dialogs Space presses the focused button. Over a film it always plays or pauses: a button
+    // clicked with the mouse keeps the focus
+    const pressesButton = (e) => e.code === 'Space' && (splashUp() || document.querySelector('dialog[open]')) && e.target.closest?.('button, a');
     document.addEventListener('keydown', (e) => {
         if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+        if (e.ctrlKey || e.altKey || e.metaKey || pressesButton(e)) return;   // Ctrl+F, Ctrl+P... are the browser's
         if (splashUp() && (e.code === 'Space' || e.code === 'Enter') && !e.target.closest('button, a')) {
             const go = document.querySelector('#splashScreen [data-a="go"]');
             if (go) { e.preventDefault(); if (!e.repeat) go.click(); return; }
         }
         switch (e.code) {
             case 'ArrowRight':
-                if (e.ctrlKey || e.altKey || e.metaKey) return;
                 if (window.hasActiveSkipSegment && window.hasActiveSkipSegment()) return;
                 e.preventDefault(); 
                 handleSkipAction('forward');
                 break;
             case 'ArrowLeft':
-                if (e.ctrlKey || e.altKey || e.metaKey) return;
                 e.preventDefault(); 
                 handleSkipAction('backward');
                 break;
@@ -1474,7 +1577,7 @@
 
     document.addEventListener('keyup', (e) => {
         if (e.code === 'Space' && isSpaceHolding) { e.preventDefault(); clearTimeout(spaceHoldTimer); spaceHoldTimer = null; endSpaceHold(); return; }   // also when focus is in a field
-        if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+        if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || pressesButton(e)) return;
         if (e.code === 'Space' && splashUp() && !spaceHoldTimer && !isSpaceHolding) return;   // the keydown above resumed instead
         if (e.code === 'Space') {
             e.preventDefault();
@@ -1495,14 +1598,24 @@
     // =========================================================================
     const localVideoInput = document.getElementById('localVideoInput');
     const openLocalVideoBtn = document.getElementById('openLocalVideoBtn');
-    // Android's native picker gives a path (ffmpeg, next episode); '' = cancelled, null = use the web input
+    // Android's native picker gives a path or zero-copy content:// stream; '' = cancelled, null = use the web input
+    if (window.electronAPI && typeof window.electronAPI.onCopyProgress === 'function') {
+        const cancel = document.createElement('button');
+        cancel.hidden = true;
+        cancel.id = 'cancelCopy';
+        cancel.onclick = () => window.electronAPI.cancelCopy();
+        document.body.appendChild(cancel);
+        window.electronAPI.onCopyProgress(p => {
+            cancel.hidden = !p || !!p.done;
+            if (cancel.hidden) return;
+            const amount = p.percent >= 0 ? '%' + p.percent : Math.max(1, Math.round(p.loaded / 1e6)) + ' MB';
+            cancel.textContent = 'Dosya indiriliyor… ' + amount + ' · İptal';
+        });
+    }
     function chooseVideo() {
         const api = window.electronAPI;
         if (!api || !api.pickFile) { localVideoInput.click(); return; }
-        // A cloud file (Drive) is copied to the phone first: say so if that takes a while
-        const slow = setTimeout(() => showFeedback('<i class="ph-bold ph-cloud-arrow-down"></i> Dosya indiriliyor…', window.innerWidth / 2), 1500);
-        api.pickFile().then(p => { clearTimeout(slow); if (p) api.openPath(p); else if (p === null) localVideoInput.click(); }, () => {
-            clearTimeout(slow);
+        api.pickFile().then(p => { if (p) api.openPath(p); else if (p === null) localVideoInput.click(); }, () => {
             showFeedback('<i class="ph-bold ph-hard-drives"></i> Telefonda bu dosya için yeterli boş yer yok', window.innerWidth / 2);
         });
     }
@@ -1560,6 +1673,11 @@
     });
 
     // The start screen leaves like house lights before a film: the set lights go out, then the room goes dark
+    const pauseStage = () => document.getElementById('splashScreen')?.classList.toggle('paused', document.hidden || !document.hasFocus());
+    document.addEventListener('visibilitychange', pauseStage);
+    window.addEventListener('blur', pauseStage);
+    window.addEventListener('focus', pauseStage);
+    pauseStage();
     function lightsDown() {
         const splash = document.getElementById('splashScreen');
         if (splash.style.display === 'none' || splash.classList.contains('dim')) return;
@@ -1604,7 +1722,7 @@
         videoSrc = sourceUrl;
         const useProbe = !!(window.electronAPI && typeof window.electronAPI.probeMedia === 'function' && rawPath);
         if (useProbe) openLocalFile(sourceUrl, rawPath);
-        else { loadMediaSource(sourceUrl, rawPath); warnIfSilent(sourceUrl); }
+        else { updateTrackMenus(null, ''); loadMediaSource(sourceUrl, rawPath); warnIfSilent(sourceUrl); }
         
         currentMeta = detectVideoMetadata(file.name);
         document.getElementById("videoTitle").textContent = currentMeta.displayTitle;
@@ -1621,7 +1739,8 @@
                     updateTrackMenus({
                         // Without electron or video.audioTracks (off in Chrome) a track can't be switched: don't offer it
                         audioTracks: !video.audioTracks ? [] : parsed.audio.map((a, i) => ({ title: a.name, codec: a.codec, isSupported: true, audioIndex: i })),
-                        subtitleTracks: parsed.subtitle.map((s, i) => ({ title: s.name, codec: s.codec, subtitleIndex: i })),
+                        // Web has no ffmpeg to extract embedded MKV subtitles: don't render dead buttons
+                        subtitleTracks: [],
                         hasUnsupportedAudio: false,
                         needsTransmux: false
                     }, '');
@@ -1633,13 +1752,15 @@
 
     if (window.electronAPI && typeof window.electronAPI.onOpenExternalFile === 'function') {
         window.electronAPI.onOpenExternalFile((filePath) => {
+            window.echoHooks.onLoadUserVideo?.(null);
             lightsDown();
             document.getElementById('bigPlayBtn').style.display = 'none';
             
             const fileUrl = window.electronAPI.toFileUrl ? window.electronAPI.toFileUrl(filePath) : ('file:///' + filePath.replace(/\\/g, '/'));
             videoSrc = fileUrl;
             
-            const fileName = filePath.split('\\').pop().split('/').pop();
+            let fileName = filePath.includes('#/') ? filePath.split('#/').pop() : filePath.split('\\').pop().split('/').pop();
+            if (/^https?:/i.test(filePath)) { try { fileName = decodeURIComponent(fileName.split('?')[0]); } catch {} }
             currentMeta = detectVideoMetadata(fileName);
             document.getElementById('videoTitle').textContent = currentMeta.displayTitle;
             
@@ -1652,6 +1773,7 @@
     if (window.electronAPI && typeof window.electronAPI.onOpenExternalUrl === 'function') {
         window.electronAPI.onOpenExternalUrl(async (data) => {
             if (!data || !data.url) return;
+            window.echoHooks.onLoadUserVideo?.(null);
             lightsDown();
             document.getElementById('bigPlayBtn').style.display = 'none';
             currentLocalVideoPath = '';
@@ -1665,9 +1787,10 @@
             loadMediaSource(data.url, '', data.type === 'hls');
             showFeedback('<i class="ph-bold ph-globe"></i> Tarayıcıdan açıldı: ' + escapeHtml(currentMeta.displayTitle), window.innerWidth / 2);
             if (data.ytSub) {
+                const pick = subtitlePick;
                 try {
                     const vtt = SubtitleEngine.youtubeJson3ToVtt(await (await fetch(data.ytSub)).json());
-                    if (videoSrc === data.url && vtt) {
+                    if (videoSrc === data.url && pick === subtitlePick && vtt) {
                         applySubtitle(vtt, data.ytSubLabel || 'Türkçe');
                         currentSubtitleMode = 'auto';
                     }
@@ -1677,30 +1800,65 @@
     }
 
     // Desktop: probe first, then either play the file directly or through the ffmpeg transmux stream
-    let activeTransmux = null;
-    let transmuxDead = false;   // the stream's fetch failed (see visibilitychange below)
-    let lastTransmuxRetry = 0;
-    const AV1_STREAM = 'video/mp4; codecs="av01.0.08M.10, mp4a.40.2"';
-    // hev1: the sample entry ffmpeg's mp4 muxer writes for a copied HEVC stream
-    const HEVC_STREAM = 'video/mp4; codecs="hev1.1.6.L150.90, mp4a.40.2"';
+    function transmuxCodecMime(meta, codecTag) {
+        const hasAudio = !meta.audioTracks || meta.audioTracks.length > 0;
+        return `video/mp4; codecs="${codecTag}${hasAudio ? ', mp4a.40.2' : ''}"`;
+    }
+
+    // Auto-detect 8-bit Main vs 10-bit Main10 HEVC MSE support (Windows MediaFoundation/GPU & Android MediaCodec)
+    function supportedHevcStream(meta) {
+        if (!(window.MediaSource && typeof MediaSource.isTypeSupported === 'function')) return null;
+        if ((meta.videoBitDepth || 8) > 10) return null;   // 12-bit HEVC needs transcoding
+        const is10Bit = (meta.videoBitDepth || 8) >= 10 || /10/.test(meta.videoProfile || '');
+        const hiRes = (meta.videoHeight || 0) > 1088 || (meta.videoWidth || 0) > 1920;
+        const candidates = is10Bit
+            ? ['hev1.2.4.L153.B0', 'hev1.2.4.L150.90']
+            : (hiRes ? ['hev1.1.6.L153.90', 'hev1.1.6.L150.90'] : ['hev1.1.6.L150.90', 'hev1.1.6.L153.90']);
+        for (const tag of candidates) {
+            const mime = transmuxCodecMime(meta, tag);
+            if (MediaSource.isTypeSupported(mime)) return mime;
+        }
+        return null;
+    }
+
     function startTransmux(filePath, meta, audioIndex, start = 0) {
         setQualityLevels([]);
         // AV1 is copied into the stream; where MSE can't take it, it is re-encoded like other codecs
-        const av1 = meta.videoCodec === 'av1' && !meta.needsVideoTranscode;
-        if (av1 && !(window.MediaSource && MediaSource.isTypeSupported(AV1_STREAM))) meta.needsVideoTranscode = true;
-        // HEVC is copied only on Android (stream-server videoNeedsTranscode), the same way as AV1
-        const hevc = meta.videoCodec === 'hevc' && !meta.needsVideoTranscode;
-        if (hevc && !(window.MediaSource && MediaSource.isTypeSupported(HEVC_STREAM))) meta.needsVideoTranscode = true;
+        const av1Mime = transmuxCodecMime(meta, 'av01.0.08M.10');
+        let av1 = meta.videoCodec === 'av1' && !meta.forceVideoTranscode && !meta.needsVideoTranscode;
+        if (av1 && !(window.MediaSource && MediaSource.isTypeSupported(av1Mime))) {
+            meta.needsVideoTranscode = true;
+            av1 = false;
+        }
+        // HEVC: try zero-copy 8-bit/10-bit HEVC first on both Windows and Android whenever MSE supports the profile;
+        // fall back immediately to GPU/CPU transcoding if unsupported or if decoding fails at runtime.
+        let hevcMime = null;
+        if (meta.videoCodec === 'hevc' && !meta.forceVideoTranscode) {
+            hevcMime = supportedHevcStream(meta);
+            meta.needsVideoTranscode = !hevcMime;
+        } else if (meta.videoCodec === 'hevc') {
+            meta.needsVideoTranscode = true;
+        }
+        const defaultMime = transmuxCodecMime(meta, 'avc1.640028');
         if (meta.videoUnsupported && meta.needsVideoTranscode) showFeedback('<i class="ph-bold ph-warning"></i> Bu videonun görüntüsü bu cihazda çözülemiyor', window.innerWidth / 2);
         activeTransmux = MediaStreamAdapter.loadTransmux(video, {
             duration: meta.duration,
-            videoEnd: meta.videoEnd,
+            videoEnd: meta.videoEnd || meta.videoEndPending,
             audioIndex,
             audioOnly: !meta.videoCodec,
             start,
-            videoType: meta.needsVideoTranscode ? undefined : av1 ? AV1_STREAM : hevc ? HEVC_STREAM : undefined,
+            videoType: meta.needsVideoTranscode ? defaultMime : av1 ? av1Mime : hevcMime || defaultMime,
             getUrl: (start, audio) => window.electronAPI.getTransmuxStreamUrl(filePath, audio, start, meta.needsVideoTranscode, window.echoAudioDelay || 0),
             onError: () => {
+                // Zero-copy HEVC/AV1 stream rejected by SourceBuffer/decoder: immediately switch to video transcode
+                if (!meta.needsVideoTranscode && !meta.forceVideoTranscode && (meta.videoCodec === 'hevc' || meta.videoCodec === 'av1')) {
+                    meta.forceVideoTranscode = true;
+                    meta.needsVideoTranscode = true;
+                    console.warn('[EchoPlay] Sıfır kopyalı akış çözülemedi, canlı dönüştürmeye geçiliyor:', meta.videoCodec);
+                    rebuildPipeline(video.currentTime);
+                    showFeedback('<i class="ph-bold ph-lightning"></i> Video canlı dönüştürülüyor...', window.innerWidth / 2);
+                    return;
+                }
                 // Desktop: start the stream again from here once; only a second failure soon after is shown
                 if (!document.hidden && Date.now() - lastTransmuxRetry > 30000) {
                     lastTransmuxRetry = Date.now();
@@ -1724,41 +1882,39 @@
     });
 
     async function openLocalFile(url, filePath) {
+        const generation = ++openGeneration;
+        directFallback = false;
         activeTransmux = null;
         resetFreezeWatch();
         // Now, not after the probe: a file ffprobe can't read must not keep the previous file's path
         currentLocalVideoPath = filePath;
         const meta = await window.electronAPI.probeMedia(filePath).catch(e => { console.warn('[EchoPlay] Probe hatası:', e); return null; });
-        if (currentLocalVideoPath !== filePath) return;
-        updateTrackMenus(meta, filePath);   // null meta: no tracks, rather than the previous file's
-        if (meta && meta.needsTransmux) {
-            startTransmux(filePath, meta, 0);
+        if (generation !== openGeneration || currentLocalVideoPath !== filePath) return;
+        const initial = meta && await window.echoHooks.initialPlayback?.(filePath, meta);
+        if (generation !== openGeneration || currentLocalVideoPath !== filePath) return;
+        const index = initial?.index || 0;
+        updateTrackMenus(meta, filePath, index);
+        if (meta?.videoCodec && meta.duration > 0 && !meta.videoEnd) {
+            // IPC copies the initial metadata before the tail scan finishes.
+            meta.videoEndPending = window.electronAPI.probeMedia(filePath, true).then(result => {
+                meta.videoEnd = result?.videoEnd || 0;
+                return meta.videoEnd;
+            }).catch(() => 0);
+        }
+        if (meta && (meta.needsTransmux || index > 0)) {
+            startTransmux(filePath, meta, syncAudio(), initial?.start || 0);
             // Only the picture's re-encoding is worth a word (it costs CPU and a slower start); a converted
             // sound track plays like any other
             if (meta.needsVideoTranscode) showFeedback('<i class="ph-bold ph-lightning"></i> Video canlı dönüştürülüyor...', window.innerWidth / 2);
             return;
         }
         loadMediaSource(url, filePath);
-        // Codecs the probe calls playable can still fail in Chromium's own demuxer (e.g. AAC in some
-        // MKVs: "Failed to send audio packet for decoding"). ffmpeg reads anything: fall back to its stream.
-        if (meta && meta.duration > 0) {
-            // Not {once}: an earlier error that returns below would use the listener up before the real decode error
-            const onDirectFail = () => {
-                if (currentLocalVideoPath !== filePath || activeTransmux) return video.removeEventListener('error', onDirectFail);
-                if (!video.error || video.error.code < 3) return;
-                video.removeEventListener('error', onDirectFail);
-                console.warn('[EchoPlay] Doğrudan oynatılamadı, ffmpeg akışına geçiliyor:', video.error.message);
-                // Re-encode the picture too unless only the audio failed (ffmpeg always re-encodes audio)
-                meta.needsVideoTranscode = meta.needsVideoTranscode || !/audio/i.test(video.error.message || '');
-                startTransmux(filePath, meta, 0);
-                showFeedback('<i class="ph-bold ph-lightning"></i> Video canlı çözümleniyor...', window.innerWidth / 2);
-            };
-            video.addEventListener('error', onDirectFail);
-        }
+        directFallback = meta?.duration > 0;
     }
 
     // YARDIMCI FONKSİYON: HLS ve Normal Video Ayrımı
     function loadMediaSource(url, localFilePath = '', isHls = false) {
+        directFallback = false;
         activeTransmux = null;
         setQualityLevels([]);
         MediaStreamAdapter.load(video, url, localFilePath, {

@@ -2,15 +2,15 @@ const statusDiv = document.getElementById('status');
 const list = document.getElementById('streams');
 const activeTab = chrome.tabs.query({ active: true, currentWindow: true }).then(([t]) => t);
 
-async function open(tab, url, type, sub) {
-  await openPlayer(tab, url, type, sub);
+async function open(tab, url, type, referer) {
+  await openPlayer(tab, url, type, null, referer);
   window.close();
 }
 
 // The protocol hand-off can't report back: say what happens next, and what it needs
 function sentToDesktop() {
   statusDiv.className = 'info';
-  statusDiv.textContent = "EchoPlay'e gönderildi. Açılmazsa masaüstü uygulaması ve yardımcı program (native-host) kurulu olmalı.";
+  statusDiv.textContent = "EchoPlay'e gönderildi. Açılmazsa EchoPlay'in masaüstü uygulaması kurulu olmalı.";
   statusDiv.hidden = false;
 }
 const showError = (text) => { statusDiv.className = ''; statusDiv.textContent = text; statusDiv.hidden = false; };
@@ -58,7 +58,7 @@ const sizeLabel = (b) => (b >= 1e9 ? (b / 1e9).toFixed(1) + ' GB' : b >= 1e6 ? M
     try { safeName = decodeURIComponent(rawName); } catch {}
     b.querySelector('.name').textContent = safeName;
     b.querySelector('.meta').textContent = [u.hostname, sizeLabel(s.size || 0)].filter(Boolean).join(' · ');
-    b.addEventListener('click', () => open(tab, s.url, s.type));
+    b.addEventListener('click', () => open(tab, s.url, s.type, s.referer));
     const d = document.createElement('button');
     d.className = 'stream-desk';
     d.title = 'Masaüstü EchoPlay uygulamasında aç';

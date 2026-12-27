@@ -11,6 +11,8 @@ const cases = {
         ['Spy x Family Part 2 - 25.mp4', 'Spy x Family', 2, 25],
         ['Code_Geass_R2_-_05.mp4', 'Code Geass', 2, 5],
         ['bleach_366.mp4', 'bleach', 1, 366],
+        ['bleach_366.m4v', 'bleach', 1, 366],
+        ['bleach_366.m2ts', 'bleach', 1, 366],
     ],
     'Turkish names': [
         ['[TempestFansub]Dr.Stone 7. Bölüm 1080p.mp4', 'Dr Stone', 1, 7],
@@ -28,6 +30,14 @@ const cases = {
         ['Vinland Saga Season 2 Episode 13.mp4', 'Vinland Saga', 2, 13],
         ['Doctor Who (2005) S01E03.mkv', 'Doctor Who', 1, 3],
         ['C:\\Videos\\Show S01E01.mp4', 'Show', 1, 1],
+        ['Show S00E01.mkv', 'Show', 0, 1],   // a special, not season 1
+    ],
+    'other ways to write the episode': [
+        ['Friends 2x05.mkv', 'Friends', 2, 5],
+        ['Show.EP05.mkv', 'Show', 1, 5],
+        ['Show #05.mkv', 'Show', 1, 5],
+        ['Show 05v2.mkv', 'Show', 1, 5],
+        ['[Grp] Mob Psycho 100 - 05.mkv', 'Mob Psycho 100', 1, 5],   // the 100 is part of the name
     ],
     'films have no episode, and numbers in their title stay': [
         ['Tears of Steel (2012) 720p.mov', 'Tears of Steel', 0, 0],
@@ -35,6 +45,7 @@ const cases = {
         ['Blade Runner 2049 (2017).mkv', 'Blade Runner 2049', 0, 0],
         ["Ocean's 11 (2001).mkv", "Ocean's 11", 0, 0],
         ['1917.2019.1080p.mkv', '1917', 0, 0],
+        ['10x10 (2018) 1080p.mkv', '10x10', 0, 0],
     ],
     'streaming CDN URL': [
         ['https://cdn.example/animes/re-zero-kara-hajimeru/1/3-7083395-1080p.mp4?big=1', 'Re Zero Kara Hajimeru', 1, 3],
@@ -53,10 +64,6 @@ for (const [group, list] of Object.entries(cases)) {
 test('URL parameters override the guess', () => {
     const r = parse('random.mp4', { title: 'Re Zero', s: '2', e: '4' });
     assert.deepStrictEqual([r.title, r.season, r.episode], ['Re Zero', 2, 4]);
-});
-
-test('IMDb id in the name is picked up', () => {
-    assert.strictEqual(parse('Movie Name tt1234567 1080p.mkv').imdb, 'tt1234567');
 });
 
 test('title bar text: SxxByy for episodes, the plain title for films', () => {
@@ -105,13 +112,19 @@ test('aniSkip: AniList id, then AniSkip times as skip segments; nothing on a mis
     const found = { found: true, results: [
         { skipType: 'op', interval: { startTime: 153.3, endTime: 243.3 } },
         { skipType: 'ed', interval: { startTime: 1370, endTime: 1460 } }] };
-    assert.deepStrictEqual(await aniSkip(reply(52991, found), 'Sousou no Frieren', 5, 1470), [
+    assert.deepStrictEqual(await aniSkip(reply(52991, found), 'Sousou no Frieren', 1, 5, 1470), [
         { type: 'op', start: 153.3, end: 243.3, source: 'AniSkip' },
         { type: 'ed', start: 1370, end: 1460, source: 'AniSkip' }]);
-    assert.deepStrictEqual(await aniSkip(reply(null, found), 'Breaking Bad', 5, 2800), []);   // not an anime
-    assert.deepStrictEqual(await aniSkip(reply(52991, { found: false, results: [] }), 'Frieren', 5, 1200), []);
-    assert.deepStrictEqual(await aniSkip(async () => { throw new Error('offline'); }, 'Frieren', 5, 1470), []);
-    assert.deepStrictEqual(await aniSkip(reply(52991, found), 'Frieren', 0, 1470), []);   // no episode number
+    assert.deepStrictEqual(await aniSkip(reply(null, found), 'Breaking Bad', 1, 5, 2800), []);   // not an anime
+    assert.deepStrictEqual(await aniSkip(reply(52991, { found: false, results: [] }), 'Frieren', 1, 5, 1200), []);
+    assert.deepStrictEqual(await aniSkip(async () => { throw new Error('404 https://graphql.anilist.co'); }, 'Breaking Bad', 1, 5, 1470), []);
+    await assert.rejects(aniSkip(async () => { throw new Error('offline'); }, 'Frieren', 1, 5, 1470));   // not remembered as "nothing to skip"
+    let asked;
+    const spy = async (url, opts) => { if (opts) asked = JSON.parse(opts.body).variables.s; return reply(1, found)(url); };
+    await aniSkip(spy, 'Attack on Titan', 2, 5, 1440);
+    assert.strictEqual(asked, 'Attack on Titan Season 2');   // else season 1's times cut into the story
+    assert.deepStrictEqual(await aniSkip(reply(52991, found), 'Frieren', 0, 1, 1470), []);   // a special
+    assert.deepStrictEqual(await aniSkip(reply(52991, found), 'Frieren', 1, 0, 1470), []);   // no episode number
 });
 
 test('a browser tab title gives the name before the site parts', () => {

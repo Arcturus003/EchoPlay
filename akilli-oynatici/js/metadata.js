@@ -1,7 +1,7 @@
 /**
  * MediaName - guesses series title, season and episode from a file name or URL.
  * Pure function so it can be tested in Node (test/metadata.test.js).
- * params: URL query values that override the guess (imdb, s/season, e/episode/b/bolum, title/dizi).
+ * params: URL query values that override the guess (s/season, e/episode/b/bolum, title/dizi).
  */
 (function (root) {
     'use strict';
@@ -10,7 +10,6 @@
         params = params || {};
         const urlParams = { get: (k) => (params[k] == null ? null : String(params[k])) };
 
-        let imdb = urlParams.get('imdb') || urlParams.get('imdb_id') || null;
         let season = parseInt(urlParams.get('s') || urlParams.get('season') || "0");
         let episode = parseInt(urlParams.get('e') || urlParams.get('episode') || urlParams.get('b') || urlParams.get('bolum') || "0");
         let title = urlParams.get('title') || urlParams.get('dizi');
@@ -38,15 +37,9 @@
             if (!episode) episode = parseInt(animeMatch[3]);
         }
 
-        // IMDb Tespiti
-        if (!imdb) {
-            const imdbMatch = (pathname + filename).match(/tt\d{7,8}/i);
-            if (imdbMatch) imdb = imdbMatch[0];
-        }
-
         // --- Dosya adını normalize et ---
         let stripped = filename
-            .replace(/\.(mp4|mkv|webm|m3u8|avi|ts|mov|wmv|flv)$/i, '')
+            .replace(/\.(mp4|m4v|mkv|webm|m3u8|avi|ts|m2ts|mov|wmv|flv)$/i, '')
             .replace(/\[[^\]]*\]/g, ' ')    // [TempestFansub], [1080p], [ABCD1234]
             .replace(/\([^)]*\)/g, ' ');    // (BD 1080p), (WEB)
 
@@ -57,14 +50,20 @@
         stripped = stripped
             .replace(/(\d+)\.\s*(?=(?:bölüm|bolum|sezon|season))/gi, '$1 ')
             .replace(/\./g, ' ')    // Kalan tüm noktaları boşluğa
+            // "EP05", "Show #05", "Show 05v2" -> forms the patterns below know
+            .replace(/\bEP(?=\d)|(?<=\s)#(?=\d{1,4}(?:\s|$))/gi, 'EP ')
+            .replace(/\b(\d{1,4})v\d\b/gi, '$1')
             .replace(/\s{2,}/g, ' ').trim();
 
         // Last year-like number of the name (1080p/2160p are not years)
         const years = [...filename.matchAll(/(?:^|\D)((?:19|20)\d{2})(?![\dp])/gi)];
         const year = years.length ? years[years.length - 1][1] : null;
         let movie = false;
+        // "Friends 2x05"; with a year it can be a film's name ("10x10 (2018)")
+        if (!year) stripped = stripped.replace(/\b(\d{1,2})x(\d{2,3})\b/i, 'S$1E$2');
 
         // --- SEZON TESPİTİ ---
+        let special = false;   // S00E01: season 0 is real there, not "unknown"
         if (!season) {
             const sp = [
                 /\b(\d{1,2})(?:st|nd|rd|th)\s+(?:season|sezon)\b/i,   // 3rd Season
@@ -78,11 +77,12 @@
             const sxex = stripped.match(/\bS0*(\d{1,2})\s*E0*(\d{1,4})(?:v\d)?\b/i);
             if (sxex) {
                 season = parseInt(sxex[1]);
+                special = season === 0;
             } else {
                 for (const p of sp) { const m = stripped.match(p); if (m) { season = parseInt(m[1]); break; } }
             }
         }
-        if (!season) season = 1;
+        if (!season && !special) season = 1;
 
         // --- BÖLÜM TESPİTİ ---
         if (!episode) {
@@ -144,14 +144,14 @@
                     .replace(/\s{2,}/g, ' ')
                     // A separator left behind once the episode code is cut: "Show - S01E03" -> "Show"
                     .replace(/^[\s\-–—]+|[\s\-–—]+$/g, '');
-                // Sondaki yalnız numara is the episode, except in a film's name
-                if (!movie) clean = clean.replace(/\s\d{1,4}\s*$/, '').trim();
+                // A number left at the end is dropped only if it is the episode or the year: "Mob Psycho 100 - 05" keeps its 100
+                if (!movie) clean = clean.replace(/\s(\d{1,4})\s*$/, (m, n) => +n === episode || +n === +year ? '' : m).trim();
                 title = clean.length >= 2 ? clean : "Video";
             }
         }
 
         const displayTitle = movie ? title : `${title} - S${season < 10 ? '0' : ''}${season}B${episode < 10 ? '0' : ''}${episode}`;
-        return { imdb, season, episode, title, displayTitle };
+        return { season, episode, title, displayTitle };
     }
 
     // Chapters the release itself names as intro/ending/recap/preview, as skip segments.
@@ -192,16 +192,18 @@
 
     // OP/ED/recap times from AniSkip for an anime episode: AniList finds the MAL id by title.
     // getJson(url, opts) is the caller's fetcher (Node in the desktop app, fetch in the browser).
-    async function aniSkip(getJson, title, episode, duration) {
-        if (!title || !episode) return [];
+    // Throws when a service can't be reached, so the caller doesn't keep "nothing to skip" for a failed look-up.
+    async function aniSkip(getJson, title, season, episode, duration) {
+        if (!title || !season || !episode) return [];   // season 0: specials aren't in the season's episode numbers
+        const none = (e) => { if (/^(HTTP )?404\b/.test(e.message)) return null; throw e; };   // both services answer 404 for "not found"
         const q = await getJson('https://graphql.anilist.co', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ query: 'query($s:String){Media(search:$s,type:ANIME){idMal}}', variables: { s: title } })
-        }).catch(() => null);
+            body: JSON.stringify({ query: 'query($s:String){Media(search:$s,type:ANIME){idMal}}', variables: { s: season > 1 ? `${title} Season ${season}` : title } })   // shortcut: a text search, can miss a season with its own name; look at AniList's sequels if that shows up
+        }).catch(none);
         const mal = q && q.data && q.data.Media && q.data.Media.idMal;
         if (!mal) return [];
-        const d = await getJson(`https://api.aniskip.com/v2/skip-times/${mal}/${episode}?types[]=op&types[]=ed&types[]=recap&episodeLength=${Math.round(duration || 0)}`).catch(() => null);
+        const d = await getJson(`https://api.aniskip.com/v2/skip-times/${mal}/${episode}?types[]=op&types[]=ed&types[]=recap&episodeLength=${Math.round(duration || 0)}`).catch(none);
         return (d && d.found ? d.results : []).map(r => ({ type: r.skipType, start: r.interval.startTime, end: r.interval.endTime, source: 'AniSkip' }));
     }
 

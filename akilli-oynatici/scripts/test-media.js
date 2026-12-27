@@ -78,6 +78,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 function build() {
     fs.rmSync(OUT, { recursive: true, force: true });
     fs.mkdirSync(OUT, { recursive: true });
+    fs.writeFileSync(out('README_TEST.txt'), README);   // first: marks the folder as ours even if the build stops halfway
     const tosEn = parseSrt(fs.readFileSync(src('TOS-en.srt'), 'utf8'));
     const clipSubs = ['en', 'de', 'fr'].map(l => [l, clipCues(parseSrt(fs.readFileSync(src(`TOS-${l}.srt`), 'utf8')), CLIP.start, CLIP.dur)]);
     for (const [l, cues] of clipSubs) fs.writeFileSync(path.join(SRC, `clip.${l}.srt`), writeSrt(cues));
@@ -161,7 +162,6 @@ function build() {
         '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '22', '-c:a', 'aac', '-b:a', '160k', out('11_ToS klip - SES 2sn GEC (bozuk).mkv')]);
     fs.writeFileSync(out('11_ToS klip - SES 2sn GEC (bozuk).en.srt'), writeSrt(clipSubs[0][1]));
 
-    fs.writeFileSync(out('README_TEST.txt'), README);
 }
 
 const README = `EchoPlay test seti — Blender açık filmleri (Tears of Steel, Sintel; CC-BY 3.0)
@@ -191,6 +191,11 @@ Yeniden üretmek için: cd akilli-oynatici && node scripts/test-media.js
   * J tuşuyla ses gecikmesi -2.0: ses düzelir; ardından Akıllı Senkron "Zaten Sese Uygun" demeli
 `;
 
+// build() empties OUT: never a folder with someone else's files
+if (process.argv[2] && fs.existsSync(OUT) && fs.readdirSync(OUT).length && !fs.existsSync(out('README_TEST.txt'))) {
+    console.error(`${OUT} boş değil ve test seti klasörü değil; silinmedi. Boş ya da yeni bir klasör ver.`);
+    process.exit(1);
+}
 download();
 build();
 console.log('done:', OUT);

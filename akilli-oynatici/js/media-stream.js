@@ -7,11 +7,21 @@
     'use strict';
 
     function attachHlsErrorRecovery(hls, onFeedback) {
+        let retrying = false;
+        hls.on(Hls.Events.FRAG_LOADED, () => { retrying = false; });
         hls.on(Hls.Events.ERROR, function(event, data) {
             if (data.fatal) {
                 switch (data.type) {
                     case Hls.ErrorTypes.NETWORK_ERROR:
                         console.warn('[MediaStreamAdapter] HLS Ağ Hatası:', data);
+                        // The connection dropped mid-film: go on from here when it is back. A refusal (4xx) or a
+                        // playlist that never loaded won't get better by asking again.
+                        if (hls.levels.length && !(data.response && data.response.code >= 400 && data.response.code < 500)) {
+                            if (!retrying && onFeedback) onFeedback('<i class="ph-bold ph-warning-circle"></i> Bağlantı koptu, yeniden deneniyor');
+                            retrying = true;
+                            setTimeout(() => { if (window.hlsInstance === hls) hls.startLoad(); }, 3000);
+                            break;
+                        }
                         if (onFeedback) onFeedback('<i class="ph-bold ph-warning-circle"></i> M3U8 ağ hatası (Erişim reddedildi)');
                         hls.destroy();
                         break;
@@ -28,29 +38,30 @@
         });
     }
 
+    let sourceId = 0;
+    function resetSource() {
+        sourceId++;
+        stopTransmux();
+        window.hlsInstance?.destroy();
+        window.hlsInstance = null;
+        return sourceId;
+    }
+
     function load(videoElement, url, localFilePath = '', callbacks = {}) {
         const isM3u8 = callbacks.isHls || url.toLowerCase().includes('.m3u8');
         const onFeedback = callbacks.onFeedback || function() {};
         const onManifestParsed = callbacks.onManifestParsed || function() {};
         const onAudioTracks = callbacks.onAudioTracks || function() {};
 
-        stopTransmux();
-        if (window.hlsInstance) {
-            window.hlsInstance.destroy();
-            window.hlsInstance = null;
-        }
+        const id = resetSource();
 
         if (isM3u8) {
             if (typeof Hls !== 'undefined' && Hls.isSupported()) {
-                if (url.startsWith('file:///') && window.electronAPI && typeof window.electronAPI.readLocalM3u8 === 'function') {
-                    const filePath = localFilePath || decodeURIComponent(url.replace(/^file:\/\/\/?/, ''));
-                    window.electronAPI.readLocalM3u8(filePath).then(dataUri => {
-                        if (dataUri) {
-                            setupHls(videoElement, dataUri, onManifestParsed, onFeedback, onAudioTracks);
-                        } else {
-                            setupHls(videoElement, url, onManifestParsed, onFeedback, onAudioTracks);
-                        }
-                    }).catch(() => setupHls(videoElement, url, onManifestParsed, onFeedback, onAudioTracks));
+                if (url.startsWith('file://') && window.electronAPI && typeof window.electronAPI.readLocalM3u8 === 'function') {
+                    const filePath = localFilePath || decodeURIComponent(url.replace(/^file:(?:\/\/\/)?/, ''));
+                    window.electronAPI.readLocalM3u8(filePath).catch(() => null).then(dataUri => {
+                        if (id === sourceId) setupHls(videoElement, dataUri || url, onManifestParsed, onFeedback, onAudioTracks);
+                    });
                 } else {
                     setupHls(videoElement, url, onManifestParsed, onFeedback, onAudioTracks);
                 }
@@ -63,7 +74,7 @@
             // don't send CORS headers and then the load fails outright: retry once without it.
             videoElement.crossOrigin = 'anonymous';
             videoElement.addEventListener('error', () => {
-                if (videoElement.getAttribute('src') !== url || videoElement.crossOrigin === null) return;
+                if (id !== sourceId || videoElement.getAttribute('src') !== url || videoElement.crossOrigin === null) return;
                 videoElement.removeAttribute('crossorigin');
                 videoElement.src = url;
                 videoElement.play().catch(() => {});
@@ -73,6 +84,7 @@
         } else {
             videoElement.removeAttribute('crossorigin');
             videoElement.src = url;
+            if (window.echoHooks?.deferLocalPlay?.()) return;
             videoElement.play().catch(e => console.log('[MediaStreamAdapter] Oynatma hatası:', e));
         }
     }
@@ -106,6 +118,7 @@
         transmux.generation++;
         clearInterval(transmux.watchdog);
         transmux.controller && transmux.controller.abort();
+        if (transmux.wakeReader) { transmux.wakeReader(); transmux.wakeReader = null; }
         if (transmux.resume) { transmux.resume(); transmux.resume = null; }
         transmux.video.removeEventListener('seeking', transmux.onSeeking);
         transmux.video.removeEventListener('timeupdate', transmux.onTimeUpdate);
@@ -135,8 +148,7 @@
 
     // getUrl(startSeconds, audioIndex) -> Promise<string>
     function loadTransmux(videoElement, { duration, videoEnd = 0, audioIndex = 0, audioOnly = false, start = 0, videoType = 'video/mp4; codecs="avc1.640028, mp4a.40.2"', getUrl, onError }) {
-        stopTransmux();
-        if (window.hlsInstance) { window.hlsInstance.destroy(); window.hlsInstance = null; }
+        resetSource();
 
         const ms = new MediaSource();
         const objectUrl = URL.createObjectURL(ms);
@@ -149,13 +161,16 @@
             const gen = ++state.generation;
             state.pending = start;
             if (state.controller) state.controller.abort();
+            if (state.wakeReader) { state.wakeReader(); state.wakeReader = null; }
             if (state.resume) { state.resume(); state.resume = null; }
             state.controller = new AbortController();
             const sb = state.sb;
             await waitIdle(sb);
+            if (gen !== state.generation) return;
             try { sb.abort(); } catch (e) {}
             try {
                 const url = await getUrl(start, state.audioIndex);
+                if (gen !== state.generation) return;
                 const res = await fetch(url, { signal: state.controller.signal });
                 if (!res.ok) throw new Error('HTTP ' + res.status);
                 // Fragments always start at 0; place them at the source time the server reports
@@ -171,44 +186,140 @@
                 if (gen !== state.generation) return;
                 sb.timestampOffset = isFinite(mediaStart) ? mediaStart : start;
                 const reader = res.body.getReader();
-                for (;;) {
-                    const { done, value } = await reader.read();
-                    if (done || gen !== state.generation) break;
-                    if (sb.buffered.length) state.pending = null;   // media, not only the init segment, is in
-                    await waitIdle(sb);
-                    // Throttle: don't decode the whole file into memory
-                    while (gen === state.generation && bufferedAhead(sb, videoElement.currentTime) > AHEAD_MAX) {
-                        await new Promise(r => { state.resume = r; });
+                const COALESCE_BYTES = 256 * 1024;
+                const MAX_BATCH_BYTES = 1024 * 1024;
+                const MAX_QUEUE_BYTES = 2 * 1024 * 1024;
+                const chunks = [];
+                let queuedBytes = 0, readerDone = false, readError = null;
+                let consumerWake = null, drainWake = null;
+                const wakeConsumer = () => { if (consumerWake) { const w = consumerWake; consumerWake = null; w(); } };
+                const wakeDrain = () => { if (drainWake) { const w = drainWake; drainWake = null; w(); } };
+                state.wakeReader = () => { wakeConsumer(); wakeDrain(); };
+
+                (async () => {
+                    try {
+                        for (;;) {
+                            const { done, value } = await reader.read();
+                            if (done || gen !== state.generation) { readerDone = true; wakeConsumer(); break; }
+                            for (let offset = 0; offset < value.byteLength;) {
+                                while (queuedBytes >= MAX_QUEUE_BYTES && gen === state.generation && !readerDone) {
+                                    await new Promise(r => { drainWake = r; });
+                                }
+                                if (gen !== state.generation || readerDone) return;
+                                const chunk = value.subarray(offset, offset + MAX_QUEUE_BYTES - queuedBytes);
+                                chunks.push(chunk);
+                                queuedBytes += chunk.byteLength;
+                                offset += chunk.byteLength;
+                                wakeConsumer();
+                            }
+                        }
+                    } catch (err) {
+                        readError = err;
+                        readerDone = true;
+                        wakeConsumer();
                     }
-                    if (gen !== state.generation) break;
-                    const behind = videoElement.currentTime - BEHIND_KEEP;
-                    if (sb.buffered.length && sb.buffered.start(0) < behind) {
+                })();
+
+                try {
+                    for (;;) {
+                        while (!chunks.length && !readerDone && gen === state.generation) {
+                            await new Promise(r => { consumerWake = r; });
+                        }
+                        if (readError) throw readError;
+                        if (!chunks.length || gen !== state.generation) break;
+
+                        // Coalesce small localhost fMP4 chunks once steady buffer is established (zero delay on first frame/seek)
+                        if (!readerDone && state.pending === null && queuedBytes < COALESCE_BYTES
+                            && bufferedAhead(sb, videoElement.currentTime) >= 2) {
+                            await new Promise(r => {
+                                const timer = setTimeout(() => { if (consumerWake === check) consumerWake = null; r(); }, 25);
+                                const check = () => {
+                                    if (queuedBytes >= COALESCE_BYTES || readerDone || gen !== state.generation) {
+                                        clearTimeout(timer);
+                                        consumerWake = null;
+                                        r();
+                                    } else {
+                                        consumerWake = check;
+                                    }
+                                };
+                                consumerWake = check;
+                            });
+                            if (readError) throw readError;
+                            if (!chunks.length || gen !== state.generation) break;
+                        }
+
+                        let value;
+                        if (chunks.length === 1 && chunks[0].byteLength <= MAX_BATCH_BYTES) {
+                            value = chunks.shift();
+                        } else {
+                            let take = 0, total = 0;
+                            while (take < chunks.length && (take === 0 || total + chunks[take].byteLength <= MAX_BATCH_BYTES)) {
+                                total += chunks[take].byteLength;
+                                take++;
+                            }
+                            if (take === 1) {
+                                const big = chunks.shift();
+                                value = big.subarray(0, MAX_BATCH_BYTES);
+                                if (big.byteLength > MAX_BATCH_BYTES) chunks.unshift(big.subarray(MAX_BATCH_BYTES));
+                            } else {
+                                value = new Uint8Array(total);
+                                let offset = 0;
+                                for (let i = 0; i < take; i++) {
+                                    value.set(chunks[i], offset);
+                                    offset += chunks[i].byteLength;
+                                }
+                                chunks.splice(0, take);
+                            }
+                        }
+                        queuedBytes -= value.byteLength;
+                        if (queuedBytes < MAX_QUEUE_BYTES) wakeDrain();
+
                         await waitIdle(sb);
+                        // Throttle: don't decode the whole file into memory
+                        while (gen === state.generation && bufferedAhead(sb, videoElement.currentTime) > AHEAD_MAX) {
+                            await new Promise(r => { state.resume = r; });
+                        }
                         if (gen !== state.generation) break;
-                        sb.remove(0, behind);
+                        const behind = videoElement.currentTime - BEHIND_KEEP;
+                        if (sb.buffered.length && sb.buffered.start(0) < behind - 5) {
+                            await waitIdle(sb);
+                            if (gen !== state.generation) break;
+                            sb.remove(0, behind);
+                            await waitIdle(sb);
+                        }
+                        // AHEAD_MAX counts seconds, the browser's buffer limit (~150 MB in Chromium) counts bytes:
+                        // on a high-bitrate file it fills first. Free what is behind, else wait for playback to move.
+                        while (gen === state.generation) {
+                            try { sb.appendBuffer(value); state.lastAppend = Date.now(); break; } catch (e) {
+                                if (e.name !== 'QuotaExceededError') throw e;
+                                // remove() also drops frames up to the next keyframe after its end: a 2 s margin
+                                // cut into the playing GOP (4 s keyframes in a 1440p episode), froze the picture and
+                                // set off a pipeline rebuild every ~9 s. Stay one long GOP (~10 s) behind.
+                                const keep = videoElement.currentTime - 15;
+                                if (sb.buffered.length && sb.buffered.start(0) < keep) { sb.remove(0, keep); await waitIdle(sb); }
+                                else await new Promise(r => { state.resume = r; });
+                            }
+                        }
                         await waitIdle(sb);
-                    }
-                    // AHEAD_MAX counts seconds, the browser's buffer limit (~150 MB in Chromium) counts bytes:
-                    // on a high-bitrate file it fills first. Free what is behind, else wait for playback to move.
-                    while (gen === state.generation) {
-                        try { sb.appendBuffer(value); state.lastAppend = Date.now(); break; } catch (e) {
-                            if (e.name !== 'QuotaExceededError') throw e;
-                            // remove() also drops frames up to the next keyframe after its end: a 2 s margin
-                            // cut into the playing GOP (4 s keyframes in a 1440p episode), froze the picture and
-                            // set off a pipeline rebuild every ~9 s. Stay one long GOP (~10 s) behind.
-                            const keep = videoElement.currentTime - 15;
-                            if (sb.buffered.length && sb.buffered.start(0) < keep) { sb.remove(0, keep); await waitIdle(sb); }
-                            else await new Promise(r => { state.resume = r; });
+                        if (gen === state.generation && state.pending !== null && sb.buffered.length && sb.buffered.end(sb.buffered.length - 1) > state.pending) {
+                            state.pending = null;   // buffered past target, not only the init segment or earlier GOP
                         }
                     }
+                } finally {
+                    if (!readerDone) reader.cancel().catch(() => {});
+                    readerDone = true;
+                    wakeDrain();
+                    if (gen === state.generation) state.wakeReader = null;
                 }
                 await waitIdle(sb);
+                if (gen === state.generation) state.pending = null;
                 // ffmpeg reached the file's end. The probed duration can run seconds past the last frame (an MKV's
                 // length counts its subtitle/audio tail: 25:03 for a picture ending at 25:00); with a 1 s margin the
                 // stream never ended and the player sat buffering at the end. A cut far before the end is a failure.
                 // videoEnd: where the picture really stops (24:58 in a 25:11 file); the buffer ends with the shortest track.
+                const end = await videoEnd || duration;
                 if (gen === state.generation && ms.readyState === 'open' &&
-                    sb.buffered.length && (videoEnd || duration) - sb.buffered.end(sb.buffered.length - 1) < 10) {
+                    sb.buffered.length && end - sb.buffered.end(sb.buffered.length - 1) < 10) {
                     ms.endOfStream();
                 }
             } catch (e) {
@@ -253,8 +364,10 @@
         }, 1000);
 
         ms.addEventListener('sourceopen', () => {
+            if (transmux !== state) return;
             if (duration > 0) ms.duration = duration;
-            state.sb = ms.addSourceBuffer(audioOnly ? 'audio/mp4; codecs="mp4a.40.2"' : videoType);
+            try { state.sb = ms.addSourceBuffer(audioOnly ? 'audio/mp4; codecs="mp4a.40.2"' : videoType); }
+            catch (e) { onError?.(e); return; }
             videoElement.addEventListener('seeking', state.onSeeking);
             videoElement.addEventListener('timeupdate', state.onTimeUpdate);
             feed(start);
@@ -266,13 +379,17 @@
             async setAudioIndex(idx) {
                 state.audioIndex = idx;
                 if (!state.sb) return;
-                state.generation++;
-                if (state.controller) state.controller.abort();
-                if (state.resume) { state.resume(); state.resume = null; }
+                const gen = ++state.generation;
                 const t = videoElement.currentTime;
+                state.pending = t;
+                if (state.controller) state.controller.abort();
+                if (state.wakeReader) { state.wakeReader(); state.wakeReader = null; }
+                if (state.resume) { state.resume(); state.resume = null; }
                 await waitIdle(state.sb);
+                if (gen !== state.generation) return;
                 try { state.sb.abort(); } catch (e) {}
                 if (state.sb.buffered.length) { state.sb.remove(0, Infinity); await waitIdle(state.sb); }
+                if (gen !== state.generation) return;
                 feed(t);
             },
             // The stream died (Node/ffmpeg gone while the app was in the background): fetch again from
@@ -288,8 +405,7 @@
     window.MediaStreamAdapter = {
         load,
         loadTransmux,
-        stopTransmux,
-        attachHlsErrorRecovery
+        stopTransmux
     };
 
 })(typeof window !== 'undefined' ? window : globalThis);

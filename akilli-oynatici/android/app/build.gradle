@@ -40,6 +40,13 @@ android {
             }
         }
     }
+    // Same app, two editions: GitHub's with all-files access, Google Play's with video access only
+    flavorDimensions = ["store"]
+    productFlavors {
+        github { dimension "store" }
+        play { dimension "store" }
+    }
+    buildFeatures { buildConfig = true }
     buildTypes {
         release {
             // Off: R8 could strip the Capacitor plugin classes the phone build was tested without

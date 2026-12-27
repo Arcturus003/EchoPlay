@@ -1,21 +1,23 @@
 {
   "name": "echoplay",
-  "version": "2.1.2",
+  "version": "2.1.3",
   "description": "",
   "main": "main.js",
   "scripts": {
     "test": "node scripts/vendor.js --web --ext && node --test --test-concurrency=1 \"test/unit/*.test.js\" \"test/server/*.test.js\" \"test/app/*.test.js\" \"test/ext/*.test.js\"",
     "start": "electron .",
     "debug": "electron . --remote-debugging-port=9222",
-    "build": "electron-builder --win",
-    "build:store": "electron-builder --win appx --publish never",
+    "build": "node scripts/check-ffmpeg.js windows && electron-builder --win",
+    "build:store": "node scripts/check-ffmpeg.js windows && electron-builder --win appx --publish never",
     "vendor": "node scripts/vendor.js",
     "build:web": "node scripts/vendor.js --web",
     "build:ext": "node scripts/vendor.js --ext",
     "pack:ext": "node scripts/pack-ext.js",
+    "pack:ext-store": "node scripts/pack-ext.js --store",
     "test-media": "node scripts/test-media.js",
     "test:fast": "node --test \"test/unit/*.test.js\"",
-    "build:android": "node scripts/vendor.js --web --android && npx cap sync android && cd android && gradlew assembleDebug"
+    "build:android": "node scripts/check-ffmpeg.js android && node scripts/vendor.js --web --android && npx cap sync android && cd android && gradlew assembleGithubRelease",
+    "build:play": "node scripts/check-ffmpeg.js android && node scripts/vendor.js --web --android && npx cap sync android && cd android && gradlew bundlePlayRelease"
   },
   "keywords": [],
   "author": "",

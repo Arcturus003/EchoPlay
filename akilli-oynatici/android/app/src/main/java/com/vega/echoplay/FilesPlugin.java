@@ -1,16 +1,21 @@
 package com.vega.echoplay;
 
+import android.Manifest;
 import android.app.Activity;
 import android.content.Intent;
+import android.content.UriPermission;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
+import android.os.ParcelFileDescriptor;
 import android.provider.DocumentsContract;
 import android.provider.MediaStore;
 import java.io.File;
-import java.io.FileOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
-import java.io.OutputStream;
+import java.io.InterruptedIOException;
+import java.nio.channels.FileChannel;
+import java.util.concurrent.atomic.AtomicInteger;
 import android.provider.OpenableColumns;
 import android.provider.Settings;
 import android.database.Cursor;
@@ -21,19 +26,24 @@ import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 import androidx.activity.result.ActivityResult;
 import com.getcapacitor.JSObject;
+import com.getcapacitor.PermissionState;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import com.getcapacitor.annotation.Permission;
+import com.getcapacitor.annotation.PermissionCallback;
 
-/**
- * File and folder picking for the Android build. ffmpeg (Node side) needs real paths, so the picker's
- * document ids go to the page, which turns them into paths (js/saf-path.js). Reading those paths
- * needs "all files access" (MANAGE_EXTERNAL_STORAGE).
- */
-@CapacitorPlugin(name = "Files")
+/** Resolve a picker grant as a readable path, seekable stream or last-resort cache copy. */
+@CapacitorPlugin(name = "Files", permissions = {
+    @Permission(alias = "video", strings = { Manifest.permission.READ_MEDIA_VIDEO }),
+    @Permission(alias = "storage", strings = { Manifest.permission.READ_EXTERNAL_STORAGE })   // the same up to Android 12
+})
 public class FilesPlugin extends Plugin {
+
+    private static final boolean ALL_FILES = "github".equals(BuildConfig.FLAVOR);
+    private static final String VIDEO = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU ? "video" : "storage";
 
     @PluginMethod
     public void pickFile(PluginCall call) {
@@ -58,57 +68,235 @@ public class FilesPlugin extends Plugin {
             return;
         }
         Uri uri = data.getData();
+        keepGrant(data, uri);
+        resolveFile(uri, call, null);
+    }
+
+    /** Reopening from the history after a restart needs the grant kept, when the sender allows it. */
+    private void keepGrant(Intent data, Uri uri) {
+        if ((data.getFlags() & Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION) == 0 || DocumentsContract.isTreeUri(uri)) return;
+        try { getContext().getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION); }
+        catch (SecurityException ignored) { }
+    }
+
+    private PickedStream streams;
+    private final AtomicInteger generation = new AtomicInteger();
+    private volatile InputStream copying;
+    private volatile boolean destroyed;
+    private boolean clearing;
+
+    private int cancelCurrent() {
+        int id = generation.incrementAndGet();
+        InputStream input = copying;
+        if (input != null) new Thread(() -> { try { input.close(); } catch (IOException ignored) { } }).start();
+        return id;
+    }
+
+    @PluginMethod public void cancelCopy(PluginCall call) {
+        cancelCurrent();
+        call.resolve();
+    }
+
+    @PluginMethod public void openContentUri(PluginCall call) {
+        Uri uri = Uri.parse(call.getString("uri", ""));
+        if (!"content".equals(uri.getScheme())) { call.reject("invalid_uri"); return; }
+        resolveFile(uri, call, call.getString("cachedName"));
+    }
+
+    @PluginMethod public void pickedGrants(PluginCall call) {
+        JSObject grants = new JSObject();
+        File internal = new File(getContext().getCacheDir(), "picked");
+        File external = getContext().getExternalCacheDir();
+        for (UriPermission grant : getContext().getContentResolver().getPersistedUriPermissions()) {
+            if (!grant.isReadPermission() || DocumentsContract.isTreeUri(grant.getUri())) continue;
+            String uri = grant.getUri().toString();
+            grants.put(PickedCopy.slot(internal, uri).getAbsolutePath(), uri);
+            if (external != null) grants.put(PickedCopy.slot(new File(external, "picked"), uri).getAbsolutePath(), uri);
+        }
+        call.resolve(grants);
+    }
+
+    @PluginMethod public void clearPickedCache(PluginCall call) {
+        synchronized (this) {
+            if (clearing) { call.reject("reset_in_progress"); return; }
+            clearing = true;
+            cancelCurrent();
+        }
         new Thread(() -> {
-            JSObject info = withLocalCopy(uri, describe(uri));
-            if (info.has("noSpace")) call.reject("nospace");
-            else call.resolve(info);
+            try {
+                synchronized (copyLock) {
+                    synchronized (this) {
+                        if (streams != null) try { streams.close(); } finally { streams = null; }
+                    }
+                    File external = getContext().getExternalCacheDir();
+                    if (external != null) PickedCopy.clear(new File(external, "picked"));
+                    PickedCopy.clear(new File(getContext().getCacheDir(), "picked"));
+                }
+                call.resolve();
+            } catch (Exception e) {
+                call.reject("clear_cache_failed", e);
+            } finally {
+                synchronized (this) { clearing = false; }
+            }
         }).start();
     }
 
-    /**
-     * A file with no local path (Drive, other cloud apps): copy it to the app's cache so ffmpeg can
-     * read it. Only the latest copy is kept. Folders are never copied. No room for it: noSpace is set.
-     */
-    private JSObject withLocalCopy(Uri uri, JSObject info) {
-        if (info.has("path") || PickedIds.pageMapsToPath(info.getString("docId")) || !"content".equals(uri.getScheme()) || DocumentsContract.isTreeUri(uri)) return info;
-        File dir = new File(getContext().getExternalCacheDir(), "picked");
-        File[] old = dir.listFiles();
-        if (old != null) for (File f : old) f.delete();
-        dir.mkdirs();
-        String name = info.getString("name", "video").replaceAll("[/\\\\:*?\"<>|]", "_");
-        File out = new File(dir, name);
-        long size = -1;
-        try (Cursor c = getContext().getContentResolver().query(uri, new String[] { OpenableColumns.SIZE }, null, null, null)) {
-            if (c != null && c.moveToFirst() && !c.isNull(0)) size = c.getLong(0);
-        } catch (Exception ignored) { }
-        if (size > 0 && size > dir.getUsableSpace()) { info.put("noSpace", true); return info; }
-        try (InputStream in = getContext().getContentResolver().openInputStream(uri);
-             OutputStream os = new FileOutputStream(out)) {
-            if (in == null) return info;
-            byte[] buf = new byte[1 << 16];
-            for (int n; (n = in.read(buf)) > 0; ) os.write(buf, 0, n);
-            info.put("path", out.getAbsolutePath());
-        } catch (Exception e) {
-            out.delete();
+    @Override protected void handleOnDestroy() {
+        destroyed = true;
+        cancelCurrent();
+        synchronized (this) {
+            if (streams != null) try { streams.close(); } catch (IOException ignored) { }
         }
-        return info;
+        super.handleOnDestroy();
     }
 
+    private void resolveFile(Uri uri, PluginCall call, String cachedName) {
+        int id;
+        synchronized (this) {
+            if (clearing || destroyed) {
+                if (call != null) call.reject("cancelled");
+                return;
+            }
+            id = cancelCurrent();
+        }
+        new Thread(() -> {
+            JSObject info = null;
+            try {
+                info = withStreamOrCopy(uri, describe(uri), id, cachedName);
+                synchronized (this) {
+                    if (generation.get() != id) throw new InterruptedIOException();
+                    if (call == null) notifyListeners("openFile", info, true);
+                    else if (info.has("noSpace")) call.reject("nospace");
+                    else call.resolve(info);
+                }
+            } catch (Exception e) {
+                boolean cancelled = generation.get() != id;
+                // The page never learns this URL: free its slot, or it pushes out one the page still uses
+                synchronized (this) { if (info != null && streams != null) streams.remove(info.getString("streamUrl")); }
+                if (call != null) call.reject(cancelled ? "cancelled" : "copy_failed");
+                else if (!cancelled) notifyListeners("openFile", new JSObject(), true);
+            }
+        }).start();
+    }
+
+    private static String safeName(String name) {
+        String clean = (name == null ? "" : name).replaceAll("[/\\\\:*?\"<>|]", "_").trim();
+        return clean.isEmpty() || ".".equals(clean) || "..".equals(clean) ? "video" : clean;
+    }
+
+    private JSObject withStreamOrCopy(Uri uri, JSObject info, int id, String cachedName) throws IOException {
+        if (generation.get() != id) throw new InterruptedIOException();
+        String path = info.has("path") ? info.getString("path") : PickedIds.path(info.getString("docId"));
+        if ((path != null && new File(path).canRead()) || !"content".equals(uri.getScheme()) || DocumentsContract.isTreeUri(uri)) return info;
+        info.remove("path");
+        info.remove("docId");
+        String name = safeName(info.getString("name"));
+        info.put("virtualPath", uri.toString() + "#/" + name);
+        if (cachedName != null && cachedName.equals(safeName(cachedName))) {
+            synchronized (copyLock) {
+                if (generation.get() != id) throw new InterruptedIOException();
+                File existing = PickedCopy.file(pickedDir(), uri.toString(), cachedName);
+                if (existing.isFile() && existing.canRead()) {
+                    info.put("copyPath", existing.getAbsolutePath());
+                    return info;
+                }
+            }
+        }
+        ParcelFileDescriptor fd;
+        try { fd = getContext().getContentResolver().openFileDescriptor(uri, "r"); }
+        catch (java.io.FileNotFoundException e) { fd = null; } // providers exposing a subsection via openInputStream
+        if (fd == null) return copy(uri, info, name, id, getContext().getContentResolver().openInputStream(uri));
+        ParcelFileDescriptor.AutoCloseInputStream input = new ParcelFileDescriptor.AutoCloseInputStream(fd);
+        boolean retained = false;
+        try {
+            FileChannel channel = input.getChannel();
+            boolean seekable = false;
+            try { seekable = channel.size() > 0 && channel.position(0).position() == 0; }
+            catch (IOException ignored) { /* pipe */ }
+            if (!seekable) return copy(uri, info, name, id, input);
+            synchronized (this) {
+                if (destroyed || generation.get() != id) throw new InterruptedIOException();
+                if (streams == null) streams = new PickedStream();
+                info.put("streamUrl", streams.add(channel, Uri.encode(name)));
+                retained = true;
+            }
+            return info;
+        } finally { if (!retained) input.close(); }
+    }
+
+    private final Object copyLock = new Object();
+
+    private File pickedDir() {
+        File cache = getContext().getExternalCacheDir();
+        return new File(cache != null ? cache : getContext().getCacheDir(), "picked");
+    }
+
+    private JSObject copy(Uri uri, JSObject info, String name, int id, InputStream source) throws IOException {
+        try (InputStream input = source) {
+            long size = -1;
+            try (Cursor c = getContext().getContentResolver().query(uri, new String[] { OpenableColumns.SIZE }, null, null, null)) {
+                if (c != null && c.moveToFirst() && !c.isNull(0)) size = c.getLong(0);
+            } catch (Exception ignored) { }
+            synchronized (copyLock) {
+                if (generation.get() != id) throw new InterruptedIOException();
+                File dir = pickedDir();
+                dir.mkdirs();
+                if (size > 0 && size > dir.getUsableSpace()) { info.put("noSpace", true); return info; }
+                long[] last = { -500 };
+                try {
+                    JSObject start = new JSObject();
+                    start.put("percent", 0);
+                    notifyListeners("copyProgress", start);
+                    copying = input;
+                    if (generation.get() != id) throw new InterruptedIOException();
+                    File out = PickedCopy.save(dir, uri.toString(), name, size, input, (written, total) -> {
+                        if (generation.get() != id) throw new InterruptedIOException();
+                        long now = android.os.SystemClock.elapsedRealtime();
+                        if (now - last[0] < 250) return;
+                        last[0] = now;
+                        JSObject event = new JSObject();
+                        event.put("loaded", written);
+                        event.put("percent", total > 0 ? (int)Math.min(100, 100.0 * written / total) : -1);
+                        notifyListeners("copyProgress", event);
+                    });
+                    info.put("copyPath", out.getAbsolutePath());
+                } finally {
+                    copying = null;
+                    JSObject event = new JSObject();
+                    event.put("done", true);
+                    notifyListeners("copyProgress", event);
+                }
+            }
+            return info;
+        }
+    }
+
+    /** value: videos can be opened by path; allFiles: so can everything else (the history copy in Documents/) */
     @PluginMethod
     public void hasAllFilesAccess(PluginCall call) {
         JSObject ret = new JSObject();
-        ret.put("value", Build.VERSION.SDK_INT < Build.VERSION_CODES.R || Environment.isExternalStorageManager());
+        ret.put("value", ALL_FILES ? Environment.isExternalStorageManager() : getPermissionState(VIDEO) == PermissionState.GRANTED);
+        ret.put("allFiles", Environment.isExternalStorageManager());
+        ret.put("documentsBackup", ALL_FILES);
         call.resolve(ret);
     }
 
     @PluginMethod
     public void requestAllFilesAccess(PluginCall call) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            Intent intent = new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-                Uri.parse("package:" + getContext().getPackageName()));
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            getContext().startActivity(intent);
+        // Refused twice, Android no longer asks: only the app's settings page can give the access then
+        if (!ALL_FILES && getPermissionState(VIDEO) != PermissionState.DENIED) {
+            requestPermissionForAlias(VIDEO, call, "accessAnswered");
+            return;
         }
+        Intent intent = new Intent(ALL_FILES ? Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION : Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.parse("package:" + getContext().getPackageName()));
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        getContext().startActivity(intent);
+        call.resolve();
+    }
+
+    @PermissionCallback
+    private void accessAnswered(PluginCall call) {
         call.resolve();
     }
 
@@ -138,12 +326,10 @@ public class FilesPlugin extends Plugin {
                 c.show(WindowInsetsCompat.Type.systemBars());
             }
             // Video also covers the camera notch
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                WindowManager.LayoutParams lp = a.getWindow().getAttributes();
-                lp.layoutInDisplayCutoutMode = on ? WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-                        : WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT;
-                a.getWindow().setAttributes(lp);
-            }
+            WindowManager.LayoutParams lp = a.getWindow().getAttributes();
+            lp.layoutInDisplayCutoutMode = on ? WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                    : WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT;
+            a.getWindow().setAttributes(lp);
             // The screen turns the way the video is shot: sideways for a wide one, upright for a tall one
             a.setRequestedOrientation(!on ? ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
                     : portrait ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT : ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
@@ -158,7 +344,8 @@ public class FilesPlugin extends Plugin {
         Uri uri = Intent.ACTION_VIEW.equals(intent.getAction()) ? intent.getData()
             : Intent.ACTION_SEND.equals(intent.getAction()) ? intent.getParcelableExtra(Intent.EXTRA_STREAM) : null;
         if (uri == null) return;
-        new Thread(() -> notifyListeners("openFile", withLocalCopy(uri, describe(uri)), true)).start();
+        keepGrant(intent, uri);
+        resolveFile(uri, null, null);
     }
 
     @Override

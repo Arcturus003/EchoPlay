@@ -1,5 +1,5 @@
 // Records the video streams each tab loads, and lets the player fetch them like the site does.
-importScripts('shared.js');
+importScripts('shared.js', 'youtube.js');
 
 // Remove frame blocking only for frames the player page opens. A static rule had no initiator
 // condition and stripped X-Frame-Options/CSP on every site, leaving all of them frameable.
@@ -23,102 +23,136 @@ chrome.declarativeNetRequest.updateSessionRules({
 // and shows coloured stripes, so such files are never offered. Their header carries encv/enca/pssh boxes.
 // Answers are kept per URL: the site fetches byte ranges of the same file every few seconds.
 const encryptedCache = new Map();
-function isEncrypted(url) {
+const latin1Decoder = typeof TextDecoder === 'function' ? new TextDecoder('latin1') : null;
+function decodeLatin1(bytes) {
+  if (latin1Decoder) return latin1Decoder.decode(bytes, { stream: false });
+  let s = '';
+  for (let i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
+  return s;
+}
+
+function isEncrypted(url, referer) {
   if (!encryptedCache.has(url)) {
     encryptedCache.set(url, (async () => {
-      // Time limit: this runs inside TabManager.queue, so a host that never answers would stall every tab
-      const r = await fetch(url, { headers: { Range: 'bytes=0-65535' }, signal: AbortSignal.timeout(5000) });
-      if (!r.ok || !r.body) return false;
-      // A host that ignores Range sends the whole film: read the first 64 KB only
-      const reader = r.body.getReader();
-      let head = '';
-      while (head.length < 65536) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        head += new TextDecoder('latin1').decode(value);
+      const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+      const timer = ctrl && typeof setTimeout === 'function' ? setTimeout(() => ctrl.abort(), 5000) : 0;
+      const signal = ctrl ? ctrl.signal : AbortSignal.timeout(5000);
+      try {
+        const probe = () => fetch(url, { headers: { Range: 'bytes=0-65535' }, signal });
+        let r = await probe();
+        if (referer && (r.status === 401 || r.status === 403)) r = await withReferer(referer, probe);   // the host checks the site
+        if (!r.ok || !r.body) return false;
+        // A host that ignores Range sends the whole film: read up to 64 KB and abort as soon as DRM boxes appear
+        const reader = r.body.getReader();
+        let head = '';
+        let encrypted = false;
+        while (head.length < 65536) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (value && value.byteLength) {
+            // Keep a 4-byte overlap boundary by appending onto head
+            head += decodeLatin1(value);
+            if (/encv|enca|pssh/.test(head)) { encrypted = true; break; }
+          }
+        }
+        if (ctrl) ctrl.abort();
+        else reader.cancel().catch(() => {});
+        return encrypted;
+      } finally {
+        if (timer) clearTimeout(timer);
       }
-      reader.cancel().catch(() => {});
-      return /encv|enca|pssh/.test(head);
     })().catch(() => false));   // can't read it: offer it as before
     if (encryptedCache.size > 200) encryptedCache.delete(encryptedCache.keys().next().value);
   }
   return encryptedCache.get(url);
 }
 
+let pageButtonEnabled = null;
+async function isPageButtonEnabled() {
+  if (pageButtonEnabled === null) {
+    const { pageButton } = await chrome.storage.local.get('pageButton');
+    pageButtonEnabled = pageButton !== false;
+  }
+  return pageButtonEnabled;
+}
+if (chrome.storage && chrome.storage.onChanged) {
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area === 'local' && changes.pageButton) pageButtonEnabled = changes.pageButton.newValue !== false;
+  });
+}
+
 const TabManager = {
   queue: Promise.resolve(),
+  pages: new Map(),
+  injected: new Map(),   // tabId -> page Symbol where the pill was already injected
+  cachedPage: new Map(),
+  cache: null,           // in-memory mirror of tabVideoUrls for this SW lifetime
 
-  addVideoUrl(tabId, url, type, size, referer) {
-    this.queue = this.queue.then(async () => {
+  async ensureCache() {
+    if (!this.cache) {
       const result = await chrome.storage.session.get('tabVideoUrls');
-      const tabVideos = result.tabVideoUrls || {};
+      this.cache = result.tabVideoUrls || {};
+    }
+    return this.cache;
+  },
+
+  async addVideoUrl(tabId, url, type, size, referer) {
+    if (!this.pages.has(tabId)) this.pages.set(tabId, Symbol());
+    const page = this.pages.get(tabId);
+
+    // Synchronous duplicate fast-path: skip repeated range and playlist requests before storage or header checks
+    if (this.cache && this.cache[tabId] && this.cachedPage.get(tabId) === page) {
+      const known = this.cache[tabId].find(v => v.url === url);
+      if (known && !(size > (known.size || 0))) return;
+    }
+
+    if (type === 'mp4') {
+      // A slow header check must neither block storage nor write back after navigation.
+      if (await isEncrypted(url, referer) || this.pages.get(tabId) !== page) return;
+    }
+    this.queue = this.queue.then(async () => {
+      if (this.pages.get(tabId) !== page) return;
+      const tabVideos = await this.ensureCache();
+      this.cachedPage.set(tabId, page);
       const list = tabVideos[tabId] = tabVideos[tabId] || [];
+      const prevLen = list.length;
       const old = list.find(v => v.url === url);
       if (old) { if (size > (old.size || 0)) old.size = size; else return; }
-      else if (type === 'mp4' && await isEncrypted(url)) return;
       else {
-        list.push({ url, type, size, referer });
+        list.push({ url, type, size, referer, ts: Date.now() });
         if (list.length > 50) list.splice(0, list.length - 50);
       }
-      await chrome.storage.session.set({ tabVideoUrls: tabVideos });
-      // Show on the toolbar icon that this tab has something to open
-      await chrome.action.setBadgeBackgroundColor({ tabId, color: '#f2b544' });
-      await chrome.action.setBadgeTextColor({ tabId, color: '#1a1008' });
-      await chrome.action.setBadgeText({ tabId, text: String(list.length) });
-      // Ads and previews are small mp4s: offer the button only for a stream or a full-size file
-      if (type === 'hls' || size > 2e6) showOpenButton(tabId);
+      try { await chrome.storage.session.set({ tabVideoUrls: tabVideos }); }
+      catch (err) { this.cache = null; throw err; }
+      // Show on the toolbar icon that this tab has something to open (set colours only on first item, text only on count change)
+      if (prevLen === 0) {
+        await chrome.action.setBadgeBackgroundColor({ tabId, color: '#f2b544' });
+        await chrome.action.setBadgeTextColor({ tabId, color: '#1a1008' });
+      }
+      if (list.length !== prevLen) {
+        await chrome.action.setBadgeText({ tabId, text: String(list.length) });
+      }
+      // Ads and previews are small mp4s: offer the button at most once per page load
+      if ((type === 'hls' || size > 2e6) && this.injected.get(tabId) !== page) {
+        this.injected.set(tabId, page);
+        showOpenButton(tabId);
+      }
     }).catch(err => console.log('[TabManager] addVideoUrl hatası:', err));
   },
 
-  // One rule per video host domain, capped at 100 rules: avoids two conflicting priority-2 rules on shared CDNs
-  // and keeps long browser sessions from growing dynamic rules without bound.
-  // Rules outlive the site's tab on purpose: the player tab keeps streaming after it is closed.
-  setRefererRule(initiator, domain) {
+  // since: keep the videos seen from that time on (and the checks still running)
+  clearTab(tabId, since = Infinity) {
+    if (since === Infinity) this.pages.delete(tabId);
+    this.cachedPage.delete(tabId);
+    this.injected.delete(tabId);
     this.queue = this.queue.then(async () => {
-      const s = await chrome.storage.session.get(['refererRules', 'nextRuleId']);
-      const refererRules = s.refererRules || {};
-      let id = refererRules[domain], nextRuleId = s.nextRuleId || 1000;
-      const removeRuleIds = [];
-      if (id) {
-        delete refererRules[domain];   // move to newest position for LRU cap
-        removeRuleIds.push(id);
-      } else {
-        id = nextRuleId++;
-        const keys = Object.keys(refererRules);
-        if (keys.length >= 100) {
-          const oldest = keys[0];
-          removeRuleIds.push(refererRules[oldest]);
-          delete refererRules[oldest];
-        }
-      }
-      refererRules[domain] = id;
-      await chrome.declarativeNetRequest.updateDynamicRules({
-        removeRuleIds,
-        addRules: [{
-          id,
-          priority: 2,
-          action: {
-            type: 'modifyHeaders',
-            requestHeaders: [
-              { header: 'Referer', operation: 'set', value: initiator + '/' },
-              { header: 'Origin', operation: 'set', value: initiator }
-            ]
-          },
-          condition: { requestDomains: [domain], initiatorDomains: [chrome.runtime.id], resourceTypes: ['xmlhttprequest', 'media'] }
-        }]
-      });
-      await chrome.storage.session.set({ refererRules, nextRuleId });
-    }).catch(err => console.log('[DNR] Referer kuralı hatası:', err));
-  },
-
-  clearTab(tabId) {
-    this.queue = this.queue.then(async () => {
-      const vidResult = await chrome.storage.session.get('tabVideoUrls');
-      const tabVideos = vidResult.tabVideoUrls || {};
+      const tabVideos = await this.ensureCache();
       if (tabVideos[tabId]) {
-        delete tabVideos[tabId];
+        const kept = tabVideos[tabId].filter(v => v.ts >= since);
+        if (kept.length) tabVideos[tabId] = kept;
+        else delete tabVideos[tabId];
         await chrome.storage.session.set({ tabVideoUrls: tabVideos });
-        await chrome.action.setBadgeText({ tabId, text: '' }).catch(() => {});   // tab may be gone
+        await chrome.action.setBadgeText({ tabId, text: kept.length ? String(kept.length) : '' }).catch(() => {});   // tab may be gone
       }
     }).catch(err => console.log('[TabManager] clearTab hatası:', err));
   }
@@ -127,19 +161,32 @@ const TabManager = {
 chrome.webRequest.onHeadersReceived.addListener(
   (details) => {
     try {
-      // The player's own requests must not record videos or add a second Referer rule for the same domain
-      if (details.initiator && details.initiator.startsWith('chrome-extension://')) return;
       const tabId = details.tabId;
+      if (tabId === -1 || (details.statusCode !== 200 && details.statusCode !== 206)) return;
+      // The player's own requests must not record videos
+      if (details.initiator && details.initiator.startsWith('chrome-extension://')) return;
+
+      let ct = '', cr = '', cl = '';
+      const headers = details.responseHeaders;
+      if (headers) {
+        for (let i = 0; i < headers.length; i++) {
+          const n = headers[i].name;
+          if (!n) continue;
+          const low = n.toLowerCase();
+          if (low === 'content-type') ct = (headers[i].value || '').toLowerCase();
+          else if (low === 'content-range') cr = headers[i].value || '';
+          else if (low === 'content-length') cl = headers[i].value || '';
+        }
+      }
+
       const urlObj = new URL(details.url);
       const target = (urlObj.pathname + urlObj.search).toLowerCase();
-      const header = (name) => (details.responseHeaders || []).find(h => h.name.toLowerCase() === name)?.value || '';
 
       // DASH (.mpd) is not recorded: the player can't play it, and the page itself is a better fallback
       let videoType = null;
       if (/\.m3u8(?:[?&#]|$)/.test(target)) videoType = 'hls';
       else if (/\.mp4(?:[?&#]|$)/.test(target)) videoType = 'mp4';
-      else {
-        const ct = header('content-type').toLowerCase();
+      else if (ct) {
         if (ct.includes('mpegurl')) videoType = 'hls';
         // Skip HLS/DASH fMP4 segments and chunks disguised as images
         else if ((ct.includes('video/mp4') || ct.includes('video/webm')) && !/\.(gif|jpe?g|png|webp|m4s)(?:[?&#]|$)/.test(target)) videoType = 'mp4';
@@ -147,12 +194,10 @@ chrome.webRequest.onHeadersReceived.addListener(
       if (!videoType) return;
 
       // Full size: Content-Range "bytes 0-1/12345" on range requests, else Content-Length
-      const size = parseInt(header('content-range').split('/')[1], 10) || parseInt(header('content-length'), 10) || 0;
-      // Hosts that only serve their own site (Referer check): send the site's Referer from the player too
-      const initOrigin = (details.initiator && details.initiator !== 'null') ? details.initiator : urlObj.origin;
-      if (tabId !== -1) TabManager.addVideoUrl(tabId, details.url, videoType, size,
+      const slashIdx = cr.indexOf('/');
+      const size = (slashIdx >= 0 ? parseInt(cr.slice(slashIdx + 1), 10) : 0) || parseInt(cl, 10) || 0;
+      TabManager.addVideoUrl(tabId, details.url, videoType, size,
         details.initiator && details.initiator !== 'null' ? details.initiator : undefined);   // who loaded it: the Referer the host expects
-      TabManager.setRefererRule(initOrigin, rootDomain(urlObj.hostname));
     } catch (e) {}
   },
   { urls: ['<all_urls>'], types: ['xmlhttprequest', 'media', 'other'] },
@@ -162,7 +207,7 @@ chrome.webRequest.onHeadersReceived.addListener(
 // Open the tab's video straight away (shortcut, page context menu); flash "!" on the icon if there is none
 async function openFromTab(tab) {
   const r = await findVideo(tab);
-  if (!r.error) return openPlayer(tab, r.url, r.type, r.sub);
+  if (!r.error) return openPlayer(tab, r.url, r.type, r.sub, r.referer);
   await chrome.action.setBadgeText({ tabId: tab.id, text: '!' });
   setTimeout(async () => {
     const n = (await capturedStreams(tab.id)).length;
@@ -173,23 +218,28 @@ async function openFromTab(tab) {
 // Alt+Shift+V
 chrome.commands.onCommand.addListener((command, tab) => { if (command === 'open-player' && tab) openFromTab(tab); });
 
-// Popup delegates findVideo/openPlayer here so slow YouTube yt-dlp runs survive if the popup closes
+// Popup delegates findVideo/openPlayer here so slow YouTube lookups survive if the popup closes
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   const tabId = msg && (msg.tabId || sender.tab?.id);   // no tabId: the page's own button sent it
   if (msg && msg.action === 'openFromTab' && tabId) {
     (async () => {
-      const tab = await chrome.tabs.get(tabId).catch(() => null);
-      if (!tab) return sendResponse({ error: 'Aktif sekme bulunamadı.' });
-      const r = await findVideo(tab);
-      if (r.error) return sendResponse({ error: r.error });
-      if (msg.target === 'desktop') {
-        if (r.type === 'iframe') return sendResponse({ error: 'Bu sayfa yalnızca tarayıcı içi gömülü oynatıcı (iframe) destekliyor.' });
-        const d = await openInDesktop(tab, r.url, r.type, r.sub, r.referer);
-        if (d.error) return sendResponse({ error: d.error });
-      } else {
-        await openPlayer(tab, r.url, r.type, r.sub);
+      try {
+        const tab = await chrome.tabs.get(tabId).catch(() => null);
+        if (!tab) return sendResponse({ error: 'Aktif sekme bulunamadı.' });
+        const r = await findVideo(tab);
+        if (r.error) return sendResponse({ error: r.error });
+        if (msg.target === 'desktop') {
+          if (r.type === 'iframe') return sendResponse({ error: 'Bu sayfa yalnızca tarayıcı içi gömülü oynatıcı (iframe) destekliyor.' });
+          const d = await openInDesktop(tab, r.url, r.type, r.sub, r.referer);
+          if (d.error) return sendResponse({ error: d.error });
+        } else {
+          await openPlayer(tab, r.url, r.type, r.sub, r.referer);
+        }
+        sendResponse({ ok: true });
+      } catch (e) {
+        console.log('[EchoPlay] açılamadı:', e);
+        sendResponse({ error: 'Video açılamadı. Tekrar deneyin.' });
       }
-      sendResponse({ ok: true });
     })();
     return true;
   }
@@ -199,9 +249,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 const MEDIA_LINK = ['*://*/*.mp4*', '*://*/*.m3u8*', '*://*/*.webm*', '*://*/*.mkv*', '*://*/*.mov*'];
 chrome.runtime.onInstalled.addListener(() => {
   chrome.contextMenus.removeAll(() => {
-    chrome.contextMenus.create({ id: 'video', title: 'Bu videoyu Benim Oynatıcım ile aç', contexts: ['video'] });
-    chrome.contextMenus.create({ id: 'link', title: 'Bağlantıyı Benim Oynatıcım ile aç', contexts: ['link'], targetUrlPatterns: MEDIA_LINK });
-    chrome.contextMenus.create({ id: 'page', title: 'Sayfadaki videoyu Benim Oynatıcım ile aç', contexts: ['page', 'frame'] });
+    chrome.contextMenus.create({ id: 'video', title: 'Bu videoyu EchoPlay ile aç', contexts: ['video'] });
+    chrome.contextMenus.create({ id: 'link', title: 'Bağlantıyı EchoPlay ile aç', contexts: ['link'], targetUrlPatterns: MEDIA_LINK });
+    chrome.contextMenus.create({ id: 'page', title: 'Sayfadaki videoyu EchoPlay ile aç', contexts: ['page', 'frame'] });
   });
 });
 
@@ -209,35 +259,29 @@ function onMenu(info, tab) {
   const url = info.menuItemId === 'video' ? info.srcUrl : info.menuItemId === 'link' ? info.linkUrl : '';
   // A blob: video (MSE) can't be opened elsewhere: fall back to what the tab loaded
   if (!url || url.startsWith('blob:')) return openFromTab(tab);
-  return openPlayer(tab, url, /\.m3u8(?:[?#]|$)/i.test(new URL(url).pathname) ? 'hls' : 'video');
+  return openPlayer(tab, url, /\.m3u8(?:[?#]|$)/i.test(new URL(url).pathname) ? 'hls' : 'video', null, originOf(info.frameUrl));
 }
 chrome.contextMenus.onClicked.addListener(onMenu);
 
-chrome.tabs.onRemoved.addListener((tabId) => TabManager.clearTab(tabId));
+chrome.tabs.onRemoved.addListener((tabId) => { TabManager.clearTab(tabId); setReferer(tabId, ''); });
 
-// Dynamic rules survive a browser restart but their numbering (session storage) doesn't: start clean,
-// or a stale rule would send an old site's Referer to a host another site uses now
-function clearRefererRules() {
-  TabManager.queue = TabManager.queue.then(async () => {
-    const rules = await chrome.declarativeNetRequest.getDynamicRules();
-    if (rules.length) await chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds: rules.map(r => r.id) });
-    await chrome.storage.session.remove(['refererRules', 'nextRuleId']);
-  }).catch(err => console.log('[DNR] eski kurallar silinemedi:', err));
-  return TabManager.queue;
-}
-chrome.runtime.onStartup.addListener(clearRefererRules);
-chrome.runtime.onInstalled.addListener(clearRefererRules);
+// Up to 1.14 the Referer rules were dynamic ones, which outlive an update: they must not override the per-tab rule
+chrome.runtime.onInstalled.addListener(async () => {
+  const rules = await chrome.declarativeNetRequest.getDynamicRules();
+  await chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds: rules.map(r => r.id) });
+});
 
-// A new page in the tab (e.g. next episode): forget the old one's videos (Referer rules stay for the player)
+// A new page in the tab (e.g. next episode): forget the old one's videos
 chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
-  if (changeInfo.status === 'loading' || changeInfo.url) TabManager.clearTab(tabId);
-  if (changeInfo.status === 'complete' && isYouTubeVideo(tab.url || '')) showOpenButton(tabId);
+  if (changeInfo.status === 'loading') TabManager.clearTab(tabId);
+  // The address changed without a load: such a site may have fetched the new video just before
+  else if (changeInfo.url) TabManager.clearTab(tabId, Date.now() - 5000);
+  if (changeInfo.status === 'complete' && typeof youTubeStream === 'function' && isYouTubeVideo(tab.url || '')) showOpenButton(tabId);
 });
 
 // "EchoPlay'de aç" pill in the page's corner, once per page; off when the popup switch says so
 async function showOpenButton(tabId) {
-  const { pageButton } = await chrome.storage.local.get('pageButton');
-  if (pageButton === false) return;
+  if (!(await isPageButtonEnabled())) return;
   chrome.scripting.executeScript({ target: { tabId }, func: injectOpenButton }).catch(() => {});   // chrome:// and store pages refuse
 }
 
@@ -264,7 +308,7 @@ function injectOpenButton() {
   </style><div class="pill"><button class="open" type="button"><span class="play"></span><span class="label" role="status">EchoPlay'de aç</span></button>
   <button class="x" type="button" aria-label="Kapat">×</button></div>`;
   const open = root.querySelector('.open'), label = root.querySelector('.label'), pill = root.querySelector('.pill');
-  // yt-dlp takes seconds on YouTube: one request at a time, and the popup's errors shown here too
+  // A YouTube lookup takes seconds: one request at a time, and the popup's errors shown here too
   open.onclick = async () => {
     if (open.getAttribute('aria-busy') === 'true') return;
     open.setAttribute('aria-busy', 'true');
