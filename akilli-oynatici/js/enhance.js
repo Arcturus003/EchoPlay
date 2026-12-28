@@ -323,7 +323,7 @@
         const a = {
             lib, device, format, blit, input, denoise, sampler, finBuf, denBuf,
             finData: new Float32Array(24), denData: new Float32Array(4),
-            canvas, ctx: canvas.getContext('webgpu'), key: '', configured: false
+            canvas, ctx: canvas.getContext('webgpu'), key: '', configured: false, inFlight: 0, drawn: 0
         };
         device.lost.then(() => {
             if (suspended === a) a4kDestroy(a, true);
@@ -361,8 +361,8 @@
         }
     }
 
-    // Rebuilds the Anime4K chain when the video or the size on screen changes. Mode A: restore + x2 upscale
-    // (twice when the screen is more than twice the video), Anime4K's recommended preset for 1080p and below.
+    // Mode A picks its passes for the target size: built once for the full screen, and the final blit scales the output
+    // to the window. Rebuilding on resize showed the bare video meanwhile.
     async function a4kBuild(a, vw, vh, tw, th) {
         // The library has no destroy(): note every texture it makes, so the old chain's are freed on rebuild
         (a.textures || []).forEach(t => t.destroy());
@@ -453,12 +453,14 @@
     }
 
     function a4kRun(a, video, w, h, r, opts) {
-        const key = video.videoWidth + 'x' + video.videoHeight + '>' + r.w + 'x' + r.h;
+        const key = video.videoWidth + 'x' + video.videoHeight;
         if (a.building) return video;
         if (a.key !== key) {
             state.a4kWatch = null;
             watchBuild(a);
-            a.building = a4kBuild(a, video.videoWidth, video.videoHeight, r.w, r.h).then(() => {
+            const dpr = Math.min(window.devicePixelRatio || 1, 2);
+            const full = contentRect(video, Math.round(screen.width * dpr), Math.round(screen.height * dpr));
+            a.building = a4kBuild(a, video.videoWidth, video.videoHeight, full.w, full.h).then(() => {
                 if (state?.a4k !== a) return;
                 clearTimeout(a.timer);
                 a.key = key;
@@ -470,7 +472,20 @@
             });
             return video;
         }
-        return a4kRender(a, video, w, h, r, opts);
+        // A slow filter must leave GPU time for Chromium's decoder and compositor.
+        if (a.inFlight >= 2) {
+            a.redraw = true;
+            return a.canvas;
+        }
+        a.redraw = false;
+        const canvas = a4kRender(a, video, w, h, r, opts);
+        a.inFlight++;
+        a.device.queue.onSubmittedWorkDone().then(() => {
+            a.inFlight--;
+            a.drawn++;
+            if (a.redraw && state?.a4k === a && video.paused) draw();
+        }, () => { a.inFlight--; });
+        return canvas;
     }
 
     function a4kRender(a, video, w, h, r, opts) {
@@ -567,6 +582,8 @@
 
     // In the web mini window the video sits in another document, visible while this tab is not
     const pageHidden = () => (state ? state.video.ownerDocument : document).hidden;
+    // Electron keeps a minimized window "visible" (backgroundThrottling: false) but draws it once a second; Windows parks it at -32000
+    const minimized = () => window.screenX < -20000;
 
     // ---------------------------------------------------------------- Main pipeline
     function draw() {
@@ -657,8 +674,8 @@
     // since a stalled GPU stops the frame callbacks too: under 12 drawn frames a second while playing drops it.
     function a4kTooSlow() {
         const v = state.video;   // paused, buffering or seeking draws nothing either: not the GPU's fault
-        if (!state.a4k || state.a4k.building || v.paused || v.seeking || v.readyState < 3 || pageHidden()) { state.a4kWatch = null; return false; }
-        const now = performance.now(), drawn = state.drawn || 0, w = state.a4kWatch || (state.a4kWatch = { t: now, n: drawn });
+        if (!state.a4k || state.a4k.building || v.paused || v.seeking || v.readyState < 3 || pageHidden() || minimized()) { state.a4kWatch = null; return false; }
+        const now = performance.now(), drawn = state.a4k.drawn, w = state.a4kWatch || (state.a4kWatch = { t: now, n: drawn });
         if (now - w.t < 3000) return false;
         state.a4kWatch = null;
         return (drawn - w.n) * 1000 / (now - w.t) < 12;
@@ -684,7 +701,6 @@
         state.a4k?.nextFrame?.();
         try { draw(); } catch (e) { const fail = state.onFail; stop(); fail && fail(e); return; }
         if (state !== mine) return;
-        state.drawn = (state.drawn || 0) + 1;
         renderCues();
         state.handle = state.video.requestVideoFrameCallback ? state.video.requestVideoFrameCallback(loop) : requestAnimationFrame(loop);
     }

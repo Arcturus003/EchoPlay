@@ -16,6 +16,26 @@ after(() => fs.rmSync(dir, { recursive: true, force: true }));
 const profile = (name) => path.join(dir, name);
 const withApp = (file, body, name = 'p' + Date.now(), saved) => helpers.withApp(file, profile(name), body, saved);
 
+test('a fresh renderer profile restores backed-up zoom and volume', async () => {
+    const fresh = profile('restore-prefs');
+    fs.mkdirSync(fresh);
+    fs.writeFileSync(path.join(fresh, 'watch-state.json'), JSON.stringify({
+        prefs: { 'echoplay:settings': JSON.stringify({ zoom: 'fill', volume: 0.35 }) }
+    }));
+    const app = await helpers.launchApp(null, fresh);
+    try {
+        let actual;
+        for (let i = 0; i < 20; i++) {
+            actual = await app.evaluate(`({ zoom: document.querySelector('video').style.objectFit,
+                volume: document.querySelector('video').volume,
+                saved: localStorage.getItem('echoplay:settings'), restored: localStorage.getItem('echoplay:prefsRestored') })`).catch(() => null);
+            if (actual?.zoom === 'cover' && actual.volume === 0.35) return;
+            await helpers.wait(250);
+        }
+        assert.fail(`Backed-up zoom and volume did not reach the player. ${JSON.stringify(actual)}`);
+    } finally { await app.close(); }
+});
+
 test('uploaded Windows-1254 subtitle shows Turkish letters correctly', async () => {
     const want = globalThis.SubtitleEngine.parseVttCues(globalThis.SubtitleEngine.srtToVtt(fs.readFileSync(media('02_Sintel (2010) 720p.tr.srt'), 'utf8').replace(/^﻿/, '')))
         .slice(0, 5).map(c => c.text);
@@ -421,12 +441,40 @@ test('Anime4K keeps presenting frames and reuses its device after cancelling pre
         v.cancelVideoFrameCallback(handle);
         const c = document.querySelector('.enhance-canvas');
         const direct = VideoEnhancer.anime4kActive && c && !!c.getContext('webgpu') && getComputedStyle(c).visibility === 'visible';
+        const widths = new Set();
+        let stayedVisible = direct;
+        let queued = 0, resumed = false;
+        if (direct) {
+            const wrapper = v.parentElement, width = wrapper.clientWidth;
+            for (const offset of [80, 160, 0]) {
+                wrapper.style.width = (width - offset) + 'px';
+                await W(200);
+                widths.add(c.width);
+                stayedVisible &&= VideoEnhancer.anime4kActive && getComputedStyle(c).visibility === 'visible';
+            }
+            wrapper.style.removeProperty('width');
+            const enqueue = GPUQueue.prototype.submit, finish = GPUQueue.prototype.onSubmittedWorkDone;
+            let release;
+            const held = new Promise(resolve => { release = resolve; });
+            GPUQueue.prototype.submit = function (...args) { queued++; return enqueue.apply(this, args); };
+            GPUQueue.prototype.onSubmittedWorkDone = function () { return finish.call(this).then(() => held); };
+            await W(500);
+            const beforeRelease = queued;
+            GPUQueue.prototype.onSubmittedWorkDone = finish;
+            release();
+            await W(350);
+            resumed = queued > beforeRelease && getComputedStyle(c).visibility === 'visible';
+            queued = beforeRelease;
+        }
         select('standard');
-        return { preparing, cancelled, devices, direct, gap, warmFrames: warmFrames.size, stopped: !VideoEnhancer.active }; `);
+        return { preparing, cancelled, devices, direct, gap, warmFrames: warmFrames.size,
+            stayedVisible, widths: widths.size, queued, resumed, stopped: !VideoEnhancer.active }; `);
     if (result) {
         assert.ok(result.preparing && result.cancelled && result.devices === 1, JSON.stringify(result));
         assert.ok(result.warmFrames >= 15, 'GPU warm-up must span video frames: ' + JSON.stringify(result));
         assert.ok(result.direct && result.stopped && result.gap > 0 && result.gap < 200, JSON.stringify(result));
+        assert.ok(result.stayedVisible && result.widths === 3, JSON.stringify(result));
+        assert.ok(result.queued > 0 && result.queued <= 2 && result.resumed, JSON.stringify(result));
     }
 });
 
