@@ -899,11 +899,12 @@
     const hidePreview = () => { preview.style.display = 'none'; };
     window.echoShowPreview = showPreview;
     window.echoHidePreview = hidePreview;
-    progressContainer.addEventListener('mousemove', (e) => showPreview(e.clientX));
+    // Not mousemove: the browser sends one after a tap, and with no mouseleave to follow the preview stayed on the phone
+    progressContainer.addEventListener('pointermove', (e) => { if (e.pointerType === 'mouse') showPreview(e.clientX); });
     progressContainer.addEventListener('mouseleave', () => { if (!isDraggingProgress) hidePreview(); });
     progressContainer.addEventListener('touchstart', (e) => showPreview(e.touches[0].clientX), { passive: true });
     progressContainer.addEventListener('touchmove', (e) => showPreview(e.touches[0].clientX), { passive: true });
-    progressContainer.addEventListener('touchend', hidePreview);
+    for (const ev of ['touchend', 'touchcancel']) progressContainer.addEventListener(ev, hidePreview);
 
     // A stream from the extension or the web build: AniSkip by the page title's series and episode
     const fetchJson = (url, opts) => fetch(url, opts).then(r => (r.ok ? r.json() : Promise.reject(new Error('HTTP ' + r.status))));

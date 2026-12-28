@@ -563,6 +563,23 @@ test('second subtitle stays on screen at the top when the main subtitle changes'
     assert.deepStrictEqual(r, { html: 'İkinci <i>satır</i>', top: true });
 });
 
+// After a tap the browser also sends a mouse move, and on a phone no mouseleave follows
+test('seek bar preview closes after a tap and still follows the mouse', async () => {
+    const r = await withApp(media('02_Sintel (2010) 720p.mkv'), `
+        const bar = document.getElementById('progressContainer'), live = bar.querySelector('video'), box = live.parentElement;
+        ${PAGE.waitFor('live.readyState >= 2')}
+        const b = bar.getBoundingClientRect(), at = { bubbles: true, clientX: b.left + b.width / 2, clientY: b.top + b.height / 2 };
+        const finger = new Touch({ identifier: 1, target: bar, clientX: at.clientX, clientY: at.clientY });
+        bar.dispatchEvent(new TouchEvent('touchstart', { bubbles: true, touches: [finger] }));
+        const held = box.style.display;
+        bar.dispatchEvent(new TouchEvent('touchend', { bubbles: true, touches: [] }));
+        bar.dispatchEvent(new MouseEvent('mousemove', at));
+        const tapped = box.style.display;
+        bar.dispatchEvent(new PointerEvent('pointermove', { ...at, pointerType: 'mouse' }));
+        return { held, tapped, hovered: box.style.display }; `);
+    assert.deepStrictEqual(r, { held: 'block', tapped: 'none', hovered: 'block' });
+});
+
 test('subtitle preview stays above tabs and scales with its frame', async () => {
     const result = await withApp(media(CLIP), `
         document.getElementById('settingsMenu').classList.add('show');
