@@ -172,14 +172,17 @@
         newTrack.onload = () => {
             if (videoElement.textTracks && videoElement.textTracks.length > 0) {
                 for (let i = 0; i < videoElement.textTracks.length; i++) {
-                    videoElement.textTracks[i].mode = 'hidden';
+                    if (videoElement.textTracks[i] !== newTrack.track) videoElement.textTracks[i].mode = 'hidden';
                 }
-                newTrack.track.mode = show ? 'showing' : 'hidden';
+                // Preserve 'showing' if the user turned subtitles back on before a hidden track finished loading
+                if (show) newTrack.track.mode = 'showing';
+                else if (newTrack.track.mode !== 'showing') newTrack.track.mode = 'hidden';
                 placeCues(newTrack.track);
             }
         };
 
         videoElement.appendChild(newTrack);
+        if (!show && newTrack.track) newTrack.track.mode = 'hidden';
         return activeBlobUrl;
     }
 

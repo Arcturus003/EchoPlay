@@ -186,7 +186,7 @@
             api.registerCopyPath(key, info.copyPath || info.path);
             return key;
         }
-        return info.path || root.safToPath(info.docId) || null;
+        return info.path || null;
     };
     api.setImmersive = (on, portrait) => files('setImmersive', { on, portrait: !!portrait }).catch(() => {});
     api.hasAllFilesAccess = () => files('hasAllFilesAccess').then(r => !!r.value, () => false);

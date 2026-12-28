@@ -186,10 +186,9 @@ public class FilesPlugin extends Plugin {
 
     private JSObject withStreamOrCopy(Uri uri, JSObject info, int id, String cachedName) throws IOException {
         if (generation.get() != id) throw new InterruptedIOException();
-        String path = info.has("path") ? info.getString("path") : PickedIds.path(info.getString("docId"));
+        String path = info.getString("path");
         if ((path != null && new File(path).canRead()) || !"content".equals(uri.getScheme()) || DocumentsContract.isTreeUri(uri)) return info;
         info.remove("path");
-        info.remove("docId");
         String name = safeName(info.getString("name"));
         info.put("virtualPath", uri.toString() + "#/" + name);
         if (cachedName != null && cachedName.equals(safeName(cachedName))) {
@@ -304,10 +303,14 @@ public class FilesPlugin extends Plugin {
     @PluginMethod
     public void keepAwake(PluginCall call) {
         boolean on = Boolean.TRUE.equals(call.getBoolean("on", false));
-        getActivity().runOnUiThread(() -> {
-            if (on) getActivity().getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-            else getActivity().getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        });
+        Activity a = getActivity();
+        if (a != null) {
+            a.runOnUiThread(() -> {
+                if (a.isDestroyed()) return;
+                if (on) a.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                else a.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            });
+        }
         call.resolve();
     }
 
@@ -317,23 +320,26 @@ public class FilesPlugin extends Plugin {
         boolean on = Boolean.TRUE.equals(call.getBoolean("on", false));
         boolean portrait = Boolean.TRUE.equals(call.getBoolean("portrait", false));
         Activity a = getActivity();
-        a.runOnUiThread(() -> {
-            WindowInsetsControllerCompat c = WindowCompat.getInsetsController(a.getWindow(), a.getWindow().getDecorView());
-            if (on) {
-                c.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
-                c.hide(WindowInsetsCompat.Type.systemBars());
-            } else {
-                c.show(WindowInsetsCompat.Type.systemBars());
-            }
-            // Video also covers the camera notch
-            WindowManager.LayoutParams lp = a.getWindow().getAttributes();
-            lp.layoutInDisplayCutoutMode = on ? WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-                    : WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT;
-            a.getWindow().setAttributes(lp);
-            // The screen turns the way the video is shot: sideways for a wide one, upright for a tall one
-            a.setRequestedOrientation(!on ? ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-                    : portrait ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT : ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
-        });
+        if (a != null) {
+            a.runOnUiThread(() -> {
+                if (a.isDestroyed()) return;
+                WindowInsetsControllerCompat c = WindowCompat.getInsetsController(a.getWindow(), a.getWindow().getDecorView());
+                if (on) {
+                    c.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                    c.hide(WindowInsetsCompat.Type.systemBars());
+                } else {
+                    c.show(WindowInsetsCompat.Type.systemBars());
+                }
+                // Video also covers the camera notch
+                WindowManager.LayoutParams lp = a.getWindow().getAttributes();
+                lp.layoutInDisplayCutoutMode = on ? WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                        : WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT;
+                a.getWindow().setAttributes(lp);
+                // The screen turns the way the video is shot: sideways for a wide one, upright for a tall one
+                a.setRequestedOrientation(!on ? ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                        : portrait ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT : ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+            });
+        }
         call.resolve();
     }
 
@@ -359,21 +365,24 @@ public class FilesPlugin extends Plugin {
         openIntent(getActivity().getIntent());
     }
 
-    /** { docId, path, name, uri }: path for file:// URIs, docId for document URIs (the page maps it). */
+    /** Resolve file and document URIs to a local path when one is available. */
     private JSObject describe(Uri uri) {
         JSObject ret = new JSObject();
         ret.put("uri", uri.toString());
         if ("file".equals(uri.getScheme())) ret.put("path", uri.getPath());
+        String docId = null;
         try {
-            if (DocumentsContract.isTreeUri(uri)) ret.put("docId", DocumentsContract.getTreeDocumentId(uri));
-            else if (DocumentsContract.isDocumentUri(getContext(), uri)) ret.put("docId", DocumentsContract.getDocumentId(uri));
+            if (DocumentsContract.isTreeUri(uri)) docId = DocumentsContract.getTreeDocumentId(uri);
+            else if (DocumentsContract.isDocumentUri(getContext(), uri)) docId = DocumentsContract.getDocumentId(uri);
         } catch (IllegalArgumentException ignored) { }
+        String documentPath = PickedIds.path(docId);
+        if (documentPath != null) ret.put("path", documentPath);
         // The picker's Videos / Audio / Recent / Downloads roots give MediaStore ids ("video:42",
         // "msf:123"); the MediaStore files table holds them all, with the real path in _data
-        String rowId = PickedIds.mediaStoreId(ret.getString("docId"));
+        String rowId = PickedIds.mediaStoreId(docId);
         if (rowId != null) {
             // The row's own URI: a query over the whole table hides other apps' videos, the row URI doesn't
-            String kind = ret.getString("docId").substring(0, ret.getString("docId").indexOf(':'));
+            String kind = docId.substring(0, docId.indexOf(':'));
             Uri table = "video".equals(kind) ? MediaStore.Video.Media.EXTERNAL_CONTENT_URI
                 : "audio".equals(kind) ? MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
                 : "image".equals(kind) ? MediaStore.Images.Media.EXTERNAL_CONTENT_URI
@@ -392,7 +401,7 @@ public class FilesPlugin extends Plugin {
             } catch (Exception ignored) { }
             // "Open with" from MediaStore or a file manager's FileProvider: no document id, but most
             // of them still answer the old _data column with the real path
-            if (!ret.has("docId")) {
+            if (docId == null) {
                 try (Cursor c = getContext().getContentResolver().query(uri, new String[] { "_data" }, null, null, null)) {
                     String p = (c != null && c.moveToFirst()) ? c.getString(0) : null;
                     if (p != null && p.startsWith("/")) ret.put("path", p);

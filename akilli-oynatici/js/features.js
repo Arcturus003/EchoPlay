@@ -31,7 +31,11 @@
     if (settings.subFont === 'trebuchet') settings.subFont = 'default';
     if (!Object.hasOwn(VideoEnhancer.LOOKS, settings.look)) settings.look = 'none';
     delete settings.subWinColor; delete settings.subWinOpacity;
-    const saveSettings = () => store.set('echoplay:settings', settings);
+    let initializingSettings = true;
+    const saveSettings = () => {
+        // Startup draws defaults before watch history can restore a backup.
+        if (!initializingSettings) store.set('echoplay:settings', settings);
+    };
 
     // ------------------------------------------------------------------ Interface language (start screen)
     // Each language in its own name: someone who can't read the current one still finds theirs
@@ -1018,7 +1022,10 @@
     video.muted = settings.muted;
     document.getElementById('volumeSlider').value = settings.muted ? 0 : settings.volume;
     updateMuteIcon();
-    video.addEventListener('volumechange', () => { settings.volume = video.volume; settings.muted = video.muted; saveSettings(); });
+    video.addEventListener('volumechange', () => {
+        if (settings.volume === video.volume && settings.muted === video.muted) return;
+        settings.volume = video.volume; settings.muted = video.muted; saveSettings();
+    });
     // Night mode and dialog skip need the audio engine, which wants a loaded video: turn them on at the first one
     video.addEventListener('loadedmetadata', () => {
         if (settings.night && !nightOn) toggleNight(true);
@@ -1343,4 +1350,5 @@
         drainSkipRing();
         if (heldMs < 220) handleSkipAction('forward');
     });
+    initializingSettings = false;
 })();

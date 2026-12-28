@@ -129,7 +129,7 @@ function createHandlers({ dataDir, picturesDir, fontDirs, mediaSource = localOnl
         'thumbnails': (filePath, duration) => mediaTools.thumbnails(filePath, dataDir, duration),
         'skip-times': (filePath, meta, duration) => mediaTools.skipTimes(filePath, meta, duration, dataDir),
         'extract-ass': async (filePath, subtitleIndex) => {
-            const r = await mediaTools.extractAss(filePath, subtitleIndex, fontCacheDir, dataDir);
+            const r = await mediaTools.extractAss(filePath, subtitleIndex, fontCacheDir, dataDir, platform === 'android' ? 3 : undefined);
             // Fonts go to the renderer as bytes: the subtitle worker can't fetch file:// URLs.
             // Android: paths, the page fetches them from Node's file server. Bytes would cross the bridge as
             // one JSON string, and an MKV's fonts (37 MB on Lord of Mysteries) ran the app out of memory.

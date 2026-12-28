@@ -7,20 +7,29 @@ import java.util.regex.Pattern;
 final class PickedIds {
     private PickedIds() { }
 
-    private static final Pattern PAGE_MAPPED = Pattern.compile("^(primary|home|raw|[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}):.*");
+    private static final Pattern PATH_ID = Pattern.compile("^(primary|home|raw|[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}):.*", Pattern.DOTALL);
     private static final Pattern MEDIA_STORE = Pattern.compile("^(?:video|audio|image|document|msf):(\\d+)$");
 
-    /** Ids js/saf-path.js turns into a path: phone storage, the Documents root, raw paths, SD cards / USB drives */
-    static boolean pageMapsToPath(String docId) {
-        return docId != null && PAGE_MAPPED.matcher(docId).matches();
-    }
-
-    /** The path js/saf-path.js gives for such an id, or null */
+    /** Phone storage, Documents, raw paths, and SD card or USB volumes. */
     static String path(String docId) {
-        if (!pageMapsToPath(docId)) return null;
-        String volume = docId.substring(0, docId.indexOf(':')), rest = docId.substring(volume.length() + 1);
-        if ("raw".equals(volume)) return rest;
-        return ("primary".equals(volume) ? "/storage/emulated/0/" : "home".equals(volume) ? "/storage/emulated/0/Documents/" : "/storage/" + volume + "/") + rest;
+        if (docId == null || !PATH_ID.matcher(docId).matches()) return null;
+        int colon = docId.indexOf(':');
+        String volume = docId.substring(0, colon), rest = docId.substring(colon + 1);
+        if ("raw".equals(volume)) {
+            if (!rest.startsWith("/")) return null;
+            for (String part : rest.split("/")) if ("..".equals(part)) return null;
+            return rest;
+        }
+        String base = "primary".equals(volume) ? "/storage/emulated/0"
+            : "home".equals(volume) ? "/storage/emulated/0/Documents"
+            : "/storage/" + volume;
+        StringBuilder out = new StringBuilder(base);
+        for (String part : rest.split("/")) {
+            if (part.isEmpty()) continue;
+            if ("..".equals(part)) return null;
+            out.append('/').append(part);
+        }
+        return out.toString();
     }
 
     /** The MediaStore row id behind the Videos / Audio / Recent / Downloads roots ("video:42", "msf:123"), or null */

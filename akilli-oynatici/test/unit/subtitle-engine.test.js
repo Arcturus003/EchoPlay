@@ -104,3 +104,42 @@ test('invalid intervals are skipped, line positions survive a round trip', () =>
     assert.strictEqual(cues[0].line, '10%');
     assert.deepStrictEqual(S.parseVttCues(S.generateVtt(cues)), cues);
 });
+
+test('applyToVideo with show=false loads hidden and never hides a track the user already turned back on', () => {
+    const prevDoc = globalThis.document;
+    let mounted = null;
+    globalThis.document = {
+        getElementById: (id) => (mounted && mounted.id === id ? mounted : null),
+        createElement: () => ({ remove() { mounted = null; } })
+    };
+    try {
+        const makeVideo = () => {
+            const video = {
+                textTracks: [],
+                appendChild(el) {
+                    mounted = el;
+                    el.track = { mode: el.default ? 'showing' : 'disabled', cues: [] };
+                    video.textTracks.push(el.track);
+                }
+            };
+            return video;
+        };
+        const v1 = makeVideo();
+        S.applyToVideo([{ startTime: 1, endTime: 2, text: 'Hi' }], v1, 'Test', false);
+        assert.strictEqual(mounted.default, false);
+        assert.strictEqual(mounted.track.mode, 'hidden');
+        // User turns subtitles back on before onload finishes
+        mounted.track.mode = 'showing';
+        mounted.onload();
+        assert.strictEqual(mounted.track.mode, 'showing');
+
+        // Still off when onload finishes
+        const v2 = makeVideo();
+        S.applyToVideo([{ startTime: 1, endTime: 2, text: 'Hi' }], v2, 'Test', false);
+        mounted.onload();
+        assert.strictEqual(mounted.track.mode, 'hidden');
+    } finally {
+        if (prevDoc === undefined) delete globalThis.document;
+        else globalThis.document = prevDoc;
+    }
+});

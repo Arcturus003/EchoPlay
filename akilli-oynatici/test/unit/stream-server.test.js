@@ -2,7 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const path = require('node:path');
-const { getBinaryPath, videoNeedsTranscode, restrictedInputArgs, readTimeout } = require('../../stream-server.js');
+const { getBinaryPath, videoNeedsTranscode, restrictedInputArgs, readTimeout, extractSubtitle } = require('../../stream-server.js');
 
 test('Android enables HTTP input only for the picked file bridge', () => {
     const original = process.env.ECHOPLAY_BIN_DIR;
@@ -62,4 +62,8 @@ test('reading a whole file gets more time the bigger it is', async t => {
     assert.strictEqual(await readTimeout(f), 120000);
     t.mock.method(require('node:fs').promises, 'stat', async () => ({ size: 60e9 }));
     assert.strictEqual(await readTimeout(f), 3120000);
+});
+
+test('extractSubtitle returns null immediately when the signal is already aborted', async () => {
+    assert.strictEqual(await extractSubtitle('no-such-file.mkv', 0, AbortSignal.abort()), null);
 });

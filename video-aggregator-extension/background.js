@@ -277,7 +277,8 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
   if (changeInfo.status === 'loading') TabManager.clearTab(tabId);
   // The address changed without a load: such a site may have fetched the new video just before
   else if (changeInfo.url) TabManager.clearTab(tabId, Date.now() - 5000);
-  if (changeInfo.status === 'complete' && typeof youTubeStream === 'function' && isYouTubeVideo(tab.url || '')) showOpenButton(tabId);
+  const url = (tab && tab.url) || changeInfo.url || '';
+  if ((changeInfo.status === 'complete' || changeInfo.url) && typeof youTubeStream === 'function' && isYouTubeVideo(url)) showOpenButton(tabId);
 });
 
 // "EchoPlay'de aç" pill in the page's corner, once per page; off when the popup switch says so
@@ -288,10 +289,13 @@ async function showOpenButton(tabId) {
 
 // Runs in the page (isolated world). Shadow DOM keeps the site's CSS out.
 function injectOpenButton() {
-  if (window.__echoBtn) return;
-  window.__echoBtn = true;
+  const url = location.href;
+  if (window.__echoBtn === url) return;
+  window.__echoBtn = url;
+  if (document.getElementById('__echoPlayPill')) return;
   const i18n = (key) => chrome.i18n.getMessage(key);   // runs in the page: shared.js isn't there
   const host = document.createElement('div');
+  host.id = '__echoPlayPill';
   host.style.cssText = 'position:fixed;right:18px;bottom:18px;z-index:2147483647';
   const root = host.attachShadow({ mode: 'closed' });
   root.innerHTML = `<style>

@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { media, tmp, ffmpeg } = require('../helpers');
 const mt = require('../../media-tools');
+const { createHandlers } = require('../../handlers');
 
 const CLIP = '03_ToS klip - H264 + AC3 5.1 + 3 gomulu altyazi.mkv';
 const SERIES = '10_EchoTest dizisi';
@@ -72,6 +73,19 @@ test('ASS subtitle comes out whole, with its embedded font', async () => {
     const r = await mt.extractAss(media('08_ToS klip - ASS altyazi + gomulu font.mkv'), 0);
     assert.match(r.ass, /\[Events\][\s\S]*Dialogue:/);
     assert.ok(r.fonts.length >= 1 && r.fonts.every(f => /\.(ttf|otf|ttc|woff2?)$/i.test(f) && fs.statSync(f).size > 1000), JSON.stringify(r.fonts));
+});
+
+test('Android removes old font directories as episodes open and keeps the current fonts', async () => {
+    const dataDir = path.join(dir, 'android'), fontCacheDir = path.join(dataDir, 'fonts');
+    for (let i = 0; i < 3; i++) {
+        const old = path.join(fontCacheDir, 'old-' + i);
+        fs.mkdirSync(old, { recursive: true });
+        fs.utimesSync(old, i, i);
+    }
+    const handlers = createHandlers({ dataDir, fontCacheDir, platform: 'android' });
+    const result = await handlers['extract-ass'](media('08_ToS klip - ASS altyazi + gomulu font.mkv'), 0);
+    assert.deepStrictEqual(fs.readdirSync(fontCacheDir).sort(), [path.basename(path.dirname(result.fonts[0])), 'old-1', 'old-2'].sort());
+    assert.ok(result.fonts.every(f => fs.existsSync(f)));
 });
 
 test('ASS fonts: a font folder left empty by an interrupted dump is filled on the next try', async () => {

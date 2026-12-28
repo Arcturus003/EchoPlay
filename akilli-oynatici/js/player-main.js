@@ -362,7 +362,9 @@
         const curTime = video.currentTime;
         const wasPaused = video.paused;
 
-        if (window.electronAPI && typeof window.electronAPI.getTransmuxStreamUrl === 'function' && currentLocalVideoPath) {
+        if (track.hls && window.hlsInstance) {
+            window.hlsInstance.audioTrack = track.audioIndex;
+        } else if (window.electronAPI && typeof window.electronAPI.getTransmuxStreamUrl === 'function' && currentLocalVideoPath) {
             if (!quiet) showFeedback(`<i class="ph-bold ph-waveform"></i> ${escapeHtml(track.title || 'Ses')} akışına geçiliyor...`, window.innerWidth / 2);
             if (activeTransmux) {
                 await activeTransmux.setAudioIndex(track.audioIndex);
@@ -370,8 +372,6 @@
                 // Natively playing file: switch to the transmux stream at the same position
                 restartAt(track.audioIndex, curTime, wasPaused);
             }
-        } else if (track.hls && window.hlsInstance) {
-            window.hlsInstance.audioTrack = track.audioIndex;
         } else if (video.audioTracks) {
             // Web: the browser switches tracks itself where it supports it (tracks are only listed then)
             for (let i = 0; i < video.audioTracks.length; i++) video.audioTracks[i].enabled = i === track.audioIndex;
@@ -738,6 +738,20 @@
         clearTimeout(reelWaitTimer);
         bigPlayBtn.classList.toggle('buffering', on);
         if (on && !reelSpin) {
+            if (window.electronAPI?.isElectron && !video.paused && !video.seeking && video.currentTime > 0) {
+                const t = video.currentTime, ranges = video.buffered;
+                let ahead = 0;
+                for (let i = 0; i < ranges.length; i++) {
+                    if (ranges.start(i) <= t && t < ranges.end(i)) { ahead = ranges.end(i) - t; break; }
+                }
+                const quality = video.getVideoPlaybackQuality();
+                console.warn('[EchoPlay] Oynatma verisi bekleniyor', JSON.stringify({
+                    time: +t.toFixed(3), bufferedAhead: +ahead.toFixed(3), readyState: video.readyState,
+                    networkState: video.networkState, source: video.currentSrc.split(':', 1)[0],
+                    fullscreen: !!document.fullscreenElement, anime4k: !!window.VideoEnhancer?.anime4kActive,
+                    frames: quality.totalVideoFrames, dropped: quality.droppedVideoFrames
+                }));
+            }
             bigPlayBtn.style.display = 'flex';
             reelSpin = reelDisc.animate([{ transform: 'rotate(0turn)' }, { transform: 'rotate(1turn)' }], { duration: reelTurn, iterations: Infinity });
         } else if (!on && reelSpin) {
@@ -1566,8 +1580,7 @@
                 break;
             case 'KeyO':
                 e.preventDefault();
-                const videoInput = document.getElementById('localVideoInput');
-                if (videoInput) videoInput.click();
+                chooseVideo();
                 break;
             case 'KeyP':
                 e.preventDefault();
@@ -1708,6 +1721,9 @@
     }
 
     let activeUserVideoUrl = null;
+    function revokeUserVideoUrl() {
+        if (activeUserVideoUrl) { URL.revokeObjectURL(activeUserVideoUrl); activeUserVideoUrl = null; }
+    }
     function loadUserVideo(file) {
         window.echoHooks.onLoadUserVideo && window.echoHooks.onLoadUserVideo(file);
         lightsDown();
@@ -1717,7 +1733,7 @@
             ? window.electronAPI.getPathForFile(file)
             : (file.path || '');
 
-        if (activeUserVideoUrl) { URL.revokeObjectURL(activeUserVideoUrl); activeUserVideoUrl = null; }
+        revokeUserVideoUrl();
         const fileUrl = URL.createObjectURL(file);
         activeUserVideoUrl = fileUrl;
         videoSrc = fileUrl;
@@ -1758,6 +1774,7 @@
     if (window.electronAPI && typeof window.electronAPI.onOpenExternalFile === 'function') {
         window.electronAPI.onOpenExternalFile((filePath) => {
             window.echoHooks.onLoadUserVideo?.(null);
+            revokeUserVideoUrl();
             lightsDown();
             document.getElementById('bigPlayBtn').style.display = 'none';
             
@@ -1779,6 +1796,7 @@
         window.electronAPI.onOpenExternalUrl(async (data) => {
             if (!data || !data.url) return;
             window.echoHooks.onLoadUserVideo?.(null);
+            revokeUserVideoUrl();
             lightsDown();
             document.getElementById('bigPlayBtn').style.display = 'none';
             currentLocalVideoPath = '';

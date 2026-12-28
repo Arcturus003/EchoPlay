@@ -3,7 +3,6 @@
   "appName": "EchoPlay",
   "webDir": "web-build",
   "server": {
-    "androidScheme": "http",
-    "cleartext": true
+    "androidScheme": "http"
   }
 }

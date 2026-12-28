@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawn, execFile } = require('node:child_process');
-const { getBinaryPath, restrictedInputArgs } = require('./stream-server');
+const { getBinaryPath, restrictedInputArgs, MEDIA_FORMATS } = require('./stream-server');
 const { runPure } = require('./run-pure');
 const SubtitleEngine = require('./js/subtitle-engine.js');
 
@@ -43,10 +43,11 @@ function modelDir() {
 // site's Referer, and such sites name HLS playlists and segments .txt/.jpg, which ffmpeg refuses by default
 function inputArgs(src) {
     if (typeof src === 'string') return [...restrictedInputArgs(src), '-i', src];
-    const a = [];
+    const a = ['-protocol_whitelist', 'http,https,tls,tcp,httpproxy,crypto,data'];
     if (src.referer) a.push('-headers', `Referer: ${src.referer}/\r\nOrigin: ${src.referer}\r\n`);
     // -f hls: ffmpeg won't detect a playlist named .txt by its content
     if (src.hls) a.push('-f', 'hls', '-extension_picky', '0', '-allowed_extensions', 'ALL', '-allowed_segment_extensions', 'ALL');
+    else a.push('-format_whitelist', MEDIA_FORMATS);
     return [...a, '-i', src.url];
 }
 

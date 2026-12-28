@@ -278,7 +278,7 @@
     function setBoost(videoElement, factor) {
         if (factor > 1 && !init(videoElement)) return false;
         boost = factor;
-        setMuted(false);
+        rewireGraph();
         return true;
     }
 
@@ -286,7 +286,7 @@
         if (!on && !isAudioEngineInitialized) { nightMode = false; return true; }
         if (!init(videoElement)) return false;
         nightMode = !!on;
-        setMuted(false);
+        rewireGraph();
         return true;
     }
 

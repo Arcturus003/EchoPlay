@@ -6,7 +6,7 @@
 function createWatchHistory({ api, desktop, fb, store, settings, hideEndCard, onNewMedia, refreshPlaylist, onUserFile }) {
     const fileKey = f => api?.getPathForFile?.(f) || JSON.stringify([f.name, f.size, f.lastModified]);
     let lastFile = null;
-    const mediaKey = () => currentLocalVideoPath || (lastFile ? fileKey(lastFile) : currentMeta?.displayTitle) || '';
+    const mediaKey = () => currentLocalVideoPath || (lastFile ? fileKey(lastFile) : videoSrc || currentMeta?.displayTitle) || '';
 
     // ------------------------------------------------------------------ Resume + history
     // Desktop keeps this in userData/watch-state.json (survives crashes); web uses localStorage
@@ -99,7 +99,7 @@ function createWatchHistory({ api, desktop, fb, store, settings, hideEndCard, on
     let resumedKey = null;
     // The file the video element holds now. Opening another file changes the path (and title) before the
     // old video stops playing; saving under those would give the old position to the new file.
-    let loaded = null;   // { key, path, title }
+    let loaded = null;   // { key, path, title, source }
     let lastSave = 0;
     function savePosition(force, sync) {
         const key = loaded && loaded.key;
@@ -146,15 +146,22 @@ function createWatchHistory({ api, desktop, fb, store, settings, hideEndCard, on
 
     video.addEventListener('loadedmetadata', async () => {
         let key = mediaKey();
-        // A stream has only its title, and a site can give every episode the same one: the length tells them apart
-        if (key && !currentLocalVideoPath && !lastFile) key += '|' + Math.round(video.duration);
-        if (key && key === resumedKey) {   // same file reloaded (fallback stream, audio switch, delay change)
+        const source = !currentLocalVideoPath && !lastFile ? videoSrc : '';
+        if (source) {
+            if (loaded?.source !== source) loaded = null;
+            if (!globalThis.crypto?.subtle) return;
+            // Stream URLs can carry access tokens. Keep only their digest in watch history.
+            const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(source));
+            if (source !== videoSrc || currentLocalVideoPath || lastFile) return;
+            key = 'stream:' + Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+        }
+        if (key && loaded && key === resumedKey) {   // same file reloaded (fallback stream, audio switch, delay change)
             if (resumeWaiting(key)) video.currentTime = resumePending.t;
             return;
         }
         if (!key) return;
         resumedKey = key;
-        loaded = { key, path: currentLocalVideoPath || '', title: currentMeta ? currentMeta.displayTitle : key };
+        loaded = { key, path: currentLocalVideoPath || '', title: currentMeta ? currentMeta.displayTitle : key, source };
         resumePending = null;
         hideEndCard();
         onNewMedia();

@@ -33,6 +33,23 @@ for (const [file, mse] of files) {
     });
 }
 
+test('logs playback state when a wait lasts long enough to show the reel', async () => {
+    const logs = await withApp(media(files[0][0]), `
+        const logs = [], warn = console.warn;
+        console.warn = (label, details) => {
+            if (label === '[EchoPlay] Oynatma verisi bekleniyor') logs.push(JSON.parse(details));
+            else warn(label, details);
+        };
+        v.dispatchEvent(new Event('waiting'));
+        v.dispatchEvent(new Event('playing'));
+        await W(350);
+        v.dispatchEvent(new Event('waiting'));
+        ${helpers.PAGE.waitFor('logs.length > 0', 2000)}
+        return logs;`);
+    assert.strictEqual(logs.length, 1);
+    assert.ok(logs[0].time > 1 && logs[0].bufferedAhead > 0 && logs[0].source === 'file', JSON.stringify(logs));
+});
+
 test('local HLS plays when its segments use absolute file paths', async () => {
     const original = media('09_HLS coklu kalite/360p.m3u8');
     const playlist = path.join(dir, 'absolute.m3u8');

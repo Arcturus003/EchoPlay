@@ -17,7 +17,9 @@ const isAudioOnly = (url) => {
 function pickStream(list, preferMaster = true) {
   const newest = [...list].reverse();
   const all = newest.filter(i => i.type === 'hls');
-  const hls = all.some(i => !isAudioOnly(i.url)) ? all.filter(i => !isAudioOnly(i.url)) : all;
+  const videoHls = all.filter(i => !isAudioOnly(i.url));
+  const mp4 = newest.filter(i => i.type === 'mp4');
+  const hls = videoHls.length || mp4.length ? videoHls : all;
   const master = hls.find(i => /master/i.test(pathParts(i.url).pop()));
   if (preferMaster && master) return master;
   // Only media playlists: the tallest resolution named in the URL (1080p, 720.m3u8), else the newest
@@ -33,8 +35,7 @@ function pickStream(list, preferMaster = true) {
     return named.reduce((b, i) => dir(i).length < dir(b).length && dir(b).startsWith(dir(i)) ? i : b, best);
   }
   // Ads are short: the biggest file is the film
-  const mp4 = newest.filter(i => i.type === 'mp4').sort((a, b) => (b.size || 0) - (a.size || 0));
-  return mp4[0] || null;
+  return mp4.sort((a, b) => (b.size || 0) - (a.size || 0))[0] || null;
 }
 
 const originOf = (url) => (/^https?:/i.test(url || '') ? new URL(url).origin : '');

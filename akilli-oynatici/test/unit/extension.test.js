@@ -149,6 +149,8 @@ test('without a master playlist the extension never picks the audio rendition (n
     const L = (names) => names.map(n => ({ url: b + n, type: 'hls' }));
     assert.strictEqual(pickStream(L(['sublist_2.txt', 'sublist_aud1.txt'])).url, b + 'sublist_2.txt');
     assert.strictEqual(pickStream(L(['sublist_aud1.txt'])).url, b + 'sublist_aud1.txt');   // nothing else seen
+    const mp4 = { type: 'mp4', url: b + 'episode.mp4' };
+    assert.strictEqual(pickStream([...L(['sublist_aud1.txt']), mp4]), mp4);
     assert.strictEqual(pickStream(L(['sublist_aud1.txt', 'sublist_2.txt', 'master.txt'])).url, b + 'master.txt');
     for (const n of ['sublist_aud1.txt', 'audio_eng.m3u8', 'aud-2.m3u8']) assert.ok(isAudioOnly(b + n), n);
     for (const n of ['sublist_2.txt', '720p.m3u8', 'laudable.m3u8']) assert.ok(!isAudioOnly(b + n), n);
@@ -282,4 +284,24 @@ test('a stream cut into .mp4 pieces does not push its own playlist out of the ta
     assert.strictEqual(list.length, 50);
     assert.strictEqual(pickStream(list).url, 'https://cdn.example/v/master.m3u8');
     assert.strictEqual(list.at(-1).url, 'https://cdn.example/v/seg-59.mp4');
+});
+
+test('YouTube SPA navigation injects the open pill on URL change without waiting for complete', async () => {
+    const event = { addListener() {} }, noop = async () => {}, injected = [];
+    let navigate;
+    const chrome = {
+        webRequest: { onHeadersReceived: event },
+        tabs: { onUpdated: { addListener(fn) { navigate = fn; } }, onRemoved: event },
+        storage: { session: { get: async () => ({}), set: noop }, local: { get: async () => ({ pageButton: true }) } },
+        action: { setBadgeText: noop, setBadgeBackgroundColor: noop, setBadgeTextColor: noop },
+        declarativeNetRequest: { updateSessionRules: noop }, runtime: { onMessage: event, onInstalled: event },
+        commands: { onCommand: event }, contextMenus: { onClicked: event },
+        scripting: { executeScript: async (args) => { injected.push(args); } }
+    };
+    const script = require('node:fs').readFileSync(path.join(path.dirname(HOST), '../background.js'), 'utf8');
+    require('node:vm').runInNewContext(script, { chrome, importScripts() {}, URL, AbortSignal, isYouTubeVideo, youTubeStream() {} });
+    navigate(7, { url: 'https://www.youtube.com/watch?v=abc' }, { id: 7, url: 'https://www.youtube.com/watch?v=abc' });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.strictEqual(injected.length, 1);
+    assert.strictEqual(injected[0].target.tabId, 7);
 });

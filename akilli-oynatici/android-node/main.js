@@ -136,13 +136,12 @@ Promise.all([
     fileBase = `http://127.0.0.1:${fileServer.address().port}${filePrefix}`;
     console.log(`[EchoPlay] Node ready, ffmpeg in ${binDir}`);
     ready();
-    // Caches only grow otherwise (desktop: main.js). An MKV's fonts are ~35 MB a file, so the phone keeps few
+    // The font cache is pruned when subtitles use it.
     setTimeout(() => {
         Promise.all([
             pruneCacheAsync(path.join(app.datadir(), 'thumbs'), 50),
             pruneCacheAsync(path.join(app.datadir(), 'subtitle-cache'), 200),
-            pruneCacheAsync(path.join(app.datadir(), 'fingerprints'), 150),
-            pruneCacheAsync(fontCacheDir, 3)
+            pruneCacheAsync(path.join(app.datadir(), 'fingerprints'), 150)
         ]).catch(e => console.warn('[EchoPlay] cache prune failed:', e.message));
     }, 3000).unref();
 });

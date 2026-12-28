@@ -319,7 +319,8 @@ async function fontDumpArgs(filePath, signal) {
 }
 
 const fontDumpJobs = new Map();
-async function extractAss(filePath, subtitleIndex, fontCacheDir = path.join(os.tmpdir(), 'echoplay-fonts'), cacheRoot) {
+let fontPrune = Promise.resolve();
+async function extractAss(filePath, subtitleIndex, fontCacheDir = path.join(os.tmpdir(), 'echoplay-fonts'), cacheRoot, fontCacheLimit) {
     const signal = signalForMedia(filePath);
     const ass = await cachedSubtitle(cacheRoot, filePath, `${subtitleIndex}.ass`, async () => {
         const r = await run(['-v', 'error', ...restrictedInputArgs(filePath), '-i', filePath, '-map', `0:s:${subtitleIndex}`, '-c:s', 'copy', '-f', 'ass', 'pipe:1'], { stdout: true, timeoutMs: await readTimeout(filePath), signal, lowPriority: true });
@@ -328,6 +329,8 @@ async function extractAss(filePath, subtitleIndex, fontCacheDir = path.join(os.t
     if (!ass) return null;
     const key = await fileKeyAsync(filePath);
     const fontDir = path.join(fontCacheDir, key);
+    // A new episode can reuse a directory that the previous prune was about to remove.
+    if (fontCacheLimit) await fontPrune;
     // ".done" marks a finished dump: a folder left by an interrupted one is dumped again
     if (!(await pathExists(path.join(fontDir, '.done')))) {
         if (signal?.aborted) return null;
@@ -347,18 +350,26 @@ async function extractAss(filePath, subtitleIndex, fontCacheDir = path.join(os.t
     if (signal?.aborted) return null;
     const entries = await fs.promises.readdir(fontDir).catch(() => []);
     const fonts = entries.filter(f => FONT_EXT.test(f)).map(f => path.join(fontDir, f));
+    if (fontCacheLimit) {
+        const now = new Date();
+        await fs.promises.utimes(fontDir, now, now).catch(() => {});
+        fontPrune = fontPrune.then(() => pruneCacheAsync(fontCacheDir, fontCacheLimit, { preserve: fontDir, signal }));
+        await fontPrune;
+    }
+    if (signal?.aborted) return null;
     return { ass, fonts };
 }
 
 // ---- Cache housekeeping -------------------------------------------------------------
 // Keep only the newest `keep` entries (files or folders) in a cache directory
-async function pruneCacheAsync(dir, keep) {
+async function pruneCacheAsync(dir, keep, { preserve, signal } = {}) {
     let names;
     try { names = await fs.promises.readdir(dir); } catch { return 0; }
     const entries = (await Promise.all(names.map(async (name) => {
         const p = path.join(dir, name);
         try { return { p, t: (await fs.promises.stat(p)).mtimeMs }; } catch { return null; }
-    }))).filter(Boolean).sort((a, b) => b.t - a.t);
+    }))).filter(Boolean).sort((a, b) => Number(b.p === preserve) - Number(a.p === preserve) || b.t - a.t);
+    if (signal?.aborted) return 0;
     await Promise.all(entries.slice(keep).map(e => fs.promises.rm(e.p, { recursive: true, force: true }).catch(() => {})));
     return Math.max(0, entries.length - keep);
 }

@@ -325,8 +325,9 @@ async function readTimeout(filePath) {
 
 // signal: another video was opened, stop reading this one
 async function extractSubtitle(filePath, subtitleIndex, signal) {
-    if (!filePath || subtitleIndex === undefined) return null;
+    if (!filePath || subtitleIndex === undefined || signal?.aborted) return null;
     const timeout = await readTimeout(filePath);   // a stalled read (network share) must not leave the player waiting forever
+    if (signal?.aborted) return null;
     return new Promise((resolve) => {
         const proc = spawn(getBinaryPath('ffmpeg'), [
             '-v', 'quiet',
@@ -349,7 +350,7 @@ async function extractSubtitle(filePath, subtitleIndex, signal) {
                 resolve(null);
             }
         });
-        proc.on('error', () => resolve(null));
+        proc.on('error', () => { activeFfmpegProcesses.delete(proc); resolve(null); });
     });
 }
 
@@ -647,6 +648,7 @@ function stopServer() {
 module.exports = {
     getBinaryPath,
     isFdSource,
+    MEDIA_FORMATS,
     restrictedInputArgs,
     videoNeedsTranscode,
     getAssetUrl,

@@ -154,6 +154,8 @@ test('copied cloud files keep a reopenable URI while requests use the current lo
             nativeCallback: (plugin, _method, _params, cb) => { if (plugin === 'Nodejs') message = cb; },
             nativePromise: async (plugin, method, params) => {
                 calls.push({ plugin, method, params });
+                if (method === 'hasAllFilesAccess') return { value: true, allFiles: true };
+                if (method === 'pickFolder') return { path: '/storage/emulated/0/Movies/Series' };
                 if (method === 'pickFile') return info(selected, selected === first ? '/cache/a/01.mkv' : '/cache/b/01.mkv');
                 if (method === 'openContentUri') return info(firstUri + '#/renamed.mkv', '/cache/reopened/01.mkv');
                 if (method === 'pickedGrants') return { [legacyDir]: firstUri };
@@ -176,6 +178,7 @@ test('copied cloud files keep a reopenable URI while requests use the current lo
     api.onOpenExternalFile(key => opened.push([key, api.toFileUrl(key)]));
     message({ eventName: 'event', args: [{ name: 'ready', data: { fileBase: base } }] });
     const state = await api.loadState();
+    assert.equal(await api.pickFolder(), '/storage/emulated/0/Movies/Series');
     assert.equal(state.positions[first], 93);
     assert.equal(state.positions[other], 10);
     assert.equal(state.positions[orphan], 55);
