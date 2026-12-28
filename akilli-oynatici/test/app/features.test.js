@@ -478,6 +478,25 @@ test('Anime4K keeps presenting frames and reuses its device after cancelling pre
     }
 });
 
+// The bare video showed for seconds while Anime4K prepared: colours and sharpness went away and came back
+test('the other filters stay on screen while Anime4K prepares', async () => {
+    const r = await withApp(media('01_Tears of Steel (2012) 720p.mov'), `
+        if (!navigator.gpu) return null;
+        document.getElementById('tabAv').click();
+        await W(600);
+        const act = a => document.querySelector('#avTabContent [data-act="' + a + '"]').click();
+        const shown = () => [...document.querySelectorAll('.enhance-canvas')].filter(c => getComputedStyle(c).visibility === 'visible').length;
+        act('look:vivid');
+        await W(500);
+        act('up:anime4k');
+        let min = 9;
+        const t0 = Date.now();
+        while (!VideoEnhancer.anime4kActive && Date.now() - t0 < 20000) { min = Math.min(min, shown()); await W(20); }
+        await W(300);
+        return { active: VideoEnhancer.anime4kActive, min, after: document.querySelectorAll('.enhance-canvas').length }; `);
+    if (r) assert.deepStrictEqual(r, { active: true, min: 1, after: 1 });
+});
+
 test('picture enhancement keeps the picture the right way up', async () => {
     // Red top half, blue bottom half
     const f = path.join(dir, 'updown.mp4');

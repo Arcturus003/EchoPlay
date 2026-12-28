@@ -587,7 +587,7 @@
 
     // ---------------------------------------------------------------- Main pipeline
     function draw() {
-        const { gl, video, canvas, prog, src, den, mid, fbo, opts } = state;
+        const { gl, video, canvas, opts } = state;
         if (pageHidden() || video.readyState < 2 || !video.videoWidth) return;
         const { w, h } = state;
         if (!w || !h) return;
@@ -606,9 +606,38 @@
                 }
             }
             canvas.style.visibility = source === video ? 'hidden' : '';
+            if (source === video) drawCover(w, h, r); else dropCover();
             return;
         }
+        drawGl(state, w, h, r);
+    }
 
+    // Anime4K takes seconds to prepare: until then the other filters run on a WebGL canvas above its hidden one,
+    // or the colours and sharpness would go away and come back
+    function drawCover(w, h, r) {
+        if (state.cover?.gl.isContextLost()) state.noCover = true;   // a lost canvas would cover the video in black
+        if (state.noCover || neutral({ ...state.opts, anime4k: false })) return dropCover();
+        if (!state.cover) {
+            const canvas = newCanvas();
+            const pipe = glPipe(canvas);
+            if (!pipe) { state.noCover = true; return; }
+            canvas.style.cssText = state.canvas.style.cssText;   // rotation and picture adjustments
+            canvas.style.visibility = '';
+            state.canvas.after(canvas);
+            state.cover = { canvas, ...pipe };
+        }
+        drawGl(state.cover, w, h, r);
+    }
+    function dropCover() {
+        if (!state.cover) return;
+        const { canvas, gl } = state.cover;
+        state.cover = null;
+        canvas.remove();
+        gl.getExtension('WEBGL_lose_context')?.loseContext();
+    }
+
+    function drawGl(pipe, w, h, r) {
+        const { gl, canvas, prog, src, den, mid, fbo } = pipe, { video, opts } = state;
         if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
         const sw = video.videoWidth, sh = video.videoHeight;
         gl.bindTexture(gl.TEXTURE_2D, src);
@@ -620,9 +649,9 @@
         // Pass 0: denoise at source size
         if (opts.denoise > 0) {
             gl.bindTexture(gl.TEXTURE_2D, den);
-            if (state.denW !== sw || state.denH !== sh) {
+            if (pipe.denW !== sw || pipe.denH !== sh) {
                 gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, sw, sh, 0, gl.RGB, gl.UNSIGNED_BYTE, null);
-                state.denW = sw; state.denH = sh;
+                pipe.denW = sw; pipe.denH = sh;
             }
             gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
             gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, den, 0);
@@ -638,9 +667,9 @@
         // Pass 1: upscale into a texture the size of the picture on screen
         if (sw !== r.w || sh !== r.h) {
             gl.bindTexture(gl.TEXTURE_2D, mid);
-            if (state.midW !== r.w || state.midH !== r.h) {
+            if (pipe.midW !== r.w || pipe.midH !== r.h) {
                 gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, r.w, r.h, 0, gl.RGB, gl.UNSIGNED_BYTE, null);
-                state.midW = r.w; state.midH = r.h;
+                pipe.midW = r.w; pipe.midH = r.h;
             }
             gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
             gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, mid, 0);
@@ -749,7 +778,7 @@
     function currentFrame() {
         if (!state || pageHidden()) return null;
         draw();
-        return state?.canvas;
+        return state?.cover?.canvas || state?.canvas;
     }
 
     /**
@@ -791,29 +820,37 @@
         return true;
     }
 
-    function create(video, direct) {
+    function newCanvas() {
         const canvas = document.createElement('canvas');
         canvas.className = 'enhance-canvas';
         canvas.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none;';
+        return canvas;
+    }
+
+    // The WebGL side of a canvas: context, programs, textures. null when WebGL isn't available
+    function glPipe(canvas) {
         // Double-buffered swapchain (preserveDrawingBuffer: false, no depth/stencil) avoids a full-frame copy every tick
-        const gl = direct ? null : canvas.getContext('webgl', {
+        const gl = canvas.getContext('webgl', {
             alpha: false, antialias: false, depth: false, stencil: false,
             preserveDrawingBuffer: false, powerPreference: 'high-performance'
         });
-        if (!direct && !gl) return false;
+        if (!gl) return null;
+        try {
+            const prog = setup(gl, [['up', FS_UPSCALE, ['src']], ['den', FS_DENOISE, ['px', 'sigma']], ['fin', FS_FINAL, FINAL_UNIFORMS]]);
+            return { gl, prog, src: texture(gl), den: texture(gl), mid: texture(gl), fbo: gl.createFramebuffer(), midW: 0, midH: 0, denW: 0, denH: 0 };
+        } catch (e) {
+            console.warn('[VideoEnhancer]', e);
+            return null;
+        }
+    }
+
+    function create(video, direct) {
+        const canvas = newCanvas();
+        const pipe = direct ? null : glPipe(canvas);
+        if (!direct && !pipe) return false;
         const cueBox = document.createElement('div');
         cueBox.className = 'enhance-cues';
-        state = { gl, video, canvas, cueBox, owned: new Set(), opts: {}, frame: 0 };
-        if (gl) {
-            try {
-                const prog = setup(gl, [['up', FS_UPSCALE, ['src']], ['den', FS_DENOISE, ['px', 'sigma']], ['fin', FS_FINAL, FINAL_UNIFORMS]]);
-                Object.assign(state, { prog, src: texture(gl), den: texture(gl), mid: texture(gl), fbo: gl.createFramebuffer(), midW: 0, midH: 0, denW: 0, denH: 0 });
-            } catch (e) {
-                console.warn('[VideoEnhancer]', e);
-                state = null;
-                return false;
-            }
-        }
+        state = { gl: null, video, canvas, cueBox, owned: new Set(), opts: {}, frame: 0, ...pipe };
         // Right above the video: the ASS renderer, second subtitle and controls stay on top
         video.after(canvas, cueBox);
         state.onContextLost = (e) => {
@@ -883,6 +920,7 @@
         window.removeEventListener('resize', onResize);
         video.textTracks.removeEventListener('removetrack', state.onRemoveTrack);
         for (const t of owned) if (t.mode === 'hidden' && (subsOn())) t.mode = 'showing';
+        dropCover();
         canvas.remove(); cueBox.remove();
         const ext = state.gl?.getExtension('WEBGL_lose_context');
         state = null;

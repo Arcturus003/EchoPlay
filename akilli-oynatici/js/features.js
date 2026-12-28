@@ -263,7 +263,7 @@
         }
         if (settings.flipH) parts.push('scaleX(-1)');
         const transform = parts.join(' ');
-        for (const el of [video, videoWrapper.querySelector('.enhance-canvas')]) {
+        for (const el of [video, ...videoWrapper.querySelectorAll('.enhance-canvas')]) {
             if (!el) continue;
             el.style.filter = filter;
             el.style.transform = transform;
