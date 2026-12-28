@@ -25,7 +25,8 @@ yerinize yapar.
 - Kaldığınız yerden devam: izleme geçmişi ve konumlar yalnızca bilgisayarınızda tutulur.
 - Ekran görüntüsü, bölüm listesi, sonraki bölüme geçiş.
 
-Hesap, reklam ya da veri toplama yoktur.
+Hesap, reklam ya da veri toplama yoktur. Jenerik sürelerini bulmak için dizi adı ve bölüm bilgisi AniList ve
+AniSkip'e gönderilir; videolarınız bilgisayarınızdan çıkmaz.
 
 Ekran görüntüleri: Sintel, © Blender Foundation, durian.blender.org (CC BY 3.0).
 
@@ -46,7 +47,8 @@ EchoPlay plays the MKV, MP4 and M3U8 files on your computer and takes care of th
 - Resume where you left off: watch history and positions stay on your computer.
 - Screenshots, episode list, next episode.
 
-No accounts, no ads, no data collection.
+No accounts, no ads, no data collection. To find intro times, the series title and episode details are sent to
+AniList and AniSkip; your videos never leave your computer.
 
 Screenshots: Sintel, © Blender Foundation, durian.blender.org (CC BY 3.0).
 
@@ -61,6 +63,8 @@ Screenshots: Sintel, © Blender Foundation, durian.blender.org (CC BY 3.0).
 - Why `runFullTrust`: "EchoPlay is a desktop (Electron) video player. It runs the FFmpeg programs in its own package
   to read the user's video files and convert formats Windows can't play, and serves the result to its own window over
   127.0.0.1. It needs no administrator rights and changes no system settings."
+- Notes for certification: "No sign-in is needed. To test, drag any MP4 or MKV file onto the window, or use the
+  file button on the start screen."
 - Age rating questionnaire: a utility app. No violence, sexual content, language, drugs or gambling of its own; no
   purchases; users can't talk to each other or share content; no location. It plays the files the user opens.
 

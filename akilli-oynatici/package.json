@@ -1,6 +1,6 @@
 {
   "name": "echoplay",
-  "version": "2.1.4",
+  "version": "2.1.5",
   "description": "",
   "main": "main.js",
   "scripts": {
@@ -125,6 +125,8 @@
       "publisherDisplayName": "EchoPlay",
       "displayName": "EchoPlay",
       "applicationId": "EchoPlay",
+      "minVersion": "10.0.17763.0",
+      "maxVersionTested": "10.0.26100.0",
       "languages": [
         "tr-TR",
         "en-US"
