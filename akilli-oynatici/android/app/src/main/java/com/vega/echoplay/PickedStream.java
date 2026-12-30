@@ -100,8 +100,8 @@ final class PickedStream implements Closeable {
                 + "\r\nContent-Length: " + (span == null ? 0 : span[1] - span[0] + 1)
                 + (value == null ? "" : "\r\nContent-Range: bytes " + (span == null ? "*" : span[0] + "-" + span[1]) + "/" + size);
             out.write((headers + "\r\n\r\n").getBytes(StandardCharsets.US_ASCII));
-            if (span == null || request[0].equals("HEAD")) return;
-            ByteBuffer buf = ByteBuffer.allocate(128 * 1024);
+            if (span == null || size == 0 || request[0].equals("HEAD")) return;
+            ByteBuffer buf = ByteBuffer.allocate((int)Math.min(128 * 1024, span[1] - span[0] + 1));
             for (long pos = span[0]; pos <= span[1]; ) {
                 buf.clear();
                 buf.limit((int)Math.min(buf.capacity(), span[1] - pos + 1));

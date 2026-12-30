@@ -42,6 +42,17 @@ test('alignment: an already-correct subtitle stays at 0 and scores high at zero'
     assert.ok(r.atZero > 0.9, `atZero ${r.atZero}`);
 });
 
+test('alignment: counts overlapping cues once and clips them to the mask', () => {
+    const mask = new Uint8Array(100);
+    mask.fill(1, 0, 12);
+    mask.fill(1, 40, 59);
+    mask.fill(1, 89, 100);
+    const r = s.alignScore(mask, [[-1, 0.7], [0.2, 1.2], [4, 5.9], [8.9, 11]], 150);
+    assert.strictEqual(r.offset, 0);
+    assert.strictEqual(r.score, 1);
+    assert.ok(Math.abs(r.margin - (1 - 23 / 42)) < 1e-12);
+});
+
 test('alignment: a subtitle of another film is reported as unsure (low margin)', () => {
     const { mask } = film(7);
     const other = film(99).speech;

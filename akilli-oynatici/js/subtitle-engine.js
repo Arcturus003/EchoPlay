@@ -23,7 +23,9 @@
     }
 
     function decodeBuffer(arrayBuffer) {
-        const b = new Uint8Array(arrayBuffer.buffer ? arrayBuffer.buffer.slice(arrayBuffer.byteOffset, arrayBuffer.byteOffset + arrayBuffer.byteLength) : arrayBuffer);
+        const b = ArrayBuffer.isView(arrayBuffer)
+            ? new Uint8Array(arrayBuffer.buffer, arrayBuffer.byteOffset, arrayBuffer.byteLength)
+            : new Uint8Array(arrayBuffer);
         // UTF-16 files (common from Windows tools) carry a byte order mark
         if (b[0] === 0xFF && b[1] === 0xFE) return new TextDecoder('utf-16le').decode(b);
         if (b[0] === 0xFE && b[1] === 0xFF) return new TextDecoder('utf-16be').decode(b);

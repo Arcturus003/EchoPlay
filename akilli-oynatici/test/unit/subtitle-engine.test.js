@@ -27,6 +27,12 @@ test('decodes every encoding Turkish subtitles come in', () => {
     }
 });
 
+test('decodes a UTF-16 BOM inside a byte view without including bytes outside it', () => {
+    const data = new Uint8Array(utf16(TR, true));
+    const padded = Uint8Array.of(0xff, 0xfe, 0x21, ...data, 0x21, 0);
+    assert.strictEqual(S.decodeBuffer(padded.subarray(3, 3 + data.length)), TR);
+});
+
 test('exact times from SRT, CRLF files and dot milliseconds', () => {
     const cues = S.parseVttCues(S.srtToVtt('1\r\n01:02:03,456 --> 01:02:04,007\r\nA\r\n\r\n2\r\n00:00:05.100 --> 00:00:06.200\r\nB\r\n'));
     assert.deepStrictEqual(cues.map(c => [c.startTime, c.endTime, c.text]), [[5.1, 6.2, 'B'], [3723.456, 3724.007, 'A']].sort((a, b) => a[0] - b[0]));

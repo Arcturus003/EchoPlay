@@ -1227,7 +1227,10 @@
     }
     function setSub2(cues, label, from) {
         sub2Pick++;
-        sub2 = cues.slice().sort((a, b) => a.startTime - b.startTime);
+        sub2 = cues.map(({ startTime, endTime, text }) => ({
+            startTime, endTime,
+            html: escapeHtml(text).replace(/&lt;(\/?[ibu])&gt;/g, '<$1>')
+        })).sort((a, b) => a.startTime - b.startTime);
         // Prefix maxima preserve overlapping cues with different end times.
         let end = -Infinity;
         sub2Ends = sub2.map(c => end = Math.max(end, c.endTime));
@@ -1247,10 +1250,9 @@
         }
         const active = [];
         for (let i = lo; i < sub2.length && sub2[i].startTime <= t; i++) {
-            if (t < sub2[i].endTime) active.push(sub2[i]);
+            if (t < sub2[i].endTime) active.push(sub2[i].html);
         }
-        const html = active
-            .map(c => escapeHtml(c.text).replace(/&lt;(\/?[ibu])&gt;/g, '<$1>')).join('\n');
+        const html = active.join('\n');
         // Compare with what was written, not innerHTML: the browser gives ' and " back unescaped
         if (sub2Html !== html) {
             sub2Box.innerHTML = sub2Html = html;

@@ -328,11 +328,22 @@ test('resume: reopening a file continues where it was paused', async () => {
 });
 
 test('next episode starts by itself when an episode ends', async () => {
-    const title = await withApp(media(path.join(SERIES, 'EchoTest S01E01.mp4')), `
-        v.currentTime = v.duration - 2;
-        ${PAGE.waitFor("document.getElementById('videoTitle').textContent.includes('B02')", 20000)}
-        return document.getElementById('videoTitle').textContent;`);
-    assert.match(title, /B02/);
+    const first = path.join(dir, 'AutoNext S01E01.mp4');
+    const next = path.join(dir, 'AutoNext S01E02.mp4');
+    // A short clip ends naturally without a seek across a long file to reach the countdown.
+    ffmpeg('-f', 'lavfi', '-i', 'color=c=black:s=160x90:r=24',
+        '-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo',
+        '-t', '4', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', first);
+    fs.copyFileSync(first, next);
+
+    const r = await withApp(first, `
+        let ended = v.ended;
+        v.addEventListener('ended', () => { ended = true; }, { once: true });
+        const nextPlaying = () => currentLocalVideoPath === ${JSON.stringify(next)} && !v.paused && v.currentTime > 0;
+        ${PAGE.waitFor('nextPlaying()', 20000)}
+        return { ended, nextPlaying: nextPlaying(), title: document.getElementById('videoTitle').textContent,
+            time: v.currentTime, ready: v.readyState, error: v.error?.code };`);
+    assert.ok(r.ended && r.nextPlaying, JSON.stringify(r));
 });
 
 test('playlist panel lists the folder, marks the open episode and plays the one clicked', async () => {

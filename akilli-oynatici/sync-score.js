@@ -96,31 +96,37 @@ function speechMask(src, audio = 0) {
         if (signal.aborted || Math.abs(lead) >= seconds) return null;
         const dir = modelDir();
         const filter = (dir ? 'aresample=48000,arnndn=m=sh.rnnn,' : '') + 'highpass=f=300,lowpass=f=3400';
-        const buf = await new Promise((resolve) => {
+        const energy = await new Promise((resolve) => {
             const proc = spawn(getBinaryPath('ffmpeg'), ['-v', 'quiet', '-threads', '1', '-filter_threads', '1',
                 '-t', String(seconds), ...inputArgs(src), '-map', `0:a:${audio}`,
                 '-af', filter, '-ac', '1', '-ar', '8000', '-f', 's16le', 'pipe:1'],
                 { ...(dir ? { cwd: dir } : {}), windowsHide: true, signal, killSignal: 'SIGKILL' });
             try { if (proc.pid) os.setPriority(proc.pid, os.constants.priority.PRIORITY_BELOW_NORMAL); } catch {}
-            const chunks = [];
+            const samples = new Int16Array(8000 * WIN);
+            const windowBytes = Buffer.from(samples.buffer);
+            const energy = [];
+            let filled = 0;
             const idle = setTimeout(() => proc.kill('SIGKILL'), 60000);
-            proc.stdout.on('data', c => { idle.refresh(); chunks.push(c); });
+            proc.stdout.on('data', chunk => {
+                idle.refresh();
+                for (let offset = 0; offset < chunk.length;) {
+                    const count = chunk.copy(windowBytes, filled, offset);
+                    offset += count;
+                    filled += count;
+                    if (filled !== windowBytes.length) continue;
+                    let sum = 0;
+                    for (const sample of samples) sum += sample * sample;
+                    energy.push(Math.log10(1 + sum / samples.length));
+                    filled = 0;
+                }
+            });
             proc.on('error', () => { clearTimeout(idle); resolve(null); });
             proc.on('close', code => {
                 clearTimeout(idle);
-                resolve(code === 0 && !signal.aborted ? Buffer.concat(chunks) : null);
+                resolve(code === 0 && !signal.aborted ? energy : null);
             });
         });
-        if (!buf || signal.aborted) return null;
-        const samples = new Int16Array(buf.buffer, buf.byteOffset, Math.floor(buf.length / 2));
-        const w = 8000 * WIN;
-        const energy = [];
-        for (let i = 0; i + w <= samples.length; i += w) {
-            let sum = 0;
-            for (let j = i; j < i + w; j++) sum += samples[j] * samples[j];
-            energy.push(Math.log10(1 + sum / w));
-        }
-        if (energy.length < 50) return null;
+        if (!energy || signal.aborted || energy.length < 50) return null;
         const sorted = [...energy].sort((a, b) => a - b);
         const med = sorted[Math.floor(sorted.length * 0.5)], p90 = sorted[Math.floor(sorted.length * 0.9)];
         const th = med + 0.4 * (p90 - med);
@@ -144,33 +150,38 @@ function speechMask(src, audio = 0) {
 // Result: subtitle time t belongs at t * scale + offset.
 function alignScore(mask, cues, maxShift = 1200) {
     const n = mask.length;
+    const speech = new Uint32Array(n + 1);
+    for (let i = 0; i < n; i++) speech[i + 1] = speech[i] + (mask[i] ? 1 : 0);
     const fit = (k) => {
-        let idxLen = 0;
         const seen = new Uint8Array(n);
         for (const [a, b] of cues) {
             const start = Math.max(0, Math.floor(a * k / WIN));
             const end = Math.min(n, Math.ceil(b * k / WIN));
-            for (let i = start; i < end; i++) {
-                if (!seen[i]) { seen[i] = 1; idxLen++; }
-            }
+            if (start < end) seen.fill(1, start, end);
+        }
+        let idxLen = 0;
+        const starts = [], ends = [];
+        for (let i = 0; i < n;) {
+            if (!seen[i]) { i++; continue; }
+            const start = i;
+            while (i < n && seen[i]) i++;
+            starts.push(start);
+            ends.push(i);
+            idxLen += i - start;
         }
         if (idxLen < 20) return null;
-        const idx = new Int32Array(idxLen);
-        for (let i = 0, p = 0; i < n; i++) if (seen[i]) idx[p++] = i;
         const invLen = 1 / idxLen;
 
-        // idx is strictly sorted ascending: maintain [lo, hi) where 0 <= idx[p] + s < n without inner bounds branches
-        let lo = 0, hi = idxLen;
-        while (lo < idxLen && idx[lo] - maxShift < 0) lo++;
-        while (hi > 0 && idx[hi - 1] - maxShift >= n) hi--;
-
+        // Count each contiguous subtitle span with two prefix reads, even when it covers many windows.
         const curve = new Float64Array(2 * maxShift + 1);
         let best = { shift: 0, score: -1 };
         for (let s = -maxShift; s <= maxShift; s++) {
-            while (lo > 0 && idx[lo - 1] + s >= 0) lo--;
-            while (hi > 0 && idx[hi - 1] + s >= n) hi--;
             let h = 0;
-            for (let p = lo; p < hi; p++) if (mask[idx[p] + s]) h++;
+            for (let p = 0; p < starts.length; p++) {
+                const start = Math.max(0, starts[p] + s);
+                const end = Math.min(n, ends[p] + s);
+                if (start < end) h += speech[end] - speech[start];
+            }
             const sc = curve[s + maxShift] = h * invLen;
             if (sc > best.score) best = { shift: s, score: sc };
         }

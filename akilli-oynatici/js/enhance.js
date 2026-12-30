@@ -742,7 +742,10 @@
         const lines = [];
         if (on) for (const t of owned) if (t.mode === 'hidden') for (const c of (t.activeCues || [])) lines.push(c.text);
         // A cue's text is VTT source: its &amp; and &lt; are HTML's too. Only <i> <b> <u> stay tags
-        const html = lines.join('\n').replace(/<(?!\/?[ibu]>)[^>]*>/gi, '').replace(/<(?!\/?[ibu]>)/gi, '&lt;');
+        const text = lines.join('\n');
+        if (st.cueText === text) return;
+        st.cueText = text;
+        const html = text.replace(/<(?!\/?[ibu]>)[^>]*>/gi, '').replace(/<(?!\/?[ibu]>)/gi, '&lt;');
         const wrapped = html ? `<span>${html}</span>` : '';
         // Compare with what was written: reading innerHTML serializes the box on every frame
         if (st.cueHtml !== wrapped) cueBox.innerHTML = st.cueHtml = wrapped;
