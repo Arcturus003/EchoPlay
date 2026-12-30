@@ -107,6 +107,8 @@ const TabManager = {
     }
 
     if (type === 'mp4') {
+      // Pieces of the playlist already found: no check request for each. A big one can be a video of its own
+      if (size < 20e6 && this.cache && this.cachedPage.get(tabId) === page && this.cache[tabId]?.some(v => v.type === 'hls' && !isAudioOnly(v.url))) return;
       // A slow header check must neither block storage nor write back after navigation.
       if (await isEncrypted(url, referer) || this.pages.get(tabId) !== page) return;
     }

@@ -6,6 +6,9 @@
 (function (root) {
     'use strict';
 
+    // S01E05, also a double episode: S01E01E02, S01E01-E02 (the first one counts)
+    const SXEX = /\bS0*(\d{1,2})\s*E0*(\d{1,4})(?:-?E\d{1,4})*(?:v\d)?\b/i;
+
     function parse(src, params, baseHref) {
         params = params || {};
         const urlParams = { get: (k) => (params[k] == null ? null : String(params[k])) };
@@ -46,6 +49,11 @@
         // Alt çizgiyi boşluğa
         stripped = stripped.replace(/_/g, ' ');
 
+        // An in-between episode: " - 12.5", "S01E12.5", "12.5. Bölüm" (not the 5.1 of the sound)
+        const HALF = /(?<=(?:\s-\s|\dE)\d{1,4})\.5(?!\d|\.\d(?!\d))|(?<=\d)\.5(?=\.?\s*(?:bölüm|bolum))/i;
+        const half = HALF.test(stripped);
+        stripped = stripped.replace(HALF, '');
+
         // "7. Bölüm", "2. Sezon" kalıplarını normalize et (noktayı kaldır)
         stripped = stripped
             .replace(/(\d+)\.\s*(?=(?:bölüm|bolum|sezon|season))/gi, '$1 ')
@@ -74,7 +82,7 @@
                 /\bS0*(\d{1,2})\b(?!\w)/i,                              // S2
             ];
             // SxxExx birleşik kontrolü
-            const sxex = stripped.match(/\bS0*(\d{1,2})\s*E0*(\d{1,4})(?:v\d)?\b/i);
+            const sxex = stripped.match(SXEX);
             if (sxex) {
                 season = parseInt(sxex[1]);
                 special = season === 0;
@@ -87,7 +95,7 @@
         // --- BÖLÜM TESPİTİ ---
         if (!episode) {
             // SxxExx birleşik kontrolü
-            const sxex = stripped.match(/\bS0*(\d{1,2})\s*E0*(\d{1,4})(?:v\d)?\b/i);
+            const sxex = stripped.match(SXEX);
             if (sxex) {
                 episode = parseInt(sxex[2]);
             } else {
@@ -103,6 +111,7 @@
                 if (!episode && year) movie = true;
                 else if (!episode) { const m = stripped.match(/\s(\d{1,4})\s*$/); if (m) episode = parseInt(m[1]); }   // sondaki numara
             }
+            if (half && episode) episode += 0.5;
         }
         // Nothing found: a film (or unknown), not "episode 1"; subtitle search treats episode > 0 as a series
         if (!episode) { movie = true; season = 0; episode = 0; }
@@ -116,7 +125,7 @@
             } else {
                 // Film: the title ends before the year ("1917 2019 1080p" -> "1917"). Scene series: before SxxExx, the
                 // language/source/codec tags after it are not the name ("Show.2018.S01E02.GERMAN.ML.BD.AV1-GRP" -> "Show 2018")
-                const sx = /\bS0*\d{1,2}\s*E0*\d{1,4}(?:v\d)?\b/i.exec(stripped);
+                const sx = SXEX.exec(stripped);
                 const cut = movie && year ? stripped.lastIndexOf(year) : sx && sx.index > 0 ? sx.index : -1;
                 let clean = (cut > 0 ? stripped.slice(0, cut) : stripped)
                     // \b doesn't count ı and ş as letters: the end of a Turkish word needs \p{L}
@@ -126,7 +135,7 @@
                     // Kalite/Codec
                     .replace(/\b(1080p|720p|480p|360p|2160p|4k|uhd|fhd|hd|sd|web[\s-]*dl|web[\s-]*rip|bdrip|dvdrip|bluray|blu\s*ray|x264|x265|hevc|h\s*264|h\s*265|avc|aac|flac|10bit|8bit|hi10p|dual\s*audio|multi\s*sub|eng?\s*sub|tr\s*alt|hardcoded|softcoded|online\s+izle|izle(?:\s+online)?)\b/gi, ' ')
                     // SxxExx
-                    .replace(/\bS0*\d{1,2}\s*E0*\d{1,4}(?:v\d)?\b/gi, ' ')
+                    .replace(SXEX, ' ')
                     // Season/Sezon
                     .replace(/\b\d{1,2}(?:st|nd|rd|th)\s+(?:season|sezon)\b/gi, ' ')
                     .replace(/\b\d{1,2}\s+(?:season|sezon)\b/gi, ' ')
@@ -149,7 +158,7 @@
                     // A separator left behind once the episode code is cut: "Show - S01E03" -> "Show"
                     .replace(/^[\s\-–—]+|[\s\-–—]+$/g, '');
                 // A number left at the end is dropped only if it is the episode or the year: "Mob Psycho 100 - 05" keeps its 100
-                if (!movie) clean = clean.replace(/\s(\d{1,4})\s*$/, (m, n) => +n === episode || +n === +year ? '' : m).trim();
+                if (!movie) clean = clean.replace(/\s(\d{1,4})\s*$/, (m, n) => +n === episode || (year && +n === +year) ? '' : m).trim();
                 title = clean.length >= 2 ? clean : "Video";
             }
         }
@@ -215,7 +224,7 @@
     // The next episode's address: the number changes in the last part of the path that has it (the file name, else a
     // folder), never in the host ("cdn-1") or the query (a token). The same address back: no episode number found.
     function nextEpisodeUrl(src, episode) {
-        const next = (old) => String(episode + 1).padStart(old.length, '0');   // E09 -> E10, 007 -> 008
+        const next = (old) => String(Math.floor(episode) + 1).padStart(old.split('.')[0].length, '0');   // E09 -> E10, 007 -> 008
         const [, host = '', path, rest] = /^([a-z]+:\/\/[^/?#]*)?([^?#]*)([^]*)$/i.exec(src);
         // Zyapbot/OpenAni addresses: /season/episode-...
         if (/\/\d+\/\d+-/.test(path)) return host + path.replace(/(\/\d+\/)(\d+)-/, (m, season, old) => season + next(old) + '-') + rest;
@@ -230,7 +239,11 @@
     const fullFfmpeg = typeof window === 'undefined' ? process.platform !== 'android' : !!root.electronAPI && root.electronAPI.platform !== 'android';
     const VIDEO_EXT = fullFfmpeg ? /\.(mp4|mkv|webm|m4v|mov|avi|ts|m2ts|mts|flv|3gp|wmv|mpe?g|ogv)$/i : /\.(mp4|mkv|webm|m4v|mov|avi|ts|m2ts|mts|flv|3gp)$/i;
 
-    const api = { parse, chapterSkips, pickTrack, aniSkip, nextEpisodeUrl, VIDEO_EXT };
+    // The order of a folder's videos. Without the extension: its dot put "12.5.mp4" before "12.mp4"
+    const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+    const byName = (a, b) => collator.compare(a.replace(VIDEO_EXT, ''), b.replace(VIDEO_EXT, '')) || collator.compare(a, b);
+
+    const api = { parse, chapterSkips, pickTrack, aniSkip, nextEpisodeUrl, byName, VIDEO_EXT };
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
     else root.MediaName = api;
 })(typeof window !== 'undefined' ? window : globalThis);

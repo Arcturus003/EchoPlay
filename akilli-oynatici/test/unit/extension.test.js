@@ -3,7 +3,7 @@ const { test } = require('node:test');
 const assert = require('node:assert');
 const { spawn } = require('node:child_process');
 const path = require('node:path');
-const { pickStream, isYouTubeVideo, findVideo, buildDesktopUrl } = require('../../../video-aggregator-extension/shared.js');
+const { pickStream, isYouTubeVideo, findVideo, buildDesktopUrl, isAudioOnly } = require('../../../video-aggregator-extension/shared.js');
 const HOST = path.resolve(__dirname, '../../../video-aggregator-extension/native-host/host.js');
 const { pick } = require(HOST);
 
@@ -263,7 +263,7 @@ test('overlapping HLS probes each keep their site rule until the response arrive
     assert.strictEqual(referer, '');
 });
 
-test('a stream cut into .mp4 pieces does not push its own playlist out of the tab\'s list', async () => {
+test('a stream cut into .mp4 pieces is not checked piece by piece; big files are kept, and never push the playlist out', async () => {
     const event = { addListener() {} }, noop = async () => {}, data = {};
     let capture;
     const chrome = {
@@ -275,11 +275,16 @@ test('a stream cut into .mp4 pieces does not push its own playlist out of the ta
         commands: { onCommand: event }, contextMenus: { onClicked: event }
     };
     const script = require('node:fs').readFileSync(path.join(path.dirname(HOST), '../background.js'), 'utf8');
-    require('node:vm').runInNewContext(script, { chrome, importScripts() {}, URL, AbortSignal, fetch: async () => ({ ok: false }) });
-    for (const name of ['master.m3u8', ...Array.from({ length: 60 }, (_, i) => `seg-${i}.mp4`)]) {
-        capture({ tabId: 1, url: 'https://cdn.example/v/' + name, statusCode: 200 });
+    require('node:vm').runInNewContext(script, { chrome, importScripts() {}, URL, AbortSignal, isAudioOnly, fetch: async () => { checks++; return { ok: false }; } });
+    let checks = 0;
+    const see = async (name, size) => {
+        capture({ tabId: 1, url: 'https://cdn.example/v/' + name, statusCode: 200, responseHeaders: [{ name: 'Content-Length', value: String(size) }] });
         await new Promise(resolve => setImmediate(resolve));
-    }
+    };
+    await see('master.m3u8', 900);
+    for (let i = 0; i < 60; i++) await see(`piece-${i}.mp4`, 9e5);
+    assert.deepStrictEqual([checks, data.tabVideoUrls[1].length], [0, 1]);
+    for (let i = 0; i < 60; i++) await see(`seg-${i}.mp4`, 30e6);
     const list = data.tabVideoUrls[1];
     assert.strictEqual(list.length, 50);
     assert.strictEqual(pickStream(list).url, 'https://cdn.example/v/master.m3u8');

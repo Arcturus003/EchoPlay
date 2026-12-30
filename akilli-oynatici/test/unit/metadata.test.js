@@ -13,6 +13,8 @@ const cases = {
         ['bleach_366.mp4', 'bleach', 1, 366],
         ['bleach_366.m4v', 'bleach', 1, 366],
         ['bleach_366.m2ts', 'bleach', 1, 366],
+        ['Steins;Gate 0 - 04.mkv', 'Steins;Gate 0', 1, 4],   // no year in the name is not the year 0
+        ['Show - 12.5 [1080p].mkv', 'Show', 1, 12.5],
     ],
     'Turkish names': [
         ['[TempestFansub]Dr.Stone 7. Bölüm 1080p.mp4', 'Dr Stone', 1, 7],
@@ -21,6 +23,7 @@ const cases = {
         ['Suikast Sınıfı 2. Sezon 1. Bölüm 1080p.mp4', 'Suikast Sınıfı', 2, 1],
         ['Naruto Türkçe Altyazılı 5. Bölüm.mkv', 'Naruto', 1, 5],
         ['Naruto izle online 5. Bölüm.mp4', 'Naruto', 1, 5],
+        ['Naruto 12.5. Bölüm.mp4', 'Naruto', 1, 12.5],
         ['Re:Zero 1. Bölüm izle', 'Re:Zero', 1, 1],
         ['Steins;Gate 12. Bölüm', 'Steins;Gate', 1, 12],
     ],
@@ -32,6 +35,9 @@ const cases = {
         ['Vinland Saga Season 2 Episode 13.mp4', 'Vinland Saga', 2, 13],
         ['Doctor Who (2005) S01E03.mkv', 'Doctor Who', 1, 3],
         ['C:\\Videos\\Show S01E01.mp4', 'Show', 1, 1],
+        ['Show S01E01E02.mkv', 'Show', 1, 1],
+        ['Show.S01E01-E02.1080p.mkv', 'Show', 1, 1],
+        ['Show.S01E05.5.1.AAC.mkv', 'Show', 1, 5],
         ['Show S00E01.mkv', 'Show', 0, 1],   // a special, not season 1
     ],
     'other ways to write the episode': [
@@ -67,6 +73,13 @@ for (const [group, list] of Object.entries(cases)) {
         }
     });
 }
+
+test('a folder plays in episode order, an in-between episode after its number', () => {
+    const { byName } = require('../../js/metadata.js');
+    const order = ['Show - 2.mkv', 'Show - 11.mp4', 'Show - 12.mp4', 'Show - 12.5.mp4', 'Show - 13.mkv'];
+    assert.deepStrictEqual([...order].reverse().sort(byName), order);
+    assert.deepStrictEqual(['Film 2.mp4', 'Film.mp4'].sort(byName), ['Film.mp4', 'Film 2.mp4']);
+});
 
 test('URL parameters override the guess', () => {
     const r = parse('random.mp4', { title: 'Re Zero', s: '2', e: '4' });

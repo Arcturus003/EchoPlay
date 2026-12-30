@@ -283,7 +283,11 @@ function createWatchHistory({ api, desktop, fb, store, settings, hideEndCard, on
     }
     const dirName = (dir) => dir.replace(/[\\/]$/, '').split(/[\\/]/).pop();
     // A folder as people name it: the series title, not the release name ("Rascal.Does.Not...1080p.BD")
-    const showName = (dir) => MediaName.parse(dirName(dir)).title || dirName(dir);
+    // A number at the end is part of a folder's name, not an episode ("Mob Psycho 100"): e: -1 keeps it
+    const showName = (dir) => {
+        const name = dirName(dir), m = MediaName.parse(name);
+        return (m.episode ? MediaName.parse(name, { e: -1 }) : m).title || name;
+    };
     let resumeIdx = 0;
     function resumeDeck(recent, folders) {
         const deck = document.createElement('section');
@@ -338,11 +342,14 @@ function createWatchHistory({ api, desktop, fb, store, settings, hideEndCard, on
     const folderItems = new Map();
     const listOnce = (f) => folderItems.get(f.dir) || folderItems.set(f.dir, api.listFolder(f.dir).catch(() => null)).get(f.dir);
     function resumeCard(h, folder, items, older) {
-        const m = MediaName.parse(h.path.split(/[\\/]/).pop());
+        let m = MediaName.parse(h.path.split(/[\\/]/).pop());
         // Finished the last file of the folder: the season is over, there is no next episode to offer
         const seasonEnd = !!(h.done && items && items.length && items[items.length - 1] === (h.key || h.path));
         const next = h.done && folder && !seasonEnd && !older;   // finished: the folder goes on with the next episode
-        const ep = m.episode ? m.episode + (next ? 1 : 0) : 0;
+        // The file the button opens: it can start a new season, or be a 12.5. Until the list is there, the number after this one
+        const nextFile = next && items && items[folderEpisode(items)];
+        if (nextFile) m = MediaName.parse(nextFile.split(/[\\/]/).pop());
+        const ep = m.episode && next && !nextFile ? Math.floor(m.episode) + 1 : m.episode;
         const left = Math.max(1, Math.round((h.dur - h.t) / 60));
         const card = document.createElement('div');
         card.className = 'resume-card';
@@ -416,7 +423,7 @@ function createWatchHistory({ api, desktop, fb, store, settings, hideEndCard, on
     // ------------------------------------------------------------------ Folder as a playlist
     // Desktop: the next file comes from the folder on disk (same name order as below).
     // Web: no paths, so the chosen folder's files are kept here.
-    const { VIDEO_EXT } = MediaName;
+    const { VIDEO_EXT, byName } = MediaName;
     let playlist = [];
     // A file the user opens is a new start even if it is the one already playing: resume from its saved place
     // (the same-file check in loadedmetadata is for reloads like the ffmpeg fallback or an audio switch)
@@ -440,7 +447,7 @@ function createWatchHistory({ api, desktop, fb, store, settings, hideEndCard, on
     }
     function playFolder(all) {
         const files = all.filter(f => VIDEO_EXT.test(f.name))
-            .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
+            .sort((a, b) => byName(a.name, b.name));
         if (!files.length) { fb('<i class="ph-bold ph-warning"></i> Klasörde video yok'); return; }
         playlist = files;
         const keys = files.map(fileKey);

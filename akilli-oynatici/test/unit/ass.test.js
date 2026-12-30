@@ -30,4 +30,6 @@ test('the look goes into the dialogue style; signs and the "original" choice sta
     assert.match(styled, /^Style: Sign,Impact,30,&H00FFFFFF,8,10$/m);
     assert.strictEqual(Ass.style(SCRIPT, { ...SETTINGS, subAss: 'original' }, 'Arial'), SCRIPT);
     assert.match(Ass.style(SCRIPT, { ...SETTINGS, subAss: 'original', subPos: 'top' }, 'Arial'), /^Style: Default,Gandhi Sans,50,&H00FFFFFF,8,40$/m);
+    // SSA numbers its alignments differently: 6 is top centre there
+    assert.match(Ass.style(SCRIPT.replace('V4+', 'V4'), { ...SETTINGS, subAss: 'original', subPos: 'top' }, 'Arial'), /^Style: Default,Gandhi Sans,50,&H00FFFFFF,6,40$/m);
 });

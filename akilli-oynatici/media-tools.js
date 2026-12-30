@@ -16,7 +16,7 @@ async function getJson(url, opts = {}) {
 }
 
 const MediaName = require('./js/metadata.js');
-const { VIDEO_EXT } = MediaName;
+const { VIDEO_EXT, byName } = MediaName;
 
 // Background scan cancellation: switching to another episode cancels in-flight thumbnails / chromaprint runs
 let activeBgPath = '';
@@ -87,10 +87,9 @@ async function pathExists(p) {
 }
 
 // ---- Sibling episodes -------------------------------------------------------------
-const episodeOrder = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 async function listVideos(dir) {
     const entries = await fs.promises.readdir(dir, { withFileTypes: true });
-    return entries.filter(f => f.isFile() && VIDEO_EXT.test(f.name)).map(f => f.name).sort(episodeOrder.compare);
+    return entries.filter(f => f.isFile() && VIDEO_EXT.test(f.name)).map(f => f.name).sort(byName);
 }
 
 async function adjacentEpisode(filePath, step) {
@@ -110,7 +109,7 @@ async function screenshot(filePath, time, picturesDir) {
     const stamp = new Date(time * 1000).toISOString().slice(11, 23).replace(/[:.]/g, '-');
     let rawBase = path.parse(filePath.split('?')[0]).name;
     if (isHttpUrl(filePath)) { try { rawBase = decodeURIComponent(rawBase); } catch {} }
-    const safeBase = (rawBase || 'video').replace(/[/\\:*?"<>|]/g, '_');
+    const safeBase = (rawBase || 'video').replace(/[/\\:*?"<>|]/g, '_').slice(0, 150);   // a file name holds 255 characters at most
     const out = path.join(outDir, `${safeBase}_${stamp}_${Date.now()}-${crypto.randomBytes(3).toString("hex")}.png`);
     const r = await run(['-v', 'error', '-n', '-ss', time.toFixed(3), ...restrictedInputArgs(filePath), '-i', filePath, '-frames:v', '1', out]);
     return r.code === 0 && (await pathExists(out)) ? out : null;
@@ -246,7 +245,9 @@ ${longestCommon}`, 'longestCommon', [a, b], signal);
 const skipCache = new Map();
 async function skipTimes(filePath, meta, duration, cacheRoot) {
     const signal = filePath ? signalForMedia(filePath) : undefined;
-    const key = filePath ? await fileKeyAsync(filePath) : JSON.stringify(meta);
+    // The name is part of the key: times found under a misread title must not outlive the correction
+    const name = JSON.stringify([meta?.title, meta?.season, meta?.episode]);
+    const key = crypto.createHash('sha1').update((filePath ? await fileKeyAsync(filePath) : '') + name).digest('hex');
     if (skipCache.has(key)) return skipCache.get(key);
     const cacheFile = cacheRoot && filePath && !isHttpUrl(filePath) && path.join(cacheRoot, 'fingerprints', key + '.json');
     if (cacheFile) {

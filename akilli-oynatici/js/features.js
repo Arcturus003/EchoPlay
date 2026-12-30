@@ -1117,6 +1117,8 @@
                 availableFonts: { 'liberation sans': fontUrl },
                 fonts: [...fonts, ...own.map(b => new Uint8Array(b))]
             });
+            const drawn = assRenderer;
+            drawn.addEventListener('ready', () => drawn.resize());   // forces a draw while paused
             const resY = /^PlayResY:\s*(\d+)/mi.exec(content);
             assBase = { content, playResY: resY ? +resY[1] : 288, marginV: AssText.marginV(rows) };
             syncTopLift();

@@ -51,7 +51,7 @@
         // Orijinal keeps the release's look; the Alt/Üst position still applies
         const keepLook = settings.subAss === 'original', top = settings.subPos === 'top';
         if (keepLook && !top) return content;
-        const uses = {}, fontOf = {};
+        const uses = {}, fontOf = {}, ssa = /^\s*\[V4 Styles\]/mi.test(content);
         for (const r of rows) {
             if (r.kind === 'style:') fontOf[r.style] = r.get('fontname');
             else if (r.kind === 'dialogue:' && !/\\(pos|move)\(|\\[kK][fo]?\d/.test(r.get('text'))) uses[r.style] = (uses[r.style] || 0) + 1;
@@ -60,8 +60,8 @@
         const main = mostUsed(uses);
         return rows.map(r => {
             if (r.kind !== 'style:' || main === undefined || fontOf[r.style] !== fontOf[main]) return r.line;
-            // Üst: bottom-aligned dialogue (an1-3) moves to the same spot at the top (an7-9)
-            const al = +r.get('alignment'), place = top && al >= 1 && al <= 3 ? { alignment: al + 6 } : {};
+            // Üst: bottom-aligned dialogue (an1-3) moves to the same spot at the top (an7-9; 5-7 in SSA's own numbering)
+            const al = +r.get('alignment'), place = top && al >= 1 && al <= 3 ? { alignment: al + (ssa ? 4 : 6) } : {};
             if (keepLook) return r.with(place);
             const fs = Math.round((+r.get('fontsize') || 20) * settings.subSize / 100);
             const px = (x) => Math.round(fs * x * 10) / 10;

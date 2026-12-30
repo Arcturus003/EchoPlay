@@ -640,44 +640,24 @@
         // 1. Durum: Altyazı Cueları Varsa (Hassas ve Hızlı Diyalog Zıplaması)
         if (cues && cues.length > 0) {
             const currentTime = video.currentTime;
-            if (direction === 'forward') {
-                for (let i = 0; i < cues.length; i++) {
-                    if (cues[i].startTime > currentTime + 0.25) {
-                        safeSeekTo(cues[i].startTime);
-                        if (currentSubtitleMode === 'auto') {
-                            const plain = cues[i].text.replace(/<[^>]*>/g, '').replace(/\n/g, ' ');
-                            const preview = escapeHtml(plain.length > 25 ? plain.substring(0, 25) + '...' : plain);
-                            showFeedback(`<i class="ph-bold ph-lightning"></i> "${preview}"`, window.innerWidth / 2);
-                        } else {
-                            const diff = Math.round(cues[i].startTime - currentTime);
-                            showFeedback(`<i class="ph-bold ph-lightning"></i> Konuşma bulundu (+${diff}s)`, window.innerWidth / 2);
-                        }
-                        resetIdleTimer();
-                        return;
-                    }
-                }
-                showFeedback('<i class="ph-bold ph-skip-forward"></i> Son diyalog', window.innerWidth / 2);
-                return;
-            } else {
-                for (let i = cues.length - 1; i >= 0; i--) {
-                    if (cues[i].startTime < currentTime - 1.2) {
-                        safeSeekTo(cues[i].startTime);
-                        if (currentSubtitleMode === 'auto') {
-                            const plain = cues[i].text.replace(/<[^>]*>/g, '').replace(/\n/g, ' ');
-                            const preview = escapeHtml(plain.length > 25 ? plain.substring(0, 25) + '...' : plain);
-                            showFeedback(`<i class="ph-bold ph-lightning"></i> "${preview}"`, window.innerWidth / 2);
-                        } else {
-                            const diff = Math.round(currentTime - cues[i].startTime);
-                            showFeedback(`<i class="ph-bold ph-lightning"></i> Konuşma bulundu (-${diff}s)`, window.innerWidth / 2);
-                        }
-                        resetIdleTimer();
-                        return;
-                    }
-                }
-                safeSeekTo(0);
-                showFeedback('<i class="ph-bold ph-skip-back"></i> Başa dönüldü', window.innerWidth / 2);
+            const forward = direction === 'forward';
+            const cue = forward ? cues.find(c => c.startTime > currentTime + 0.25) : cues.findLast(c => c.startTime < currentTime - 1.2);
+            if (!cue) {
+                if (!forward) safeSeekTo(0);
+                showFeedback(forward ? '<i class="ph-bold ph-skip-forward"></i> Son diyalog' : '<i class="ph-bold ph-skip-back"></i> Başa dönüldü', window.innerWidth / 2);
                 return;
             }
+            safeSeekTo(cue.startTime);
+            if (currentSubtitleMode === 'auto') {
+                const plain = cue.text.replace(/<[^>]*>/g, '').replace(/\n/g, ' ');
+                const preview = escapeHtml(plain.length > 25 ? plain.substring(0, 25) + '...' : plain);
+                showFeedback(`<i class="ph-bold ph-lightning"></i> "${preview}"`, window.innerWidth / 2);
+            } else {
+                const diff = Math.round(Math.abs(cue.startTime - currentTime));
+                showFeedback(`<i class="ph-bold ph-lightning"></i> Konuşma bulundu (${forward ? '+' : '-'}${diff}s)`, window.innerWidth / 2);
+            }
+            resetIdleTimer();
+            return;
         }
 
         // 2. Durum: Altyazı Hiç Yoksa (Fallback) Canlı Ses Taraması (VAD)
@@ -792,6 +772,8 @@
     let directFallback = false;
     let lastErrorToast = 0;   // a failed open can load twice (two errors): one toast is enough
     video.addEventListener('error', () => {
+        // The CORS attempt failed: media-stream.js loads the same address again without it
+        if (video.crossOrigin !== null && /^https?:/i.test(video.getAttribute('src') || '')) return;
         if (video.error) {
             console.warn('Video oynatma hatası:', video.error);
             // Zero-copy HEVC/AV1 in MSE failed on this hardware decoder: fall back immediately to GPU/CPU transcoding
@@ -1151,27 +1133,11 @@
     settingsMenu.addEventListener('click', (e) => e.stopPropagation());
     fansubMenu.addEventListener('click', (e) => e.stopPropagation());
 
-    // Sekmeler (Kalite & Hız)
+    // Sekmeler (Kalite & Hız); features.js switches them (setTab)
     const tabQuality = document.getElementById('tabQuality');
     const tabSpeed = document.getElementById('tabSpeed');
     const qualityTabContent = document.getElementById('qualityTabContent');
     const speedTabContent = document.getElementById('speedTabContent');
-
-    tabQuality.addEventListener('click', (e) => {
-        e.stopPropagation();
-        tabQuality.classList.add('active');
-        tabSpeed.classList.remove('active');
-        qualityTabContent.style.display = 'block';
-        speedTabContent.style.display = 'none';
-    });
-
-    tabSpeed.addEventListener('click', (e) => {
-        e.stopPropagation();
-        tabSpeed.classList.add('active');
-        tabQuality.classList.remove('active');
-        speedTabContent.style.display = 'block';
-        qualityTabContent.style.display = 'none';
-    });
 
     // Speed panel like YouTube's: slider 0.25x-2x in 0.05 steps (positions 0-35), - / + buttons, preset list
     const speedSlider = document.getElementById('speedSlider'), speedValue = document.getElementById('speedValue');
@@ -1308,7 +1274,7 @@
             return;
         }
         if (currentMeta && currentMeta.episode) {
-            const nextEp = currentMeta.episode + 1;
+            const nextEp = Math.floor(currentMeta.episode) + 1;
             const newSrc = MediaName.nextEpisodeUrl(videoSrc, currentMeta.episode);
 
             // URL'deki query parametrelerini güncelle (s=1&e=1 -> s=1&e=2 vb.)
@@ -1715,7 +1681,7 @@
             if (played() < 3) return;
             video.removeEventListener('timeupdate', check);
             if (video.webkitAudioDecodedByteCount === 0)
-                showFeedback(`<div style="font-size:16px; line-height:1.4; white-space:normal;"><i class="ph-bold ph-speaker-slash" style="color:#c9bcab;"></i><br>Bu dosyanın sesi tarayıcıda çalınamıyor<br><span style="font-size:12px; opacity:0.8;">(AC3/DTS ses: masaüstü uygulamasında açın)</span></div>`, window.innerWidth / 2);
+                showFeedback(`<div style="font-size:16px; line-height:1.4; white-space:normal;"><i class="ph-bold ph-speaker-slash" style="color:#c9bcab;"></i><br>Bu videoda ses yok ya da tarayıcı çalamıyor<br><span style="font-size:12px; opacity:0.8;">(Ses AC3/DTS ise masaüstü uygulamasında açın)</span></div>`, window.innerWidth / 2);
         };
         video.addEventListener('timeupdate', check);
     }

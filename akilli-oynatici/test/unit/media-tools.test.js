@@ -109,6 +109,10 @@ test('skip times found while AniSkip cannot be reached are not kept: the next op
     assert.deepStrictEqual((await open()).map(s => s.type), ['op']);
     online = true;
     assert.deepStrictEqual((await open()).map(s => s.type), ['ed']);
+    // A corrected title is looked up again, not answered from what the wrong one found
+    results[0] = { skipType: 'recap', interval: { startTime: 10, endTime: 40 } };
+    assert.deepStrictEqual((await open()).map(s => s.type), ['ed']);
+    assert.deepStrictEqual((await mt.skipTimes(file, { title: 'Show 0', season: 1, episode: 1 }, 1440, dir)).map(s => s.type), ['recap']);
 });
 
 test('embedded subtitle text is read from the video once; a changed file or a failed read is read again', async t => {
